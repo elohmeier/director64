@@ -1,7 +1,6 @@
 #include <strings.h>
 #include "controls.h"
 #include <string.h>
-#if DG_D8
 unsigned mucklas_key_code(unsigned c) {
   static const uint8_t letters[] = {0,11,8,2,14,3,5,4,34,38,40,37,46,45,31,35,12,15,1,17,32,9,13,7,16,6};
   if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
@@ -38,4 +37,3 @@ void mucklas_pad_keys(dg_runtime_t *d, const input_sample_t *sample) {
   }
   memcpy(owned,wanted,sizeof(owned));
 }
-#endif

@@ -68,19 +68,20 @@ automatically. Reconstructed content is not original content.
 
 ## Runtime
 
-Android and the web compile the same sources with the same flags: the
-engine, `platforms/web/web_runtime.c`, the software compositor and the
-game's own `games/<slug>/runtime/*.c`, for the game's Director family. The
-runtime only loads game packages; no game-specific code is generated. The
-score runs on a 60 Hz service clock (at most four ticks per pass, twelve
-ticks of backlog) and presents a 640×480 stage, or an 800×600 stage
-unscaled.
+Android and the web compile the same unified C runtime: the engine,
+`platforms/web/web_runtime.c`, the software compositor, and any optional
+per-game `games/<slug>/runtime/*.c`. The runtime only loads game packages; no
+game-specific code is generated. The score runs on a 60 Hz service clock (at
+most four ticks per pass, twelve ticks of backlog) and presents a 640×480 stage,
+or an 800×600 stage unscaled.
 
-Families (`runtime/lingo/family.h`): D5, D6, extended D6, D7, D8 and D10.
-A Director 8.5 game (`director_version = 850`) builds the D10 family plus
-`DIRECTOR64_D85`. Handlers compile to resumable bytecode
-(`runtime/lingo/lingo_bytecode.h`) bound to the runtime by an ABI digest
-over `names.txt` and `lingo_bytecode.h`.
+Profiles (`runtime/lingo/family.h`, `dg_profile_t`): D5, D6, extended D6, D7,
+D8, D8.5 (`director_version = 850`), and D10. The D64P v10 package header
+declares the Director version and engine profile at load time, and the runtime
+dispatches version-specific behavior through `dg_p_*` predicates rather than
+compile-time `#if` matrices. Handlers compile to resumable bytecode
+(`runtime/lingo/lingo_bytecode.h`) bound to the runtime by an ABI digest over
+`names.txt` and `lingo_bytecode.h`.
 
 Script errors (type errors, missing handlers, bounds, division by zero)
 reproduce the projector's alert-and-continue: the Lingo call is discarded,

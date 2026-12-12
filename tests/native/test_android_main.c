@@ -57,6 +57,8 @@ int d64_edit_text(unsigned sprite, const char *text) {
   return 1;
 }
 unsigned d64_key_capacity(void) { return 32; }
+unsigned d64_stage_width(void) { return WC_WIDTH; }
+unsigned d64_stage_height(void) { return WC_HEIGHT; }
 unsigned d64_user_request_id(void) { return test_user_id; }
 unsigned d64_user_request_kind(void) { return test_user_kind; }
 unsigned d64_user_size(void) { return 0; }
@@ -170,7 +172,7 @@ void ANativeWindow_release(ANativeWindow *w) {
 }
 static bool present_blocks=true, replace_during_post;
 static unsigned geometry_failures,lock_failures,post_failures,geometry_calls,post_calls;
-static uint32_t output_pixels[WIDTH*HEIGHT];
+static uint32_t output_pixels[WC_WIDTH*WC_HEIGHT];
 int32_t ANativeWindow_setBuffersGeometry(ANativeWindow *w,int32_t x,int32_t y,int32_t f) {
   (void)w;(void)x;(void)y;(void)f;geometry_calls++;
   if(geometry_failures){geometry_failures--;return -1;}
@@ -180,7 +182,7 @@ int32_t ANativeWindow_lock(ANativeWindow *w,ANativeWindow_Buffer *b,void *r) {
   (void)w;(void)r;
   if(present_blocks){blocking_work();return -1;}
   if(lock_failures){lock_failures--;return -1;}
-  b->bits=output_pixels;b->width=WIDTH;b->height=HEIGHT;b->stride=WIDTH;
+  b->bits=output_pixels;b->width=WC_WIDTH;b->height=WC_HEIGHT;b->stride=WC_WIDTH;
   return 0;
 }
 int32_t ANativeWindow_unlockAndPost(ANativeWindow *w) {
@@ -190,7 +192,7 @@ int32_t ANativeWindow_unlockAndPost(ANativeWindow *w) {
   return 0;
 }
 static void cursor_post_failures(void) {
-  static uint32_t cpu_pixels[WIDTH*HEIGHT];
+  static uint32_t cpu_pixels[WC_WIDTH*WC_HEIGHT];
   present_blocks=false;window=&target;surface_generation=100;
   on_pointer=(jmethodID)(uintptr_t)2;
   for(unsigned failure=0;failure<4;failure++) {

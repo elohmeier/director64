@@ -4,46 +4,72 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 mkdir -p build/tests
 python3 tools/reference/generate_avm1_fixtures.py build/tests/avm1_original.h
-includes=(-Iruntime/director -Iruntime/lingo -Iruntime/interaction -Iruntime/storage)
+cc="${CC:-cc}"
+cflags=(-std=c17 -Wall -Wextra -Werror -pedantic)
+includes=(-Iruntime/director -Iruntime/lingo -Iruntime/interaction -Iruntime/storage -Iruntime/package -idirafter platforms/web)
+
+# Compile the unified C runtime once into a static archive and link every test against it.
+core_sources=(
+    runtime/lingo/lingo_runtime.c
+    runtime/director/director.c
+    runtime/director/shape.c
+    runtime/interaction/input.c
+    runtime/package/package.c
+    platforms/web/compositor.c
+)
+core_objs=()
+for src in "${core_sources[@]}"; do
+    obj="build/tests/$(basename "$src" .c).o"
+    "$cc" "${cflags[@]}" "${includes[@]}" -c "$src" -o "$obj"
+    core_objs+=("$obj")
+done
+rm -f build/tests/libdirector64.a
+ar rcs build/tests/libdirector64.a "${core_objs[@]}"
+"$cc" "${cflags[@]}" -fopenmp "${includes[@]}" -c platforms/web/compositor.c -o build/tests/compositor_omp.o
+
 compile() {
     local name=$1
     shift
-    "${CC:-cc}" -std=c17 -Wall -Wextra -Werror -pedantic "${includes[@]}" "$@" -lm -o "build/tests/$name"
+    "$cc" "${cflags[@]}" "${includes[@]}" "$@" build/tests/libdirector64.a -lm -o "build/tests/$name"
     "build/tests/$name"
 }
+compile_standalone() {
+    local name=$1
+    shift
+    "$cc" "${cflags[@]}" "${includes[@]}" "$@" -lm -o "build/tests/$name"
+    "build/tests/$name"
+}
+
 for budget in default override; do
     options=(-DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1)
     if [ "$budget" = override ]; then
         options+=(-DEXPECT_OVERRIDE=1 -DLV_HEAP_BYTES=1572864 -DLV_OBJECTS=10000)
     fi
-    compile "runtime_budget_$budget" "${options[@]}" tests/native/test_runtime_budget.c
+    compile_standalone "runtime_budget_$budget" "${options[@]}" tests/native/test_runtime_budget.c
 done
-compile lingo tests/native/test_lingo.c runtime/lingo/lingo_runtime.c
+compile lingo tests/native/test_lingo.c
 compile director_d85_blend -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 \
-    -DDIRECTOR64_D85=1 tests/native/test_director_d85_blend.c \
-    runtime/director/director.c runtime/lingo/lingo_runtime.c
+    -DDIRECTOR64_D85=1 tests/native/test_director_d85_blend.c
 for idle_profile in 6 10 85; do
     idle_options=(-DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1)
     if [ "$idle_profile" = 6 ]; then
         idle_options=(-DDIRECTOR64_DIRECTOR_VERSION=6 -DDIRECTOR64_FULL_ENGINE=1 -DDIRECTOR64_EXTENDED_D6=1)
     elif [ "$idle_profile" = 85 ]; then idle_options+=(-DDIRECTOR64_D85=1); fi
-    compile "idle_period_$idle_profile" "${idle_options[@]}" tests/native/test_idle_period.c \
-        runtime/director/director.c runtime/lingo/lingo_runtime.c
+    compile "idle_period_$idle_profile" "${idle_options[@]}" tests/native/test_idle_period.c
 done
 compile lingo_d85_order -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 \
-    -DDIRECTOR64_D85=1 tests/native/test_lingo_d85_order.c runtime/lingo/lingo_runtime.c
+    -DDIRECTOR64_D85=1 tests/native/test_lingo_d85_order.c
 for paths in fallback virtual; do
     options=(-DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1)
     if [ "$paths" = virtual ]; then
         options+=(-DDIRECTOR64_STREAM_PATHS=1 -DDIRECTOR64_MEDIA_ROOT=DATA)
     fi
-    compile "stream_empty_d85_$paths" "${options[@]}" tests/native/test_stream_empty.c \
-        runtime/director/director.c runtime/lingo/lingo_runtime.c
+    compile "stream_empty_d85_$paths" "${options[@]}" tests/native/test_stream_empty.c
 done
 for stage in 0 1; do
     compile "probe_state_$stage" -DDIRECTOR64_NATIVE_STAGE="$stage" \
-        -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -Iplatforms/web \
-        tests/native/test_probe_state.c runtime/director/director.c runtime/lingo/lingo_runtime.c
+        -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 \
+        tests/native/test_probe_state.c
 done
 for profile in 5 6 6e 7 8 10 85; do
     version="$profile"
@@ -52,34 +78,33 @@ for profile in 5 6 6e 7 8 10 85; do
     if [ "$profile" = 10 ]; then options+=(-DDIRECTOR64_EXTENDED_D6=1); fi
     if [ "$profile" = 85 ]; then version=10; options+=(-DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1); fi
     compile "lingo_numeric_d$profile" "${options[@]}" -DDIRECTOR64_DIRECTOR_VERSION="$version" \
-        tests/native/test_lingo_numeric.c runtime/lingo/lingo_runtime.c
+        tests/native/test_lingo_numeric.c
     compile "lingo_encoding_d$profile" "${options[@]}" -DDIRECTOR64_DIRECTOR_VERSION="$version" \
-        tests/native/test_lingo_encoding.c runtime/lingo/lingo_runtime.c
+        tests/native/test_lingo_encoding.c
 done
 compile xml_optional_alias_d85 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 \
-    tests/native/test_xml_optional_alias.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile audio_release tests/native/test_audio_release.c
-compile packed_asset tests/native/test_packed_asset.c platforms/web/packed_asset.c -lz
-compile stream_path tests/native/test_stream_path.c
-compile cursor_resource -Iplatforms/web tests/native/test_cursor_resource.c
-compile json_text -Iplatforms/web tests/native/test_json_text.c
-compile android_decode -Itests/native/android_stubs tests/native/test_android_decode.c
-compile android_input tests/native/test_android_input.c
+    tests/native/test_xml_optional_alias.c
+compile_standalone audio_release tests/native/test_audio_release.c
+compile_standalone packed_asset tests/native/test_packed_asset.c platforms/web/packed_asset.c -lz
+compile_standalone stream_path tests/native/test_stream_path.c
+compile_standalone cursor_resource tests/native/test_cursor_resource.c
+compile_standalone json_text tests/native/test_json_text.c
+compile_standalone android_decode -Itests/native/android_stubs tests/native/test_android_decode.c
+compile_standalone android_input tests/native/test_android_input.c
 for profile in d10 d85; do
     options=(-DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1)
     if [ "$profile" = d85 ]; then options+=(-DDIRECTOR64_D85=1); fi
-    compile "android_key_queue_$profile" "${options[@]}" tests/native/test_android_key_queue.c \
-        runtime/director/director.c runtime/lingo/lingo_runtime.c
+    compile "android_key_queue_$profile" "${options[@]}" tests/native/test_android_key_queue.c
 done
 for host in video mixer; do
-    compile "android_$host" -DDIRECTOR64_DIRECTOR_VERSION=5 -Iplatforms/web \
+    compile_standalone "android_$host" -DDIRECTOR64_DIRECTOR_VERSION=5 \
         -Itests/native/android_stubs -ffunction-sections -fdata-sections -Wl,--gc-sections \
         -pthread "tests/native/test_android_$host.c"
 done
-compile android_validation_audio -DDIRECTOR64_DIRECTOR_VERSION=5 -Iplatforms/web \
+compile_standalone android_validation_audio -DDIRECTOR64_DIRECTOR_VERSION=5 \
     -Itests/native/android_stubs -ffunction-sections -fdata-sections -Wl,--gc-sections \
     -pthread tests/native/test_android_validation_audio.c
-compile android_audio_output -DDIRECTOR64_DIRECTOR_VERSION=5 -Iplatforms/web \
+compile_standalone android_audio_output -DDIRECTOR64_DIRECTOR_VERSION=5 \
     -Itests/native/android_stubs -ffunction-sections -fdata-sections -Wl,--gc-sections \
     -pthread tests/native/test_android_audio_output.c
 for profile in d5 d10 d85; do
@@ -90,33 +115,30 @@ for profile in d5 d10 d85; do
         options+=(-DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1)
     fi
     if [ "$profile" = d85 ]; then options+=(-DDIRECTOR64_D85=1); fi
-    compile "web_lifecycle_$profile" "${options[@]}" -Iruntime/package -Iplatforms/web \
-        tests/native/test_web_lifecycle.c platforms/web/compositor.c \
-        runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c runtime/package/package.c
+    compile "web_lifecycle_$profile" "${options[@]}" tests/native/test_web_lifecycle.c
 done
-compile lingo_d8 -DDIRECTOR64_DIRECTOR_VERSION=8 tests/native/test_lingo_d8.c runtime/lingo/lingo_runtime.c
-compile lingo_collect tests/native/test_lingo_collect.c runtime/lingo/lingo_runtime.c
-compile lingo_collect_extended_d6 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_lingo_collect.c runtime/lingo/lingo_runtime.c
-compile saves -Iruntime -Itests/native/saves_profile tests/native/test_saves.c runtime/storage/saves.c
-compile scoped_saves -Iruntime -Itests/native/scoped_saves_profile tests/native/test_scoped_saves.c runtime/storage/saves.c
-compile large_saves -Iruntime -Itests/native/large_saves_profile tests/native/test_large_saves.c runtime/storage/saves.c
+compile lingo_d8 -DDIRECTOR64_DIRECTOR_VERSION=8 tests/native/test_lingo_d8.c
+compile lingo_collect tests/native/test_lingo_collect.c
+compile lingo_collect_extended_d6 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_lingo_collect.c
+compile_standalone saves -Iruntime -Itests/native/saves_profile tests/native/test_saves.c runtime/storage/saves.c
+compile_standalone scoped_saves -Iruntime -Itests/native/scoped_saves_profile tests/native/test_scoped_saves.c runtime/storage/saves.c
+compile_standalone large_saves -Iruntime -Itests/native/large_saves_profile tests/native/test_large_saves.c runtime/storage/saves.c
 for test in director director_timing director_state; do
-    compile "$test" "tests/native/test_$test.c" runtime/director/director.c runtime/lingo/lingo_runtime.c
+    compile "$test" "tests/native/test_$test.c"
 done
 for stage in 0 1; do
-    compile "input_$stage" -DDIRECTOR64_NATIVE_STAGE="$stage" tests/native/test_input.c runtime/interaction/input.c
+    compile "input_$stage" -DDIRECTOR64_NATIVE_STAGE="$stage" tests/native/test_input.c
 done
 for profile in 6 10 85; do
     options=(-DDIRECTOR64_EXTENDED_D6=1)
     version="$profile"
     if [ "$profile" = 85 ]; then version=10; options+=(-DDIRECTOR64_D85=1); fi
     compile "web_input_$profile" "${options[@]}" -DDIRECTOR64_DIRECTOR_VERSION="$version" \
-        -Iruntime -Iruntime/package -Iplatforms/web -Itests/native/input_profile \
+        -Iruntime -Itests/native/input_profile \
         -ffunction-sections -fdata-sections -Wl,--gc-sections \
-        tests/native/test_web_input.c runtime/interaction/input.c \
-        runtime/director/director.c runtime/lingo/lingo_runtime.c
+        tests/native/test_web_input.c
 done
-compile director_d8 -DDIRECTOR64_DIRECTOR_VERSION=8 tests/native/test_director_d8.c runtime/director/director.c runtime/lingo/lingo_runtime.c
+compile director_d8 -DDIRECTOR64_DIRECTOR_VERSION=8 tests/native/test_director_d8.c
 for profile in 5 6 8 10 85; do
     options=()
     if [ "$profile" = 6 ] || [ "$profile" = 10 ] || [ "$profile" = 85 ]; then
@@ -127,26 +149,25 @@ for profile in 5 6 8 10 85; do
     else
         options+=(-DDIRECTOR64_DIRECTOR_VERSION="$profile")
     fi
-    compile "sound_fades_d$profile" "${options[@]}" tests/native/test_sound_fades.c runtime/director/director.c runtime/lingo/lingo_runtime.c
+    compile "sound_fades_d$profile" "${options[@]}" tests/native/test_sound_fades.c
 done
-compile director_d6 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_director_d6.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile director_d6_full -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_FULL_ENGINE=1 tests/native/test_director_d6.c runtime/director/director.c runtime/lingo/lingo_runtime.c
+compile director_d6 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_director_d6.c
+compile director_d6_full -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_FULL_ENGINE=1 tests/native/test_director_d6.c
 for version in 6 7 8; do
     compile "swa_d$version" -DDIRECTOR64_DIRECTOR_VERSION="$version" -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_FULL_ENGINE=1 \
-        tests/native/test_swa.c runtime/director/director.c runtime/lingo/lingo_runtime.c
+        tests/native/test_swa.c
 done
-compile director_d6_events -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_director_d6_events.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile director_d6_frame_events -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_director_d6_frame_events.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile willy_input -DDIRECTOR64_EXTENDED_D6=1 -Igames/willy-werkel-cars/runtime games/willy-werkel-cars/tests/test_input.c games/willy-werkel-cars/runtime/willy_input.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile director_d5 -DDIRECTOR64_DIRECTOR_VERSION=5 tests/native/test_director_d5.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile video_audio_only_d5 -DDIRECTOR64_DIRECTOR_VERSION=5 -Iplatforms/web tests/native/test_video_audio_only.c runtime/director/director.c runtime/lingo/lingo_runtime.c
+compile director_d6_events -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_director_d6_events.c
+compile director_d6_frame_events -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_director_d6_frame_events.c
+compile willy_input -DDIRECTOR64_EXTENDED_D6=1 -Igames/willy-werkel-cars/runtime games/willy-werkel-cars/tests/test_input.c games/willy-werkel-cars/runtime/willy_input.c
+compile director_d5 -DDIRECTOR64_DIRECTOR_VERSION=5 tests/native/test_director_d5.c
+compile video_audio_only_d5 -DDIRECTOR64_DIRECTOR_VERSION=5 tests/native/test_video_audio_only.c
 for version in 5 6 8; do
-    compile "cursor_d$version" -DDIRECTOR64_DIRECTOR_VERSION="$version" tests/native/test_cursor.c runtime/director/director.c runtime/lingo/lingo_runtime.c
+    compile "cursor_d$version" -DDIRECTOR64_DIRECTOR_VERSION="$version" tests/native/test_cursor.c
 done
-compile cursor_extended_d6 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_cursor.c runtime/director/director.c runtime/lingo/lingo_runtime.c
+compile cursor_extended_d6 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_cursor.c
 compile web_cursor_resource -DDIRECTOR64_DIRECTOR_VERSION=5 -DDIRECTOR64_SOURCE_CURSOR_MASK=12u \
-    -Iplatforms/web tests/native/test_web_cursor_resource.c platforms/web/compositor.c \
-    runtime/director/director.c runtime/director/shape.c runtime/lingo/lingo_runtime.c
+    tests/native/test_web_cursor_resource.c
 for profile in 5 6 6e 7 8 10 85; do
     version="$profile"
     options=()
@@ -154,147 +175,85 @@ for profile in 5 6 6e 7 8 10 85; do
     if [ "$profile" = 10 ]; then options+=(-DDIRECTOR64_EXTENDED_D6=1); fi
     if [ "$profile" = 85 ]; then version=10; options+=(-DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1); fi
     compile "cursor_roles_d$profile" "${options[@]}" -DDIRECTOR64_DIRECTOR_VERSION="$version" \
-        tests/native/test_cursor_roles.c runtime/director/director.c runtime/lingo/lingo_runtime.c
+        tests/native/test_cursor_roles.c
 done
-compile loewenzahn_printing -DDIRECTOR64_DIRECTOR_VERSION=5 -Igames/loewenzahn-1/runtime -Igames/loewenzahn-1/tests/printing-fixtures games/loewenzahn-1/tests/test_printing.c games/loewenzahn-1/runtime/printing.c runtime/lingo/lingo_runtime.c
-compile director_d8_events -DDIRECTOR64_DIRECTOR_VERSION=8 tests/native/test_director_d8_events.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile director_d8_controls -DDIRECTOR64_DIRECTOR_VERSION=8 tests/native/test_director_d8_controls.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile mucklas_controls -DDIRECTOR64_DIRECTOR_VERSION=8 -Igames/findus-mucklas/runtime games/findus-mucklas/tests/test_controls.c games/findus-mucklas/runtime/controls.c runtime/interaction/input.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile director_text -DDIRECTOR64_DIRECTOR_VERSION=8 tests/native/test_director_text.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile text_boxes -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 \
-    -Iplatforms/web tests/native/test_text_boxes.c platforms/web/compositor.c \
-    runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
-compile classic_text -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 \
-    -Iplatforms/web tests/native/test_classic_text.c platforms/web/compositor.c \
-    runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
-compile text_selection -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 \
-    -Iplatforms/web tests/native/test_text_selection.c platforms/web/compositor.c \
-    runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
-compile button_render -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 \
-    -Iplatforms/web tests/native/test_button_render.c platforms/web/compositor.c \
-    runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
+compile loewenzahn_printing -DDIRECTOR64_DIRECTOR_VERSION=5 -Igames/loewenzahn-1/runtime -Igames/loewenzahn-1/tests/printing-fixtures games/loewenzahn-1/tests/test_printing.c games/loewenzahn-1/runtime/printing.c
+compile director_d8_events -DDIRECTOR64_DIRECTOR_VERSION=8 tests/native/test_director_d8_events.c
+compile director_d8_controls -DDIRECTOR64_DIRECTOR_VERSION=8 tests/native/test_director_d8_controls.c
+compile mucklas_controls -DDIRECTOR64_DIRECTOR_VERSION=8 -Igames/findus-mucklas/runtime games/findus-mucklas/tests/test_controls.c games/findus-mucklas/runtime/controls.c
+compile director_text -DDIRECTOR64_DIRECTOR_VERSION=8 tests/native/test_director_text.c
+for test in text_boxes classic_text text_selection button_render member_loaded; do
+    compile "$test" -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 \
+        "tests/native/test_$test.c"
+done
 for profile in 10 85; do
     options=(-DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1)
     if [ "$profile" = 85 ]; then options+=(-DDIRECTOR64_D85=1); fi
-    compile "vector_style_d$profile" "${options[@]}" -Iplatforms/web \
-        tests/native/test_vector_style.c platforms/web/compositor.c \
-        runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
+    compile "vector_style_d$profile" "${options[@]}" tests/native/test_vector_style.c
+    compile "text_chrome_d$profile" "${options[@]}" tests/native/test_text_chrome.c
+    compile "text_ranges_d$profile" "${options[@]}" tests/native/test_text_ranges.c
 done
 for profile in 6 85; do
     options=(-DDIRECTOR64_EXTENDED_D6=1)
     if [ "$profile" = 85 ]; then options+=(-DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_D85=1); fi
-    compile "text_limit_d$profile" "${options[@]}" tests/native/test_text_limit.c \
-        runtime/director/director.c runtime/lingo/lingo_runtime.c
-done
-for profile in d10 d85; do
-    options=(-DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1)
-    if [ "$profile" = d85 ]; then options+=(-DDIRECTOR64_D85=1); fi
-    compile "text_chrome_$profile" "${options[@]}" -Iplatforms/web tests/native/test_text_chrome.c \
-        platforms/web/compositor.c runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
-done
-for profile in 6 85; do
-    options=(-DDIRECTOR64_EXTENDED_D6=1)
-    if [ "$profile" = 85 ]; then options+=(-DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_D85=1); fi
-    compile "text_positions_d$profile" "${options[@]}" -Iplatforms/web \
-        tests/native/test_text_positions.c platforms/web/compositor.c \
-        runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
+    compile "text_limit_d$profile" "${options[@]}" tests/native/test_text_limit.c
+    compile "text_positions_d$profile" "${options[@]}" tests/native/test_text_positions.c
 done
 for profile in 7 85; do
     options=(-DDIRECTOR64_DIRECTOR_VERSION="$profile" -DDIRECTOR64_EXTENDED_D6=1)
     if [ "$profile" = 85 ]; then options=(-DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1); fi
-    compile "formatted_text_d$profile" "${options[@]}" -Iplatforms/web \
-        tests/native/test_formatted_text.c platforms/web/compositor.c \
-        runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
+    compile "formatted_text_d$profile" "${options[@]}" tests/native/test_formatted_text.c
 done
-for profile in 10 85; do
-    options=(-DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1)
-    if [ "$profile" = 85 ]; then options+=(-DDIRECTOR64_D85=1); fi
-    compile "text_ranges_d$profile" "${options[@]}" -Iplatforms/web \
-        tests/native/test_text_ranges.c platforms/web/compositor.c \
-        runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
-done
-compile member_loaded -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 \
-    -Iplatforms/web tests/native/test_member_loaded.c platforms/web/compositor.c \
-    runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
-compile shape tests/native/test_shape.c runtime/director/shape.c
-compile bitmap_tiles tests/native/test_bitmap_tiles.c
-compile image_alpha tests/native/test_image_alpha.c
-compile image_plan tests/native/test_image_plan.c
-compile mpeg_decoder -Wno-unused-parameter tests/native/test_mpeg_decoder.c
-compile ink_projector -DDIRECTOR64_DIRECTOR_VERSION=10 tests/native/test_ink_projector.c
-compile ink_kernels -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 \
+compile shape tests/native/test_shape.c
+compile_standalone bitmap_tiles tests/native/test_bitmap_tiles.c
+compile_standalone image_alpha tests/native/test_image_alpha.c
+compile_standalone image_plan tests/native/test_image_plan.c
+compile_standalone mpeg_decoder -Wno-unused-parameter tests/native/test_mpeg_decoder.c
+compile_standalone ink_projector -DDIRECTOR64_DIRECTOR_VERSION=10 tests/native/test_ink_projector.c
+compile_standalone ink_kernels -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 \
     tests/native/test_ink_kernels.c
-compile rich_text_d6 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_rich_text.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile rich_text_d7 -DDIRECTOR64_DIRECTOR_VERSION=7 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_rich_text.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile rich_text_d85 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 tests/native/test_rich_text.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-
-
-
-compile director_d7 -DDIRECTOR64_DIRECTOR_VERSION=7 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_director_d7.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-
-
-
-compile director_d7_frame_events -DDIRECTOR64_DIRECTOR_VERSION=7 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_director_d6_frame_events.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-
-compile quicktime_d10 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_quicktime.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile quicktime_d85 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 tests/native/test_quicktime.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile flash_variants_d10 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_flash_variants.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile flash_variants_d85 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 tests/native/test_flash_variants.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile flash_playback_d10 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_flash_playback.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile flash_playback_d85 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 tests/native/test_flash_playback.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile film_sounds_d10 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_film_sounds.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile film_sounds_d85 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 tests/native/test_film_sounds.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile linked_d10 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_linked_movies.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile linked_d85 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 tests/native/test_linked_movies.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-for window_profile in d10 d85; do
+compile rich_text_d6 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_rich_text.c
+compile rich_text_d7 -DDIRECTOR64_DIRECTOR_VERSION=7 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_rich_text.c
+compile rich_text_d85 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 tests/native/test_rich_text.c
+compile director_d7 -DDIRECTOR64_DIRECTOR_VERSION=7 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_director_d7.c
+compile director_d7_frame_events -DDIRECTOR64_DIRECTOR_VERSION=7 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_director_d6_frame_events.c
+for profile in d10 d85; do
     options=(-DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1)
-    if [ "$window_profile" = d85 ]; then options+=(-DDIRECTOR64_D85=1); fi
-    compile "windows_$window_profile" "${options[@]}" -Iplatforms/web tests/native/test_windows.c \
-        platforms/web/compositor.c runtime/director/shape.c runtime/director/director.c runtime/lingo/lingo_runtime.c
+    if [ "$profile" = d85 ]; then options+=(-DDIRECTOR64_D85=1); fi
+    for test in quicktime flash_variants flash_playback film_sounds linked_movies windows keyboard imaging director_playback web_audio; do
+        compile "${test}_$profile" "${options[@]}" "tests/native/test_$test.c"
+    done
 done
-compile keyboard_d10 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_keyboard.c runtime/director/director.c runtime/lingo/lingo_runtime.c
 for button_profile in 6 10 85; do
     options=(-DDIRECTOR64_EXTENDED_D6=1)
     if [ "$button_profile" = 85 ]; then options+=(-DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_D85=1);
     else options+=(-DDIRECTOR64_DIRECTOR_VERSION="$button_profile"); fi
-    compile "buttons_$button_profile" "${options[@]}" tests/native/test_buttons.c \
-        runtime/director/director.c runtime/lingo/lingo_runtime.c
+    compile "buttons_$button_profile" "${options[@]}" tests/native/test_buttons.c
 done
-compile keyboard_d85 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 tests/native/test_keyboard.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile imaging_d10 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_imaging.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile imaging_d85 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 tests/native/test_imaging.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile director_d10 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_director_d10.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile director_playback_d10 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_director_playback.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile director_playback_d85 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 tests/native/test_director_playback.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile web_audio_d10 -Iplatforms/web -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_web_audio.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile web_audio_d85 -Iplatforms/web -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 tests/native/test_web_audio.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-compile flash_audio_hosts -Iplatforms/web -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_flash_audio_hosts.c
+compile director_d10 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_director_d10.c
+compile_standalone flash_audio_hosts -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_flash_audio_hosts.c
 # The D7/D10 lenient absent-cursor path conflicts with test_cursor's strict
 # D5/D6/D8 contract; test_director_d10.c covers the versioned behavior instead.
-compile director_d10_frame_events -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_director_d6_frame_events.c runtime/director/director.c runtime/lingo/lingo_runtime.c
+compile director_d10_frame_events -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_director_d6_frame_events.c
 for profile in 5 6 7 8 10 85; do
     options=(-DDIRECTOR64_DIRECTOR_VERSION="$profile")
     if [ "$profile" = 6 ] || [ "$profile" = 7 ] || [ "$profile" = 8 ] || [ "$profile" = 10 ]; then options+=(-DDIRECTOR64_EXTENDED_D6=1); fi
     if [ "$profile" = 85 ]; then options=(-DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1); fi
-    compile "transitions_d$profile" "${options[@]}" -Iplatforms/web \
-        tests/native/test_transitions.c platforms/web/compositor.c \
-        runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
+    compile "transitions_d$profile" "${options[@]}" tests/native/test_transitions.c
 done
-compile web_compositor -Iplatforms/web tests/native/test_web_compositor.c platforms/web/compositor.c runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
+compile web_compositor tests/native/test_web_compositor.c
 compile d7_blend_matte -DDIRECTOR64_DIRECTOR_VERSION=7 -DDIRECTOR64_EXTENDED_D6=1 \
-    -DDIRECTOR64_FULL_ENGINE=1 -DDIRECTOR64_NATIVE_STAGE=1 -Iplatforms/web \
-    tests/native/test_d7_blend_matte.c platforms/web/compositor.c \
-    runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
-compile shape_palette_d6_plain -Iplatforms/web tests/native/test_shape_palette.c platforms/web/compositor.c runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
+    -DDIRECTOR64_FULL_ENGINE=1 -DDIRECTOR64_NATIVE_STAGE=1 tests/native/test_d7_blend_matte.c
+compile shape_palette_d6_plain tests/native/test_shape_palette.c
 for profile in 5 6 7 8 10 85; do
     palette_options=(-DDIRECTOR64_DIRECTOR_VERSION="$profile")
     if [ "$profile" = 6 ] || [ "$profile" = 7 ] || [ "$profile" = 10 ]; then palette_options+=(-DDIRECTOR64_EXTENDED_D6=1); fi
     if [ "$profile" = 85 ]; then palette_options=(-DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1); fi
-    compile "shape_palette_d$profile" "${palette_options[@]}" -DDIRECTOR64_NATIVE_STAGE=1 -Iplatforms/web tests/native/test_shape_palette.c platforms/web/compositor.c runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
+    compile "shape_palette_d$profile" "${palette_options[@]}" -DDIRECTOR64_NATIVE_STAGE=1 tests/native/test_shape_palette.c
 done
-compile web_raster_casts -Iplatforms/web tests/native/test_web_raster_casts.c platforms/web/compositor.c runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
-compile web_raster_casts_extended_d6 -DDIRECTOR64_EXTENDED_D6=1 -Iplatforms/web tests/native/test_web_raster_casts.c platforms/web/compositor.c runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
-compile web_raster_casts_d85 -DDIRECTOR64_NATIVE_STAGE=1 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 -Iplatforms/web tests/native/test_web_raster_casts.c platforms/web/compositor.c runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
+compile web_raster_casts tests/native/test_web_raster_casts.c
+compile web_raster_casts_extended_d6 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_web_raster_casts.c
+compile web_raster_casts_d85 -DDIRECTOR64_NATIVE_STAGE=1 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 tests/native/test_web_raster_casts.c
 for profile in d5 d6_extended d7 d8 d10 d85; do
     options=(-DDIRECTOR64_NATIVE_STAGE=1)
     case "$profile" in
@@ -305,57 +264,26 @@ for profile in d5 d6_extended d7 d8 d10 d85; do
         d10) options+=(-DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1) ;;
         d85) options+=(-DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1) ;;
     esac
-    compile "web_compositor_fixes_$profile" "${options[@]}" -Iplatforms/web \
-        tests/native/test_web_compositor_fixes.c platforms/web/compositor.c \
-        runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
+    compile "web_compositor_fixes_$profile" "${options[@]}" tests/native/test_web_compositor_fixes.c
 done
 for profile in d10 d85; do
     options=(-DDIRECTOR64_NATIVE_STAGE=1 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1)
     if [ "$profile" = d85 ]; then options+=(-DDIRECTOR64_D85=1); fi
-    for test in avm1 avm1_original avm1_native flash_instances flash_masks flash_lifetime film_children film_playback flash_bridge cursor_xtra; do
-        compile "${test}_$profile" "${options[@]}" -Ibuild/tests "tests/native/test_$test.c" \
-            runtime/director/director.c runtime/lingo/lingo_runtime.c
+    for test in avm1 avm1_original avm1_native flash_instances flash_masks flash_lifetime \
+                film_children film_playback flash_bridge cursor_xtra \
+                web_video_hosts web_linked web_film_frames web_film_work \
+                web_render_cache web_metamorphic web_flash_text_hit web_flash_cache \
+                web_cursor_color flash_stops flash_geometry; do
+        compile "${test}_$profile" "${options[@]}" -Ibuild/tests "tests/native/test_$test.c"
     done
-    compile "web_video_hosts_$profile" "${options[@]}" -Iplatforms/web \
-        tests/native/test_web_video_hosts.c runtime/director/director.c runtime/lingo/lingo_runtime.c
-    compile "web_linked_$profile" "${options[@]}" -Iplatforms/web \
-        tests/native/test_web_linked.c platforms/web/compositor.c \
-        runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
-    compile "web_film_frames_$profile" "${options[@]}" -Iplatforms/web \
-        tests/native/test_web_film_frames.c platforms/web/compositor.c \
-        runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
-    compile "web_film_work_$profile" "${options[@]}" -Iplatforms/web \
-        tests/native/test_web_film_work.c platforms/web/compositor.c \
-        runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
     if [ "$profile" = d85 ]; then
-        compile web_film_backdrop_d85 "${options[@]}" -Iplatforms/web \
-            tests/native/test_web_film_backdrop.c platforms/web/compositor.c \
-            runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
+        compile web_film_backdrop_d85 "${options[@]}" tests/native/test_web_film_backdrop.c
     fi
-    compile "web_render_cache_$profile" "${options[@]}" -Iplatforms/web \
-        tests/native/test_web_render_cache.c platforms/web/compositor.c \
-        runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
-    compile "web_metamorphic_$profile" "${options[@]}" -Iplatforms/web \
-        tests/native/test_web_metamorphic.c platforms/web/compositor.c \
-        runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
-    compile "web_flash_text_hit_$profile" "${options[@]}" -Iplatforms/web \
-        tests/native/test_web_flash_text_hit.c platforms/web/compositor.c \
-        runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
-    compile "web_flash_cache_$profile" "${options[@]}" -Iplatforms/web \
-        tests/native/test_web_flash_cache.c platforms/web/compositor.c \
-        runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
-    compile "web_cursor_color_$profile" "${options[@]}" -Iplatforms/web \
-        tests/native/test_web_cursor_color.c platforms/web/compositor.c \
-        runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
-    compile "flash_stops_$profile" "${options[@]}" tests/native/test_flash_stops.c \
-        runtime/director/director.c runtime/lingo/lingo_runtime.c
-    compile "flash_geometry_$profile" "${options[@]}" tests/native/test_flash_geometry.c \
-        runtime/director/director.c runtime/lingo/lingo_runtime.c
 done
-compile package -Iruntime/package tests/native/test_package.c runtime/package/package.c
+compile package tests/native/test_package.c
 compile cast_images -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_D85=1 \
     -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_SAVE_SLOT_BYTES=16777216 \
-    tests/native/test_cast_images.c runtime/director/director.c runtime/lingo/lingo_runtime.c
+    tests/native/test_cast_images.c
 for profile in 6 85; do
     options=(-DDIRECTOR64_EXTENDED_D6=1)
     if [ "$profile" = 6 ]; then
@@ -364,16 +292,19 @@ for profile in 6 85; do
         options+=(-DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_D85=1)
     fi
     for feature in user_files user_images fileio_bytes; do
-        compile "${feature}_d$profile" "${options[@]}" "tests/native/test_$feature.c" \
-            runtime/director/director.c runtime/lingo/lingo_runtime.c
+        compile "${feature}_d$profile" "${options[@]}" "tests/native/test_$feature.c"
     done
 done
 
 # Android splits large bitmap draws across cores with OpenMP: the same pixel
 # contracts must hold with several threads.
 omp() {
-    OMP_NUM_THREADS=4 compile "$1_omp" -fopenmp "${@:2}" -Iplatforms/web "tests/native/test_${1%_d*}.c" \
-        platforms/web/compositor.c runtime/director/{director,shape}.c runtime/lingo/lingo_runtime.c
+    local name=$1
+    shift
+    "$cc" "${cflags[@]}" -fopenmp "${includes[@]}" "$@" "tests/native/test_${name%_d*}.c" \
+        build/tests/compositor_omp.o build/tests/director.o build/tests/shape.o \
+        build/tests/lingo_runtime.o -lm -o "build/tests/${name}_omp"
+    OMP_NUM_THREADS=4 "build/tests/${name}_omp"
 }
 omp web_compositor_fixes_d6 -DDIRECTOR64_DIRECTOR_VERSION=6 -DDIRECTOR64_EXTENDED_D6=1
 modern=(-DDIRECTOR64_NATIVE_STAGE=1 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1
@@ -384,9 +315,5 @@ done
 # The web and Android builds compile with clang, whose warnings differ from
 # the host compiler's (an unused static inline helper broke the web build).
 if command -v clang >/dev/null; then
-    for flags in "-DDIRECTOR64_DIRECTOR_VERSION=6" "${modern[*]}"; do
-        # shellcheck disable=SC2086
-        clang -std=c17 -Wall -Wextra -Werror -pedantic -fsyntax-only "${includes[@]}" \
-            -Iplatforms/web $flags platforms/web/compositor.c
-    done
+    clang "${cflags[@]}" -fsyntax-only "${includes[@]}" "${core_sources[@]}"
 fi

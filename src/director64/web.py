@@ -440,27 +440,14 @@ def notices(root: Path, header: str) -> str:
     return "\n\n".join(part.rstrip("\n") for part in parts) + "\n"
 
 
-def family_version(director_version: int) -> int:
-    """The runtime family for a port's Director version: Director 8.5 runs as
-    the D10 family (runtime/lingo/family.h)."""
-    return 10 if director_version == 850 else director_version // 100
-
-
 def family_defines(game: GameSpec) -> list[str]:
-    """The runtime family a game's tables are laid out for
-    (runtime/lingo/family.h)."""
+    """Host and game defaults for the unified runtime (runtime/lingo/family.h).
+    Director version, extended_d6, full_engine, and D8.5 semantics come from
+    the D64P v10 package header at load time."""
     port = game.data["port"]
-    defines = [
-        f"-DDIRECTOR64_DIRECTOR_VERSION={family_version(port['director_version'])}",
-        f"-DDIRECTOR64_EXTENDED_D6={int(port.get('extended_d6', False))}",
-    ]
-    if port.get("full_engine"):
-        if not port.get("extended_d6"):
-            raise ValueError(f"{game.slug}: full_engine requires extended_d6")
-        defines.append("-DDIRECTOR64_FULL_ENGINE=1")
-    # Director 8.5 media conventions inside the D10 family (ink.h masks).
-    if port["director_version"] == 850:
-        defines.append("-DDIRECTOR64_D85=1")
+    defines = []
+    if port.get("full_engine") and not port.get("extended_d6"):
+        raise ValueError(f"{game.slug}: full_engine requires extended_d6")
     if game.data.get("player", {}).get("stream_paths"):
         defines.append("-DDIRECTOR64_STREAM_PATHS=1")
     if port["director_version"] == 850 or port.get("full_engine"):

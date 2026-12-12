@@ -25,9 +25,8 @@ def test_profile_header_carries_the_player_table():
 
 def test_full_engine_keeps_source_family_and_exact_stream_directories():
     flags = web.family_defines(GameSpec.load("loewenzahn-3"))
-    assert "-DDIRECTOR64_DIRECTOR_VERSION=6" in flags
-    assert "-DDIRECTOR64_FULL_ENGINE=1" in flags
     assert "-DDIRECTOR64_STREAM_PATHS=1" in flags
+    assert not any(f.startswith("-DDIRECTOR64_DIRECTOR_VERSION=") for f in flags)
     assert "-DDIRECTOR64_D85=1" not in flags
     header = web.profile_header(GameSpec.load("loewenzahn-4"))
     path = web.c_string("C:\\DATA\\SLIDE\\BRUECK\\")
@@ -69,10 +68,7 @@ def test_painting_profiles_have_large_binary_cast_storage_only_where_required():
 
 def test_runtime_is_built_for_the_family_switches_and_package():
     willy = GameSpec.load("willy-werkel-cars")
-    assert web.family_defines(willy) == ["-DDIRECTOR64_DIRECTOR_VERSION=6",
-                                         "-DDIRECTOR64_EXTENDED_D6=1",
-                                         "-DDIRECTOR64_FULL_ENGINE=1",
-                                         "-DDIRECTOR64_MEDIA_ROOT=Willy1"]
+    assert web.family_defines(willy) == ["-DDIRECTOR64_MEDIA_ROOT=Willy1"]
     assert web.game_defines(willy) == ["-DDIRECTOR64_WILLY=1", "-DDIRECTOR64_GAME_PROBE=1"]
     command = web.compile_command(willy, willy.work / "web")
     assert command[0] == "emcc"

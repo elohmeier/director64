@@ -30,7 +30,10 @@ def main() -> int:
     cases = [
         {"id": "old-stage-bounds", "test": "tests/native/test_probe_state.c",
          "source": "platforms/web/probe_state.inc", "compositor": False,
-         "replace": [("<= WC_WIDTH - 10", "< 630"), ("<= WC_HEIGHT - 10", "< 470")]},
+         "replace": [
+             ("director.profile.stage_width ? director.profile.stage_width : 640u", "639u"),
+             ("director.profile.stage_height ? director.profile.stage_height : 480u", "479u"),
+         ]},
         {"id": "stale-scene", "test": "tests/native/test_web_metamorphic.c",
          "source": "platforms/web/compositor.c", "compositor": True,
          "replace": [("c->revision == d->visual_revision &&", "")]},
@@ -49,7 +52,7 @@ def main() -> int:
          "replace": [("x + 0.5f, &sample_x)", "x + 0.25f, &sample_x)")]},
         {"id": "ignored-idle-period", "test": "tests/native/test_idle_period.c",
          "source": "runtime/director/director.c", "compositor": False,
-         "replace": [("d->idle_handler_period>0 ?", "false ?")]},
+         "replace": [("d->idle_handler_period > 0 ?", "false ?")]},
         {"id": "hidden-inverse-offender", "test": "tests/native/test_web_film_work.c",
          "source": "platforms/web/compositor.c", "compositor": True,
          "replace": [("if(pixels>samples*WC_INVERSE_SCAN_RATIO && "
