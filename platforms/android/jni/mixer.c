@@ -21,7 +21,7 @@ enum { CHANNELS = 8, VIDEO_VOICES = 8, FLASH_VOICES = 64,
 
 typedef struct {
   sound_t *sound;
-  double position, rate;
+  double position, rate, rendered_at;
   bool looping, paused;
   double paused_at, paused_total;
   double pending_offset, pending_at;
@@ -142,6 +142,7 @@ static aaudio_data_callback_result_t render(AAudioStream *s, void *user, void *d
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
   }
   float level = atomic_load(&master);
+  double render_stamp = active_now();
   for (unsigned v = 0; v < VOICES; v++) {
     voice_t *voice = &voices[v];
     sound_t *sound = voice->sound;
@@ -178,6 +179,8 @@ static aaudio_data_callback_result_t render(AAudioStream *s, void *user, void *d
       out[i * 2 + 1] += r * (gain / 32768.0f);
       voice->position += step;
     }
+    if (voice->sound)
+      voice->rendered_at = render_stamp;
   }
   pthread_mutex_unlock(&lock);
   for (int32_t i = 0; i < frames * 2; i++)
@@ -230,6 +233,8 @@ static void open_output(void) {
   AAudioStreamBuilder_setChannelCount(builder, 2);
   AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_GAME);
   AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_SONIFICATION);
+  AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
+  AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
   AAudioStreamBuilder_setDataCallback(builder, render, NULL);
   AAudioStreamBuilder_setErrorCallback(builder, failed, NULL);
   result = AAudioStreamBuilder_openStream(builder, &stream);
@@ -245,12 +250,21 @@ static void open_output(void) {
       stream = NULL;
     } else {
       output_rate = rate;
+      int32_t burst = AAudioStream_getFramesPerBurst(stream);
+      int32_t cap = AAudioStream_getBufferCapacityInFrames(stream);
+      if (burst > 0 && cap > 0) {
+        int32_t target = burst * 2;
+        if (target > cap) target = cap;
+        AAudioStream_setBufferSizeInFrames(stream, target);
+      }
       result = AAudioStream_requestStart(stream);
       if (result != AAUDIO_OK) {
         output_failure("could not start audio output", result);
         AAudioStream_close(stream);
         stream = NULL;
-      } else LOG("audio output %d Hz", output_rate);
+      } else LOG("audio output %d Hz mode=%d burst=%d buf=%d", output_rate,
+                 AAudioStream_getPerformanceMode(stream), burst,
+                 AAudioStream_getBufferSizeInFrames(stream));
     }
   }
   AAudioStreamBuilder_delete(builder);
@@ -339,6 +353,7 @@ static void start(unsigned v, sound_t *sound, bool looping, uint32_t loop_start,
   voice->loop_end = at.loop_end;
   if (!at.looping && at.position >= sound->frames) { sound_release(sound); return; }
   voice->position = at.position;
+  voice->rendered_at = 0;
   voice->rate = voice->rate > 0 ? voice->rate : 1.0;
   voice->sound = sound;
 }
@@ -348,6 +363,7 @@ static void stop_voice(unsigned v) {
   voice->pending = 0;
   voice->paused = false;
   voice->paused_total = 0;
+  voice->rendered_at = 0;
   voice->release_offset = -1;
   if (voice->sound)
     sound_release(voice->sound);
@@ -536,6 +552,26 @@ void audio_break_loop(unsigned channel) {
     voice->looping = false;
   }
   pthread_mutex_unlock(&lock);
+}
+
+int32_t audio_position_ms(unsigned channel) {
+  if (channel >= CHANNELS) return -1;
+  double latency = 0.0;
+  if (stream && output_rate > 0) {
+    int64_t ts_frame = 0, ts_ns = 0;
+    bool have_ts = AAudioStream_getTimestamp(stream, CLOCK_MONOTONIC, &ts_frame, &ts_ns) == AAUDIO_OK;
+    int64_t written = AAudioStream_getFramesWritten(stream);
+    int32_t buf = AAudioStream_getBufferSizeInFrames(stream);
+    latency = audio_output_latency_s(written, ts_frame, ts_ns, now(), output_rate, buf, have_ts);
+  }
+  pthread_mutex_lock(&lock);
+  const voice_t *voice = &voices[channel];
+  int32_t ms = audio_presented_ms(
+      voice->position, voice->sound ? voice->sound->rate : 0, voice->rate,
+      voice->rendered_at, active_now(), latency,
+      voice->paused || atomic_load(&suspended), voice->pending != 0);
+  pthread_mutex_unlock(&lock);
+  return ms;
 }
 
 void audio_gain(unsigned channel, float gain) {

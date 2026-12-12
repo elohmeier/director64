@@ -36,6 +36,9 @@ typedef struct {
                 uint32_t loop_start, uint32_t loop_end);
   void (*sound_pause)(void *ctx, unsigned channel, bool paused);
   void (*sound_break_loop)(void *ctx, unsigned channel);
+  // Optional hardware-compensated playback position in milliseconds; < 0 falls
+  // back to the runtime service clock.
+  int32_t (*sound_position)(void *ctx, unsigned channel);
   void (*gain)(void *ctx, unsigned channel, float gain);
   // The flash image holds a new save generation (ok) or a failed commit.
   void (*save_commit)(void *ctx, bool ok);

@@ -2165,9 +2165,16 @@ bool wc_render(wc_t *c, dg_runtime_t *d, int pointer_x, int pointer_y,
     externals = externals * 31 + (d->ticks < d->alert_until);
     externals = externals * 31 + d->native_dialog;
   }
-  bool same_scene = !c->cache_disabled && c->drawn && c->owner == d && c->movie == d->movie &&
-      c->revision == d->visual_revision && c->background == background &&
-      c->externals == externals;
+  // Director does not present a newly entered frame until prepareFrame drains
+  // and any queued score/puppet transition starts; holding the last stage image
+  // across a mid-prepareFrame budget yield prevents flashing the raw target
+  // frame and corrupting transition_previous (e.g. HOF exit black abdecker).
+  bool hold_prepare = modern && d->phase == 0 && c->drawn && c->owner == d &&
+      !d->transition_active && !d->values->failed &&
+      (d->transition_pending || d->event_cursor > 0 || d->values->depth > 0);
+  bool same_scene = hold_prepare || (!c->cache_disabled && c->drawn && c->owner == d &&
+      c->movie == d->movie && c->revision == d->visual_revision &&
+      c->background == background && c->externals == externals);
   if (!transition_changed && same_scene && dg_cursor_equal(c->cursor, cursor) && c->pointer_shown == pointer_shown &&
       (!pointer_shown || (c->pointer_x == pointer_x && c->pointer_y == pointer_y)) &&
       !d->values->failed)
@@ -2412,16 +2419,18 @@ bool wc_render(wc_t *c, dg_runtime_t *d, int pointer_x, int pointer_y,
                   c->cursor_rect[2], c->cursor_rect[3]);
     }
   }
-  c->drawn = true;
-  c->owner = d;
-  c->movie = d->movie;
-  c->revision = d->visual_revision;
+  if (!hold_prepare) {
+    c->drawn = true;
+    c->owner = d;
+    c->movie = d->movie;
+    c->revision = d->visual_revision;
+    c->background = background;
+    c->externals = externals;
+  }
   c->cursor = cursor;
   c->pointer_x = pointer_x;
   c->pointer_y = pointer_y;
   c->pointer_shown = pointer_shown;
-  c->background = background;
-  c->externals = externals;
   if(c->frame_pixels>c->work.peak_frame_pixels)c->work.peak_frame_pixels=c->frame_pixels;
   if(c->frame_inverse_pixels>c->work.peak_frame_inverse_pixels)
     c->work.peak_frame_inverse_pixels=c->frame_inverse_pixels;

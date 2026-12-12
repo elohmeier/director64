@@ -77,17 +77,60 @@ static void cast_and_repeated_reveals(void) {
  for(unsigned n=0;n<sizeof(effects)/sizeof(*effects);n++) {
   boot();queue(effects[n],effects[n]>=50?2:1,1);render();
   bool intermediate=false;
+  unsigned prev_newer=0;
   for(unsigned i=0;i<30;i++) {
    assert(dg_tick(&d,0,0,false,DG_SERVICE_BUDGET));render();
    unsigned old=0,newer=0;
    for(unsigned y=0;y<48;y++)for(unsigned x=0;x<64;x++) {
     uint32_t p=c.pixels[y*WC_WIDTH+x];old+=p==0xff0000ffu;newer+=p==0xffff0000u;
    }
+   if(effects[n]<=10)assert(newer>=prev_newer);
+   prev_newer=newer;
    intermediate|=old && newer;
   }
   assert(intermediate && c.pixels[63+47*WC_WIDTH]==0xffff0000u);
  }
+ // Edges-In wipes (6, 8, 10) must reveal from outer edges inward while keeping
+ // the center as the previous frame until completion (never backwards).
+ const unsigned edges_in[]={6,8,10};
+ for(unsigned n=0;n<3;n++) {
+  boot();queue(edges_in[n],1,1);render();
+  assert(c.pixels[24*WC_WIDTH+32]==0xff0000ffu);
+  for(unsigned i=0;i<10;i++){assert(dg_tick(&d,0,0,false,DG_SERVICE_BUDGET));render();}
+  assert(c.pixels[24*WC_WIDTH+32]==0xff0000ffu);
+  if(edges_in[n]==6||edges_in[n]==10)assert(c.pixels[24*WC_WIDTH+0]==0xffff0000u);
+  if(edges_in[n]==8||edges_in[n]==10)assert(c.pixels[0*WC_WIDTH+32]==0xffff0000u);
+  for(unsigned i=10;i<30;i++){assert(dg_tick(&d,0,0,false,DG_SERVICE_BUDGET));render();}
+  assert(!d.transition_active && c.pixels[24*WC_WIDTH+32]==0xffff0000u);
+ }
  boot();queue(0,1,1);render();assert(!d.transition_active && c.pixels[0]==0xffff0000u);
+}
+static void hold_prepare_preserves_previous(void) {
+ boot();
+ // Simulate a mid-prepareFrame budget yield on a newly entered frame (phase=0)
+ // before begin_transition runs: wc_render must hold the old stage pixels so
+ // transition_previous captures the outgoing scene instead of flashing next.
+ d.phase=0;d.event_cursor=1;
+ d.sprites[1].value.fore=2;dg_sprite_changed(&d,1);
+ // Even if the pointer/cursor changes while holding prepareFrame, c->revision
+ // must stay at the rendered previous scene so the subsequent transition renders
+ // the new target frame rather than treating it as same_scene.
+ wc_render(&c,&d,4,4,true,0);
+ assert(c.pixels[24*WC_WIDTH+32]==0xff0000ffu);
+ // Once prepareFrame finishes and starts an Edges-In transition, previous is intact.
+ lv_t args[]={lv_num(10),lv_num(2),lv_num(1),lv_num(1)},out={0};bool yield=false;
+ assert(v.services.call(&v,"puppettransition",4,args,&out,&yield));
+ // Still mid-prepareFrame with transition_pending: previous stays intact.
+ wc_render(&c,&d,5,5,true,0);
+ assert(c.pixels[24*WC_WIDTH+32]==0xff0000ffu);
+ assert(v.services.call(&v,"updatestage",0,NULL,&out,&yield));
+ d.phase=1;d.event_cursor=0;
+ wc_render(&c,&d,0,0,false,0);
+ assert(c.pixels[24*WC_WIDTH+32]==0xff0000ffu);
+ for(unsigned i=0;i<15;i++){assert(dg_tick(&d,0,0,false,DG_SERVICE_BUDGET));wc_render(&c,&d,0,0,false,0);}
+ assert(c.pixels[24*WC_WIDTH+32]==0xff0000ffu && c.pixels[0]==0xffff0000u);
+ for(unsigned i=15;i<30;i++){assert(dg_tick(&d,0,0,false,DG_SERVICE_BUDGET));wc_render(&c,&d,0,0,false,0);}
+ assert(!d.transition_active && c.pixels[24*WC_WIDTH+32]==0xffff0000u);
 }
 static void score_reveal_pauses_enterframe(void) {
  boot();
@@ -106,4 +149,4 @@ static void score_reveal_pauses_enterframe(void) {
  assert(!d.transition_active && entered==before+1);
  d.movie=&movie;
 }
-int main(void) {timing_and_geometry();cast_and_repeated_reveals();score_reveal_pauses_enterframe();wc_release(&c);wc_release(&uncached);puts("transition timing/render/cache contracts passed");}
+int main(void) {timing_and_geometry();cast_and_repeated_reveals();hold_prepare_preserves_previous();score_reveal_pauses_enterframe();wc_release(&c);wc_release(&uncached);puts("transition timing/render/cache contracts passed");}

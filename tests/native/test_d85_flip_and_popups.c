@@ -156,6 +156,9 @@ static dg_member_t members[] = {
     // 12: Unbound D8.5 linked sound stub (authoring path, no packaged asset).
     {.id = DG_ID(1, 1, 12), .number = 12, .cast = 1, .type = 6, .name = "titel_abspann",
      .text = "F:\\Burn\\data\\Global\\globSound:titel_abspann.aif"},
+    // 13: Multi-line #text member (like VORSPANN c1#110 / LOGIN c1#13).
+    {.id = DG_ID(1, 1, 13), .number = 13, .cast = 1, .type = 3, .name = "title",
+     .width = 472, .height = 392, .reg_x = 0, .reg_y = 0, .text = "Die\rGespenster"},
 };
 
 static const dg_behavior_t click_beh = {DG_ID(1, 1, 3), ""};
@@ -193,7 +196,7 @@ static const dg_delta_t deltas[] = {
 static const dg_frame_t frames[] = {{0, 3}, {3, 0}, {3, 1}, {4, 2}};
 static const dg_movie_t movie = {
     .id = 1, .code = &code, .casts = &cast, .cast_count = 1,
-    .members = members, .member_count = 12,
+    .members = members, .member_count = 13,
     .frames = frames, .frame_count = 4, .deltas = deltas,
     .palette = palette, .stage_color = 0x102030, .tempo = 30};
 
@@ -369,8 +372,23 @@ int main(void) {
           (lv_t[]){lv_num(1), lv_text(&values, "titel_abspann", false)});
   assert(!values.failed);
 
+  // 8. Score-stretched #text sprite (byte 1 bit 0x80 on VORSPANN f344 / LOGIN f12)
+  // keeps its authored member box height rather than clipping to stale 66px score height,
+  // while explicit Lingo sprite.height overrides (DG_SIZE) are still respected.
+  director.sprites[6] = (dg_sprite_t){
+      .value = {.member = DG_ID(1, 1, 13), .type = 16, .x = 167, .y = 51,
+                .width = 472, .height = 66, .ink = 36, .blend = 100},
+      .visible = true, .stretch = true};
+  dg_sprite_changed(&director, 6);
+  int tl = 0, tt = 0, tr = 0, tb = 0;
+  dg_sprite_bounds(&director, &director.sprites[6], &tl, &tt, &tr, &tb);
+  assert(tl == 167 && tt == 51 && tr == 167 + 472 && tb == 51 + 392);
+  lv_set(&values, NULL, "height", lv_make(LV_SPRITE, 6), lv_num(120));
+  dg_sprite_bounds(&director, &director.sprites[6], &tl, &tt, &tr, &tb);
+  assert(tb - tt == 120);
+
   wc_release(&compositor);
   dg_films_dispose(&director);
-  puts("Director 8.5 flipH/flipV bounds, score/film flips, proplist call and mouseDownScript stopEvent passed");
+  puts("Director 8.5 flipH/flipV bounds, score/film flips, text stretch, proplist call and mouseDownScript stopEvent passed");
   return 0;
 }

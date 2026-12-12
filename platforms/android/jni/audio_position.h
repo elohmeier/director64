@@ -28,4 +28,45 @@ static inline audio_start_position_t audio_start_position(
   }
   return out;
 }
+
+// Output pipeline latency in seconds from AAudio's presentation timestamp,
+// falling back to the active buffer size when timestamps have not settled yet.
+static inline double audio_output_latency_s(
+    int64_t frames_written, int64_t timestamp_frame, int64_t timestamp_ns,
+    double now_s, int32_t output_rate, int32_t buffer_frames,
+    bool have_timestamp) {
+  if (output_rate <= 0) return 0.0;
+  double latency = 0.0;
+  if (have_timestamp && frames_written >= timestamp_frame) {
+    double written_at = (double)timestamp_ns / 1e9 +
+                        (double)(frames_written - timestamp_frame) / (double)output_rate;
+    latency = written_at - now_s;
+  } else if (buffer_frames > 0) {
+    latency = (double)buffer_frames / (double)output_rate;
+  }
+  if (latency < 0.0) return 0.0;
+  if (latency > 0.5) return 0.5;
+  return latency;
+}
+
+// Presented playback position in milliseconds for lip-sync / cue points.
+// Holds at 0 while async decode is pending or the initial burst is still in
+// the output pipeline; returns -1 when no sound is active.
+static inline int32_t audio_presented_ms(
+    double mixed_frames, uint32_t sound_rate, double play_rate,
+    double rendered_at, double active_now_s, double output_latency_s,
+    bool paused, bool pending) {
+  if (pending) return 0;
+  if (!sound_rate) return -1;
+  double mixed_s = mixed_frames / (double)sound_rate;
+  double interp_s = 0.0;
+  if (!paused && rendered_at > 0.0) {
+    interp_s = (active_now_s - rendered_at) * (play_rate > 0.0 ? play_rate : 1.0);
+    if (interp_s < 0.0) interp_s = 0.0;
+    if (interp_s > 0.1) interp_s = 0.1;
+  }
+  double presented_s = mixed_s + interp_s - output_latency_s;
+  if (presented_s < 0.0) presented_s = 0.0;
+  return (int32_t)(presented_s * 1000.0);
+}
 #endif

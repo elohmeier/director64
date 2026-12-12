@@ -19,6 +19,8 @@ uint32_t audio_play_stream(unsigned channel, const char *name);
 void audio_stop(unsigned channel);
 void audio_pause(unsigned channel, bool paused);
 void audio_break_loop(unsigned channel);
+// Hardware-compensated playback position in milliseconds, or -1 if inactive.
+int32_t audio_position_ms(unsigned channel);
 void audio_gain(unsigned channel, float gain);
 // The player's volume over the game's own gains.
 void audio_volume(float volume);

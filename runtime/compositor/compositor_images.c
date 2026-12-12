@@ -666,6 +666,7 @@ const wc_image_t *wc_masked_image(wc_t *c, dg_runtime_t *d, const dg_member_t *m
     if (cached) return cached;
   }
   *temporary = *source;
+  temporary->gpu_id = 0;
   temporary->pixels = malloc((size_t)source->width * source->height * sizeof(*source->pixels));
   if (!temporary->pixels) { lv_fail(d->values, "mask image allocation"); return NULL; }
   memcpy(temporary->pixels, source->pixels,

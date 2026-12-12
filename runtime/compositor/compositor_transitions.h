@@ -126,15 +126,19 @@ static void transition_compose(wc_t *c,const dg_runtime_t *d) {
     else if (type == 3) { ry1 = t + (int)dy; }
     else if (type == 4) { ry0 = b - (int)dy; }
     else if (type == 5 || type == 6) {
-      rx0 = l + (int)((w - dx) / 2); rx1 = l + (int)((w + dx) / 2);
       invert = (type == 6);
+      unsigned bw = invert ? w - dx : dx;
+      rx0 = l + (int)((w - bw) / 2); rx1 = l + (int)((w + bw) / 2);
     } else if (type == 7 || type == 8) {
-      ry0 = t + (int)((h - dy) / 2); ry1 = t + (int)((h + dy) / 2);
       invert = (type == 8);
+      unsigned bh = invert ? h - dy : dy;
+      ry0 = t + (int)((h - bh) / 2); ry1 = t + (int)((h + bh) / 2);
     } else {
-      rx0 = l + (int)((w - dx) / 2); rx1 = l + (int)((w + dx) / 2);
-      ry0 = t + (int)((h - dy) / 2); ry1 = t + (int)((h + dy) / 2);
       invert = (type == 10);
+      unsigned bw = invert ? w - dx : dx;
+      unsigned bh = invert ? h - dy : dy;
+      rx0 = l + (int)((w - bw) / 2); rx1 = l + (int)((w + bw) / 2);
+      ry0 = t + (int)((h - bh) / 2); ry1 = t + (int)((h + bh) / 2);
     }
     if (!invert) {
       // Reveal inside [rx0,rx1) x [ry0,ry1); keep previous outside.
@@ -180,8 +184,9 @@ static void transition_compose(wc_t *c,const dg_runtime_t *d) {
     else if(type==3)reveal=yy<dy;
     else if(type==4)reveal=yy>=h-dy;
     else if(type>=5 && type<=10) {
-      bool center_x=xx>=(w-dx)/2 && xx<(w+dx)/2;
-      bool center_y=yy>=(h-dy)/2 && yy<(h+dy)/2;
+      unsigned bw=(type&1)?dx:w-dx,bh=(type&1)?dy:h-dy;
+      bool center_x=xx>=(w-bw)/2 && xx<(w+bw)/2;
+      bool center_y=yy>=(h-bh)/2 && yy<(h+bh)/2;
       reveal=(type==5 || type==6)?center_x:(type==7 || type==8)?center_y:center_x&&center_y;
       if(!(type&1))reveal=!reveal;
     } else if(type==26) {

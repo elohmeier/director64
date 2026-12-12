@@ -498,6 +498,7 @@ pub fn convert_movie(fs: &mut dyn Files, sources: &mut Sources, job: &MovieJob) 
                     .ok_or_else(|| format!("missing {fourcc} bytes"))?;
                 Ok(Some(data))
             };
+            let film_cast_map = casts[i].get("filmCastMap").and_then(Value::as_array).map(Vec::as_slice);
             let context = Member {
                 i,
                 id,
@@ -508,6 +509,7 @@ pub fn convert_movie(fs: &mut dyn Files, sources: &mut Sources, job: &MovieJob) 
                 movie_name: &movie_name,
                 director_version,
                 castlist: &castlist,
+                film_cast_map,
                 key: &key,
                 raw: &raw,
                 parsed: &parsed,
@@ -642,6 +644,7 @@ struct Member<'a> {
     movie_name: &'a str,
     director_version: i64,
     castlist: &'a [Value],
+    film_cast_map: Option<&'a [Value]>,
     key: &'a [Value],
     raw: &'a HashMap<(String, i64), &'a [u8]>,
     parsed: &'a HashMap<(String, i64), &'a Value>,
@@ -921,76 +924,103 @@ fn convert_member<'c>(
                 {
                     palette = job.common_palette.map(<[u8]>::to_vec);
                 } else {
-                    let pal_lib = if meta.palette_cast == -1 {
-                        m.i as i64
-                    } else {
-                        (meta.palette_cast - 1).max(0)
-                    };
-                    let library = m.castlist.get(pal_lib as usize);
-                    let file_path = library.and_then(|l| l["filePath"].as_str()).unwrap_or("");
-                    let pal_link = if file_path.is_empty() {
-                        let lid = library.map(|l| l["id"].clone()).unwrap_or(Value::Null);
-                        m.key
-                            .iter()
-                            .find(|k| k["castID"] == lid && k["fourCC"] == "CAS*")
-                    } else {
-                        None
-                    };
-                    let pal_cast = pal_link
-                        .and_then(|l| m.parsed.get(&("CAS*".to_string(), int(&l["sectionID"]))));
-                    if pal_cast.is_none() && !file_path.is_empty() {
-                        let filename = cast_file_name(file_path);
-                        let resolved = policy["external_cast_aliases"]
-                            .get(&filename)
-                            .and_then(Value::as_str)
-                            .unwrap_or(&filename)
-                            .to_string();
-                        let movie_path = sources
-                            .source_paths
-                            .get(m.source_name)
-                            .and_then(Value::as_str)
-                            .unwrap_or(m.source_name)
-                            .to_string();
-                        let resolved = resolve_cast_file(
-                            file_path,
-                            &resolved,
-                            &movie_path,
-                            sources.source_paths,
-                            policy,
-                        );
-                        palette = Some(
-                            match sources.external_palette(fs, &resolved, meta.palette) {
-                                Ok(bytes) => bytes,
-                                Err(error) => {
-                                    match palette_repair(m, child, &meta, cast_number, member, limits)? {
-                                        Some(bytes) => bytes,
-                                        None => palette_fallback(m, policy, &meta, cast_number, member, limits)?.ok_or(error)?,
+                    // Director 7+ bitmaps referencing a palette in another castlib store
+                    // a 0-based index into this cast's `ccl ` cross-cast table (`filmCastMap`),
+                    // while `-1` names the bitmap's own castlib. Resolve through `ccl ` first
+                    // before falling back to direct castlib indexing or `palette_repair`.
+                    let mut ccl_external: Option<&str> = None;
+                    let mut ccl_cast: Option<i64> = None;
+                    if meta.palette_cast >= 0 {
+                        if let Some(entry) = m
+                            .film_cast_map
+                            .and_then(|map| map.get(meta.palette_cast as usize))
+                        {
+                            if let Some(cast_num) = entry.as_i64().filter(|&c| c >= 1) {
+                                ccl_cast = Some(cast_num - 1);
+                            } else if let Some(file) = entry.get("file").and_then(Value::as_str) {
+                                ccl_external = Some(file);
+                            }
+                        }
+                    }
+                    if let Some(file) = ccl_external {
+                        if let Ok(bytes) = sources.external_palette(fs, file, meta.palette) {
+                            palette = Some(bytes);
+                        }
+                    }
+                    if palette.is_none() {
+                        let pal_lib = if meta.palette_cast == -1 {
+                            m.i as i64
+                        } else if let Some(mapped) = ccl_cast {
+                            mapped
+                        } else {
+                            (meta.palette_cast - 1).max(0)
+                        };
+                        let library = m.castlist.get(pal_lib as usize);
+                        let file_path = library.and_then(|l| l["filePath"].as_str()).unwrap_or("");
+                        let pal_link = if file_path.is_empty() {
+                            let lid = library.map(|l| l["id"].clone()).unwrap_or(Value::Null);
+                            m.key
+                                .iter()
+                                .find(|k| k["castID"] == lid && k["fourCC"] == "CAS*")
+                        } else {
+                            None
+                        };
+                        let pal_cast = pal_link
+                            .and_then(|l| m.parsed.get(&("CAS*".to_string(), int(&l["sectionID"]))));
+                        if pal_cast.is_none() && !file_path.is_empty() {
+                            let filename = cast_file_name(file_path);
+                            let resolved = policy["external_cast_aliases"]
+                                .get(&filename)
+                                .and_then(Value::as_str)
+                                .unwrap_or(&filename)
+                                .to_string();
+                            let movie_path = sources
+                                .source_paths
+                                .get(m.source_name)
+                                .and_then(Value::as_str)
+                                .unwrap_or(m.source_name)
+                                .to_string();
+                            let resolved = resolve_cast_file(
+                                file_path,
+                                &resolved,
+                                &movie_path,
+                                sources.source_paths,
+                                policy,
+                            );
+                            palette = Some(
+                                match sources.external_palette(fs, &resolved, meta.palette) {
+                                    Ok(bytes) => bytes,
+                                    Err(error) => {
+                                        match palette_repair(m, child, &meta, cast_number, member, limits)? {
+                                            Some(bytes) => bytes,
+                                            None => palette_fallback(m, policy, &meta, cast_number, member, limits)?.ok_or(error)?,
+                                        }
+                                    }
+                                },
+                            );
+                        } else {
+                            let cast_id = match pal_cast {
+                                None => None,
+                                Some(pc) => {
+                                    let library = library.ok_or(
+                                        "Cannot read properties of undefined (reading 'minMember')",
+                                    )?;
+                                    let index = meta.palette - int(&library["minMember"]);
+                                    if index < 0 {
+                                        None
+                                    } else {
+                                        pc["memberIDs"].get(index as usize).map(int)
                                     }
                                 }
-                            },
-                        );
-                    } else {
-                        let cast_id = match pal_cast {
-                            None => None,
-                            Some(pc) => {
-                                let library = library.ok_or(
-                                    "Cannot read properties of undefined (reading 'minMember')",
-                                )?;
-                                let index = meta.palette - int(&library["minMember"]);
-                                if index < 0 {
-                                    None
-                                } else {
-                                    pc["memberIDs"].get(index as usize).map(int)
-                                }
-                            }
-                        };
-                        palette = match child(cast_id, "CLUT", true) {
-                            Ok(found) => found.map(<[u8]>::to_vec),
-                            Err(error) => Some(match palette_repair(m, child, &meta, cast_number, member, limits)? {
-                                Some(bytes) => bytes,
-                                None => palette_fallback(m, policy, &meta, cast_number, member, limits)?.ok_or(error)?,
-                            }),
-                        };
+                            };
+                            palette = match child(cast_id, "CLUT", true) {
+                                Ok(found) => found.map(<[u8]>::to_vec),
+                                Err(error) => Some(match palette_repair(m, child, &meta, cast_number, member, limits)? {
+                                    Some(bytes) => bytes,
+                                    None => palette_fallback(m, policy, &meta, cast_number, member, limits)?.ok_or(error)?,
+                                }),
+                            };
+                        }
                     }
                 }
             }

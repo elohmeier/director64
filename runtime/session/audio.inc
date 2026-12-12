@@ -102,6 +102,11 @@ static unsigned sound_position(void *ctx, unsigned channel) {
   (void)ctx;
   if (channel >= DG_SOUND_CHANNELS)
     return 0;
+  if (host.sound_position && sound_busy(NULL, channel)) {
+    int32_t live = host.sound_position(host.ctx, channel);
+    if (live >= 0)
+      return (unsigned)live;
+  }
   unsigned now = sound_paused[channel] ? sound_paused_at[channel] : director.ticks;
   if (sound_loops[channel].rate) {
     uint64_t position = sound_frame(channel, now);

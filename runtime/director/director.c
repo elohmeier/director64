@@ -809,7 +809,13 @@ void dg_sprite_rect(dg_runtime_t *d, const dg_sprite_t *s, int *left,
   if (m) {
     rx = m->reg_x;
     ry = m->reg_y;
-    if (!s->stretch && ((m->width && m->height) ||
+    // Director 7+ text/field cast members size to their member box rather than
+    // clipping to a stale score height when a tween span sets byte 1 bit 0x80
+    // (verified on native Windows Director 8.5.1r104 VORSPANN f344 / LOGIN f12).
+    bool unstretched_text = dg_p_modern(&d->profile) &&
+        (m->type == 3 || m->type == 7) && !dg_button_kind(m) &&
+        !(s->auto_mask & DG_SIZE);
+    if ((!s->stretch || unstretched_text) && ((m->width && m->height) ||
                         (dg_p_extended(&d->profile) && m->type == 1)) &&
         (!dg_p_modern(&d->profile) || !dg_button_kind(m))) {
       width = m->width;

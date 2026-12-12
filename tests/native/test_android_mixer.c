@@ -19,6 +19,11 @@ int __android_log_print(int p, const char *tag, const char *fmt, ...) {
   (void)fmt;
   return 0;
 }
+int AAudioStream_getTimestamp(AAudioStream *s, clockid_t c, int64_t *f, int64_t *ns) {
+  (void)s; (void)c; (void)f; (void)ns; return -1;
+}
+int64_t AAudioStream_getFramesWritten(AAudioStream *s) { (void)s; return 0; }
+int32_t AAudioStream_getBufferSizeInFrames(AAudioStream *s) { (void)s; return 0; }
 sound_t *sound_retain(sound_t *s) {
   if (s)
     atomic_fetch_add(&s->references, 1);
@@ -120,9 +125,12 @@ int main(void) {
         audio_suspend(false);
         render(NULL, NULL, out, 10);
         assert(out[0] > 0.3f && voices[v].position == 10);
+        // audio_position_ms reports live mixed position (10 frames @ 100 Hz = 100ms).
+        assert(audio_position_ms(0) == 100);
       }
     }
     stop_voice(v);
+    assert(audio_position_ms(0) == -1);
     for (unsigned i = 0; i < cache_count; i++) {
       sound_release(cache[i].sound);
       free(cache[i].name);

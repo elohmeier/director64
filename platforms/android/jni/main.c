@@ -305,6 +305,10 @@ static void host_sound_break_loop(void *ctx, unsigned channel) {
   (void)ctx;
   audio_break_loop(channel);
 }
+static int32_t host_sound_position(void *ctx, unsigned channel) {
+  (void)ctx;
+  return audio_position_ms(channel);
+}
 static void host_sound(void *ctx, unsigned channel, const char *asset,
                        bool looping, uint32_t loop_start, uint32_t loop_end) {
   (void)ctx;
@@ -775,6 +779,7 @@ static void *game(void *arg) {
       .sound = host_sound,
       .sound_pause = host_sound_pause,
       .sound_break_loop = host_sound_break_loop,
+      .sound_position = host_sound_position,
       .gain = host_gain,
       .save_commit = host_save_commit,
       .trace = host_trace,
