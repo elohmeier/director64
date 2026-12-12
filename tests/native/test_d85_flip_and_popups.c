@@ -26,6 +26,9 @@ static bool should_stop_event;
 static int hand_begin_count, hand_set_count;
 static char hand_seen_in_begin[32];
 static char hand_saved_name[32];
+static int span_begin_count, span_end_count;
+static int frame_begin_count, frame_end_count;
+static int anc_begin_count, anc_end_count;
 
 static lv_flow_t on_open_popup(lv_runtime_t *r, lv_frame_t *f) {
   lv_t tag = lv_get(r, f, "ptag", f->locals[0]);
@@ -84,6 +87,37 @@ static lv_flow_t on_hand_set_names(lv_runtime_t *r, lv_frame_t *f) {
   snprintf(hand_saved_name, sizeof(hand_saved_name), "%s", lv_cstr(r, nm));
   return LV_RETURN;
 }
+static lv_flow_t on_span_begin(lv_runtime_t *r, lv_frame_t *f) {
+  (void)r; (void)f;
+  span_begin_count++;
+  return LV_RETURN;
+}
+static lv_flow_t on_span_end(lv_runtime_t *r, lv_frame_t *f) {
+  (void)r; (void)f;
+  span_end_count++;
+  return LV_RETURN;
+}
+static lv_flow_t on_frame_begin(lv_runtime_t *r, lv_frame_t *f) {
+  (void)r; (void)f;
+  frame_begin_count++;
+  return LV_RETURN;
+}
+static lv_flow_t on_frame_end(lv_runtime_t *r, lv_frame_t *f) {
+  (void)r; (void)f;
+  frame_end_count++;
+  return LV_RETURN;
+}
+static lv_flow_t on_anc_begin(lv_runtime_t *r, lv_frame_t *f) {
+  anc_begin_count++;
+  lv_t anc = lv_instance(r, lv_make(LV_SCRIPT, DG_ID(1, 1, 17)));
+  lv_set(r, f, "ancestor", f->locals[0], anc);
+  return LV_RETURN;
+}
+static lv_flow_t on_anc_end(lv_runtime_t *r, lv_frame_t *f) {
+  (void)r; (void)f;
+  anc_end_count++;
+  return LV_RETURN;
+}
 
 static const char *const me_local[] = {"me"};
 static const lv_handler_t handlers[] = {
@@ -103,9 +137,21 @@ static const lv_handler_t handlers[] = {
      .arguments = 1, .locals = 1, .local_names = me_local, .step = on_hand_begin},
     {.name = "setmynames", .member = 9, .cast = "Internal", .kind = "BehaviorScript",
      .arguments = 1, .locals = 1, .local_names = me_local, .step = on_hand_set_names},
+    {.name = "beginsprite", .member = 14, .cast = "Internal", .kind = "BehaviorScript",
+     .arguments = 1, .locals = 1, .local_names = me_local, .step = on_span_begin},
+    {.name = "endsprite", .member = 14, .cast = "Internal", .kind = "BehaviorScript",
+     .arguments = 1, .locals = 1, .local_names = me_local, .step = on_span_end},
+    {.name = "beginsprite", .member = 15, .cast = "Internal", .kind = "BehaviorScript",
+     .arguments = 1, .locals = 1, .local_names = me_local, .step = on_frame_begin},
+    {.name = "endsprite", .member = 15, .cast = "Internal", .kind = "BehaviorScript",
+     .arguments = 1, .locals = 1, .local_names = me_local, .step = on_frame_end},
+    {.name = "beginsprite", .member = 16, .cast = "Internal", .kind = "BehaviorScript",
+     .arguments = 1, .locals = 1, .local_names = me_local, .step = on_anc_begin},
+    {.name = "endsprite", .member = 17, .cast = "Internal", .kind = "ParentScript",
+     .arguments = 1, .locals = 1, .local_names = me_local, .step = on_anc_end},
 };
 static const lv_movie_t code = {
-    .name = "FLIPPOP.DXR", .count = 8, .handlers = handlers};
+    .name = "FLIPPOP.DXR", .count = 14, .handlers = handlers};
 static const dg_cast_t cast = {.name = "Internal", .file = 1, .cast = 1};
 static const uint32_t palette[256] = {[0] = 0xffffff, [1] = 0x000000};
 
@@ -159,12 +205,20 @@ static dg_member_t members[] = {
     // 13: Multi-line #text member (like VORSPANN c1#110 / LOGIN c1#13).
     {.id = DG_ID(1, 1, 13), .number = 13, .cast = 1, .type = 3, .name = "title",
      .width = 472, .height = 392, .reg_x = 0, .reg_y = 0, .text = "Die\rGespenster"},
+    // 14..17: Multi-span deduplicated sprite behavior, frame behavior, and ancestor-endSprite pair.
+    {.id = DG_ID(1, 1, 14), .number = 14, .cast = 1, .type = 11, .name = "span_beh"},
+    {.id = DG_ID(1, 1, 15), .number = 15, .cast = 1, .type = 11, .name = "frame_beh"},
+    {.id = DG_ID(1, 1, 16), .number = 16, .cast = 1, .type = 11, .name = "anc_beh"},
+    {.id = DG_ID(1, 1, 17), .number = 17, .cast = 1, .type = 11, .name = "anc_parent"},
 };
 
 static const dg_behavior_t click_beh = {DG_ID(1, 1, 3), ""};
 static const dg_behavior_t open_beh = {DG_ID(1, 1, 2), ""};
 static const dg_behavior_t ctrl_beh = {DG_ID(1, 1, 8), ""};
 static const dg_behavior_t hand_beh = {DG_ID(1, 1, 9), ""};
+static const dg_behavior_t span_beh = {DG_ID(1, 1, 14), ""};
+static const dg_behavior_t frame_beh = {DG_ID(1, 1, 15), ""};
+static const dg_behavior_t anc_beh = {DG_ID(1, 1, 16), ""};
 
 static const dg_delta_t deltas[] = {
     // Frame 1: sprite 1 has score-authored DG_FLIP_H; sprite 2 has click behavior; sprite 3 has film loop.
@@ -192,12 +246,34 @@ static const dg_delta_t deltas[] = {
      .value = {.member = DG_ID(1, 1, 10), .type = 16, .x = 80, .y = 50,
                .width = 20, .height = 20, .blend = 100, .thickness = DG_HAS_BLEND | 1,
                .behaviors = &hand_beh, .behavior_count = 1}},
+    // Frame 5 (Span A start): sprite 7 (ch 12) uses &span_beh; sprite 8 (ch 13) uses &anc_beh;
+    // frame channel 0 uses &frame_beh.
+    {.channel = 0, .mask = DG_ALL,
+     .value = {.script = DG_ID(1, 1, 15), .behaviors = &frame_beh, .behavior_count = 1}},
+    {.channel = 12, .mask = DG_ALL | DG_SPAN,
+     .value = {.member = DG_ID(1, 1, 10), .type = 16, .x = 10, .y = 10,
+               .width = 20, .height = 20, .blend = 100, .thickness = DG_HAS_BLEND | 1,
+               .behaviors = &span_beh, .behavior_count = 1}},
+    {.channel = 13, .mask = DG_ALL | DG_SPAN,
+     .value = {.member = DG_ID(1, 1, 10), .type = 16, .x = 30, .y = 10,
+               .width = 20, .height = 20, .blend = 100, .thickness = DG_HAS_BLEND | 1,
+               .behaviors = &anc_beh, .behavior_count = 1}},
+    // Frame 7 (empty gap between Span A and Span B for sprite 7; frame behavior cleared).
+    {.channel = 0, .mask = DG_ALL, .value = {0}},
+    {.channel = 12, .mask = DG_ALL, .value = {0}},
+    {.channel = 13, .mask = DG_ALL, .value = {0}},
+    // Frame 8 (Span B start): sprite 7 reuses the exact same deduplicated &span_beh pointer.
+    {.channel = 12, .mask = DG_ALL | DG_SPAN,
+     .value = {.member = DG_ID(1, 1, 10), .type = 16, .x = 10, .y = 10,
+               .width = 20, .height = 20, .blend = 100, .thickness = DG_HAS_BLEND | 1,
+               .behaviors = &span_beh, .behavior_count = 1}},
 };
-static const dg_frame_t frames[] = {{0, 3}, {3, 0}, {3, 1}, {4, 2}};
+static const dg_frame_t frames[] = {
+    {0, 3}, {3, 0}, {3, 1}, {4, 2}, {6, 3}, {9, 0}, {9, 3}, {12, 1}};
 static const dg_movie_t movie = {
     .id = 1, .code = &code, .casts = &cast, .cast_count = 1,
-    .members = members, .member_count = 13,
-    .frames = frames, .frame_count = 4, .deltas = deltas,
+    .members = members, .member_count = 17,
+    .frames = frames, .frame_count = 8, .deltas = deltas,
     .palette = palette, .stage_color = 0x102030, .tempo = 30};
 
 static bool near(float a, float b) { return fabsf(a - b) < 0.01f; }
@@ -352,6 +428,8 @@ int main(void) {
 
   // 6. On-demand beginSprite flush on sendSprite during an earlier channel's beginSprite
   // (native D8.5 schatten-probe: sp=4 swaps sp=5 member then sends #setmynames).
+  assert(dg_seek(&director, 1));
+  assert(dg_service(&director, DG_SERVICE_BUDGET));
   hand_begin_count = hand_set_count = 0;
   hand_seen_in_begin[0] = hand_saved_name[0] = 0;
   assert(dg_seek(&director, 4));
@@ -387,8 +465,45 @@ int main(void) {
   dg_sprite_bounds(&director, &director.sprites[6], &tl, &tt, &tr, &tb);
   assert(tb - tt == 120);
 
+  // 9. Multi-span deduplicated behavior endSprite (HUEHNER/LOGIN/HOF gIdleObj leak),
+  // frame-channel (0) endSprite (HUEGEL Game Frame), and ancestor-inherited endSprite.
+  span_begin_count = span_end_count = 0;
+  frame_begin_count = frame_end_count = 0;
+  anc_begin_count = anc_end_count = 0;
+  // Enter Span A at frame 5.
+  assert(dg_seek(&director, 5));
+  assert(dg_service(&director, DG_SERVICE_BUDGET));
+  assert(!values.failed);
+  assert(span_begin_count == 1 && span_end_count == 0);
+  assert(frame_begin_count == 1 && frame_end_count == 0);
+  assert(anc_begin_count == 1 && anc_end_count == 0);
+  // Move inside Span A (frame 5 -> 6 -> 5): same span, no endSprite or extra beginSprite.
+  assert(dg_seek(&director, 6));
+  assert(dg_service(&director, DG_SERVICE_BUDGET));
+  assert(dg_seek(&director, 5));
+  assert(dg_service(&director, DG_SERVICE_BUDGET));
+  assert(span_begin_count == 1 && span_end_count == 0);
+  assert(frame_begin_count == 1 && frame_end_count == 0);
+  assert(anc_begin_count == 1 && anc_end_count == 0);
+  // Jump forward directly from Span A (f5) to Span B (f8) reusing &span_beh:
+  // Span A's sprite 7, frame 0 behavior, and sprite 8 (via ancestor) must ALL run endSprite!
+  assert(dg_seek(&director, 8));
+  assert(dg_service(&director, DG_SERVICE_BUDGET));
+  assert(!values.failed);
+  assert(span_end_count == 1 && span_begin_count == 2);
+  assert(frame_end_count == 1 && frame_begin_count == 1);
+  assert(anc_end_count == 1 && anc_begin_count == 1);
+  // Jump backward directly from Span B (f8) back to Span A (f5) reusing &span_beh:
+  // Span B's sprite 7 must run endSprite before Span A's beginSprite runs.
+  assert(dg_seek(&director, 5));
+  assert(dg_service(&director, DG_SERVICE_BUDGET));
+  assert(!values.failed);
+  assert(span_end_count == 2 && span_begin_count == 3);
+  assert(frame_begin_count == 2 && frame_end_count == 1);
+  assert(anc_begin_count == 2 && anc_end_count == 1);
+
   wc_release(&compositor);
   dg_films_dispose(&director);
-  puts("Director 8.5 flipH/flipV bounds, score/film flips, text stretch, proplist call and mouseDownScript stopEvent passed");
+  puts("Director 8.5 flipH/flipV bounds, score/film flips, text stretch, span/frame/ancestor endSprite, proplist call and mouseDownScript stopEvent passed");
   return 0;
 }

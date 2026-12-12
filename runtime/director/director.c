@@ -2923,49 +2923,116 @@ static const lv_handler_t d6_cleanup_handler = {
   .name="cleanup", .kind="MovieScript", .arguments=8, .locals=8, .step=d6_cleanup_step
 };
 static const lv_movie_t d6_cleanup_movie = {"<D6 cleanup>", 1, &d6_cleanup_handler, NULL, NULL, NULL, NULL, 0};
+static bool behavior_list_has_handler(lv_runtime_t *r, lv_t list,
+                                      const char *name) {
+  if (lv_type(list) != LV_LIST)
+    return false;
+  for (unsigned n = 1; n <= lv_count(r, list); n++) {
+    lv_t receiver = lv_at(r, list, n);
+    for (unsigned depth = 0; lv_type(receiver) == LV_INSTANCE && depth < 64;
+         depth++) {
+      lv_t script = lv_get(r, NULL, "script", receiver);
+      const lv_movie_t *owner = NULL;
+      if (resolve_script(r, script, name, &owner) != NULL)
+        return true;
+      receiver = lv_get(r, NULL, "ancestor", receiver);
+    }
+  }
+  return false;
+}
 static bool d6_queue_cleanup(dg_runtime_t *d, unsigned frame, bool advance,
                               bool timed, bool movie) {
-  if (d->cleanup_active || !d->frame || (!movie && frame == d->frame)) return false;
-  const dg_behavior_t *target[DG_SPRITES] = {0};
+  if (d->cleanup_active || !d->frame) return false;
+  unsigned last = d->movie->frame_count ? d->movie->frame_count : 1;
+  unsigned target_frame = frame;
   if (!movie) {
-    if (!frame || frame > d->movie->frame_count) return false;
-    if (frame > d->frame)
-      for (unsigned i=1;i<DG_SPRITES;i++) target[i]=d->score[i+5].behaviors;
-    for (unsigned f=frame>d->frame?d->frame+1:1;f<=frame;f++) {
-      const dg_frame_t *source=&d->movie->frames[f-1];
-      for (unsigned n=0;n<source->count;n++) {
-        const dg_delta_t *delta=&d->movie->deltas[source->first+n];
-        if (delta->channel>=6 && delta->channel<DG_SCORE_CHANNELS)
-          target[delta->channel-5]=delta->value.behaviors;
+    if (!target_frame || target_frame > last)
+      target_frame = target_frame ? last : 1;
+    if (target_frame == d->frame) return false;
+  }
+  const bool d85 = dg_p_d85(&d->profile);
+  const bool d10 = dg_p_d10(&d->profile);
+  const unsigned sprite_limit = dg_p_sprite_limit(&d->profile);
+  const unsigned score_limit = sprite_limit + 5u;
+  const dg_behavior_t *target[DG_SPRITES] = {0};
+  uint8_t target_count[DG_SPRITES] = {0};
+  uint16_t target_span[DG_SPRITES] = {0};
+  const dg_behavior_t *target_frame_behaviors = NULL;
+  uint32_t target_frame_script = 0;
+  if (!movie) {
+    if (target_frame > d->frame) {
+      target_frame_behaviors = d->score[0].behaviors;
+      target_frame_script = d->score[0].script;
+      for (unsigned i = 1; i < sprite_limit; i++) {
+        target[i] = d->score[i + 5].behaviors;
+        target_count[i] = d->score[i + 5].behavior_count;
+      }
+    }
+    for (unsigned f = target_frame > d->frame ? d->frame + 1 : 1;
+         f <= target_frame; f++) {
+      const dg_frame_t *source = &d->movie->frames[f - 1];
+      for (unsigned n = 0; n < source->count; n++) {
+        const dg_delta_t *delta = &d->movie->deltas[source->first + n];
+        if (delta->channel == 0) {
+          target_frame_behaviors = delta->value.behaviors;
+          target_frame_script = delta->value.script;
+        } else if (delta->channel >= 6 && delta->channel < score_limit) {
+          unsigned i = delta->channel - 5;
+          target[i] = delta->value.behaviors;
+          target_count[i] = delta->value.behavior_count;
+          if (delta->mask & DG_SPAN)
+            target_span[i] = (uint16_t)f;
+        }
       }
     }
   }
-  lv_runtime_t *r=d->values;
-  lv_t pairs={0}; unsigned entries=0;
-  for (unsigned i=1;i<DG_SPRITES;i++) {
-    lv_t list=r->roots[DG_BEHAVIOR_ROOT+i];
-    if ((!movie && d->sprites[i].value.behaviors==target[i]) || lv_type(list)!=LV_LIST) continue;
-    bool ending=false;
-    for (unsigned n=1;n<=lv_count(r,list) && !ending;n++) {
-      lv_t script=lv_get(r,NULL,"script",lv_at(r,list,n));
-      const lv_movie_t *owner=NULL;
-      ending=resolve_script(r,script,"endsprite",&owner)!=NULL;
+  lv_runtime_t *r = d->values;
+  lv_t pairs = {0};
+  unsigned entries = 0;
+  for (unsigned i = 1; i < sprite_limit; i++) {
+    lv_t list = r->roots[DG_BEHAVIOR_ROOT + i];
+    if (lv_type(list) != LV_LIST) continue;
+    if (!movie) {
+      // Mirror seek_now's span-replacement rule so a new sprite span reusing
+      // the same deduplicated behavior block ends the departing instances
+      // before seek_now replaces them and runs beginSprite.
+      bool new_span = target_span[i] != 0;
+      if (d85 && new_span && target_span[i] == d->span_start[i] &&
+          d->sprites[i].value.behaviors == target[i])
+        new_span = false;
+      if (d->sprites[i].value.behaviors == target[i] &&
+          !(new_span && target_count[i]))
+        continue;
     }
-    if (!ending) continue;
-    if (lv_type(pairs)==LV_VOID) pairs=lv_list(r,0,NULL,false);
-    lv_set_at(r,pairs,++entries,lv_num(i));
+    if (!behavior_list_has_handler(r, list, "endsprite")) continue;
+    if (lv_type(pairs) == LV_VOID) pairs = lv_list(r, 0, NULL, false);
+    lv_set_at(r, pairs, ++entries, lv_num(i));
     // Copy the attachment list so a callback cannot discard later receivers.
-    unsigned size=lv_count(r,list);
-    lv_t snapshot=lv_list(r,0,NULL,false);
-    for (unsigned n=1;n<=size;n++) lv_set_at(r,snapshot,n,lv_at(r,list,n));
-    lv_set_at(r,pairs,++entries,snapshot);
+    unsigned size = lv_count(r, list);
+    lv_t snapshot = lv_list(r, 0, NULL, false);
+    for (unsigned n = 1; n <= size; n++) lv_set_at(r, snapshot, n, lv_at(r, list, n));
+    lv_set_at(r, pairs, ++entries, snapshot);
+  }
+  if (d10) {
+    lv_t list = r->roots[DG_BEHAVIOR_ROOT];
+    bool frame_replacing = movie ||
+                           target_frame_behaviors != d->frame_behaviors ||
+                           target_frame_script != d->frame_script_member;
+    if (frame_replacing && behavior_list_has_handler(r, list, "endsprite")) {
+      if (lv_type(pairs) == LV_VOID) pairs = lv_list(r, 0, NULL, false);
+      lv_set_at(r, pairs, ++entries, lv_num(0));
+      unsigned size = lv_count(r, list);
+      lv_t snapshot = lv_list(r, 0, NULL, false);
+      for (unsigned n = 1; n <= size; n++) lv_set_at(r, snapshot, n, lv_at(r, list, n));
+      lv_set_at(r, pairs, ++entries, snapshot);
+    }
   }
   if (!entries && !movie) return false;
-  if (lv_type(pairs)==LV_VOID) pairs=lv_list(r,0,NULL,false);
-  lv_t args[]={pairs,lv_num(frame),lv_num(advance),lv_num(timed),lv_num(movie),
-               lv_num(0),lv_num(d->current_event_sprite),r->result};
-  d->cleanup_active=d->ending_sprites=true;
-  lv_start(r,&d6_cleanup_movie,"cleanup",0,8,args);
+  if (lv_type(pairs) == LV_VOID) pairs = lv_list(r, 0, NULL, false);
+  lv_t args[] = {pairs, lv_num(frame), lv_num(advance), lv_num(timed), lv_num(movie),
+                 lv_num(0), lv_num(d->current_event_sprite), r->result};
+  d->cleanup_active = d->ending_sprites = true;
+  lv_start(r, &d6_cleanup_movie, "cleanup", 0, 8, args);
   return true;
 }
 
