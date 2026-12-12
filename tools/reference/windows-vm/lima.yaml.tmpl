@@ -1,0 +1,101 @@
+# Parameterized Lima template for the dedicated `director64-windows` reference VM.
+#
+# Render with `director64 reference --vm-render-config` or substitute:
+#   {{WINDOWS_ISO}}  - local path to Windows Server 2025 Desktop Experience or Win10/11 x64 ISO
+#   {{VIRTIO_ISO}}   - virtio-win ISO URL or local path
+#   {{VM_CPUS}}      - vCPU count (e.g. 6)
+#   {{VM_MEMORY}}    - RAM allocation (e.g. 8GiB)
+#   {{VM_DISK}}      - disk size (e.g. 64GiB)
+#
+# Never commit machine-local paths into this template.
+
+os: "Windows"
+vmType: "qemu"
+
+cpus: {{VM_CPUS}}
+memory: "{{VM_MEMORY}}"
+disk: "{{VM_DISK}}"
+arch: "x86_64"
+
+images:
+- location: "{{WINDOWS_ISO}}"
+  arch: x86_64
+tpm: null
+
+osOpts:
+  Windows:
+    virtioWin:
+    - location: "{{VIRTIO_ISO}}"
+      arch: "x86_64"
+
+plain: true
+
+video:
+  # Headless VirtIO GPU exposed over local VNC so Windows has a real display
+  # adapter and interactive console Session 1 for DirectDraw/GDI capture.
+  display: vnc
+
+audio:
+  # Null-backed virtual HDA device so WASAPI loopback captures lossless game
+  # PCM audio headlessly without requiring host speakers.
+  device: "qemu"
+
+provision:
+- mode: dependency
+  script: |
+    $ErrorActionPreference = 'Stop'
+    $dir = 'C:\Director64'
+    New-Item -Path $dir -ItemType Directory -Force | Out-Null
+    Start-Transcript -Path "$dir\provision.log" -Append | Out-Null
+
+    function Set-Reg($path, $name, $value, $type = 'DWord') {
+        if (-not (Test-Path $path)) { New-Item -Path $path -Force | Out-Null }
+        Set-ItemProperty -Path $path -Name $name -Value $value -Type $type
+    }
+
+    # Keep console Session 1 awake, unlocked, at 96 DPI (100% scaling), with no dialogs.
+    Set-Reg 'HKCU:\Control Panel\Desktop' LogPixels 96
+    Set-Reg 'HKCU:\Control Panel\Desktop' Win8DpiScaling 1
+    Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Personalization' NoLockScreen 1
+    Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' NoAutoUpdate 1
+    Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' NoAutoRebootWithLoggedOnUsers 1
+    Set-Reg 'HKLM:\SOFTWARE\Microsoft\ServerManager' DoNotOpenServerManagerAtLogon 1
+    Set-Reg 'HKLM:\SOFTWARE\Microsoft\ServerManager' DoNotPopWACConsoleAtSMLaunch 1
+    powercfg /change monitor-timeout-ac 0 | Out-Null
+    powercfg /change standby-timeout-ac 0 | Out-Null
+
+    # Ensure Windows Audio service starts automatically so WASAPI loopback is active.
+    Set-Service -Name Audiosrv -StartupType Automatic -ErrorAction SilentlyContinue
+    Start-Service -Name Audiosrv -ErrorAction SilentlyContinue
+
+    # Install VirtIO GPU display driver if the virtio-win ISO is attached.
+    $inf = Get-PSDrive -PSProvider FileSystem | ForEach-Object {
+        Join-Path $_.Root 'viogpudo\2k25\amd64\viogpudo.inf'
+    } | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $inf) {
+        $inf = Get-PSDrive -PSProvider FileSystem | ForEach-Object {
+            Join-Path $_.Root 'viogpudo\w11\amd64\viogpudo.inf'
+        } | Where-Object { Test-Path $_ } | Select-Object -First 1
+    }
+    if ($inf) { pnputil /add-driver $inf /install | Out-Null }
+
+    # Register an Interactive Session 1 Scheduled Task for the guest runner daemon.
+    # SSH (`limactl shell`) runs in Session 0, where GUI/DirectDraw/GDI capture fails;
+    # this daemon executes captures inside console Session 1 and listens on 127.0.0.1:18640.
+    $user = "$env:COMPUTERNAME\$env:USERNAME"
+    $launcher = Join-Path $dir 'start-runner.ps1'
+    Set-Content -Path $launcher -Encoding ascii -Value @"
+    `$py = (Get-Command python -ErrorAction SilentlyContinue).Source
+    if (`$py -and (Test-Path '$dir\guest_runner.py')) {
+        Start-Process -FilePath `$py -ArgumentList "'$dir\guest_runner.py' --serve --port 18640" -WindowStyle Hidden
+    }
+    "@
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' `
+        -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$launcher`""
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
+    Register-ScheduledTask -TaskName 'GuestRunner' -TaskPath '\Director64VM\' `
+        -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
+
+    Stop-Transcript | Out-Null
+    exit 0

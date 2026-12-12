@@ -272,20 +272,70 @@ def compare_experiment(game, name: str, output: Path) -> int:
                    cwd=game.root, check=True)
     completed = subprocess.run([binary], input="\n".join(" ".join(map(str, r)) for r in rows),
                                text=True, capture_output=True, check=False)
-    report = {"schema_version": 1, "experiment": name,
-              "status": "passing" if not completed.returncode else "failed",
-              "observations": len(rows), "source_sha256": game.source["sha256"],
-              "environment": "original-projector-under-Wine", "native_windows_validated": False,
-              "hardware_qualified": False, "detail": completed.stdout + completed.stderr,
-              "loaded_modules": modules}
+    provenance_path = output / "provenance.json"
+    runner_name = (
+        json.loads(provenance_path.read_text()).get("runner", {}).get("name", "wine-xvfb")
+        if provenance_path.is_file()
+        else "wine-xvfb"
+    )
+    native_windows = runner_name == "lima-windows"
+    report = {
+        "schema_version": 1,
+        "experiment": name,
+        "status": "passing" if not completed.returncode else "failed",
+        "observations": len(rows),
+        "source_sha256": game.source["sha256"],
+        "environment": (
+            "original-projector-on-native-Windows"
+            if native_windows
+            else "original-projector-under-Wine"
+        ),
+        "native_windows_validated": native_windows,
+        "hardware_qualified": False,
+        "detail": completed.stdout + completed.stderr,
+        "loaded_modules": modules,
+    }
     (output / "comparison.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps({k: v for k, v in report.items() if k != "loaded_modules"}))
     return int(bool(completed.returncode))
 
 
 def main(game, argv: list[str]) -> int:
+    import argparse
     import sys
 
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--backend", choices=("wine", "windows"), default="wine")
+    pre.add_argument("--vm")
+    pre.add_argument("--snapshot")
+    known, rest = pre.parse_known_args(argv)
+    if known.backend == "windows":
+        from . import windows_runner
+
+        parser = argparse.ArgumentParser(prog="director64 reference --backend windows")
+        parser.add_argument("--replay", type=Path)
+        parser.add_argument("--experiment")
+        parser.add_argument("--unmodified", action="store_true")
+        parser.add_argument("--source", type=Path)
+        parser.add_argument("--iso", type=Path)
+        parser.add_argument("--output", type=Path)
+        parser.add_argument(
+            "--windows-version", choices=("win31", "win95", "win98", "win7"), default="win7"
+        )
+        args = parser.parse_args(rest)
+        return windows_runner.capture(
+            game,
+            replay_path=args.replay,
+            experiment=args.experiment,
+            unmodified=args.unmodified,
+            source=args.source,
+            iso=args.iso,
+            output=args.output,
+            windows_version=args.windows_version,
+            vm_name=known.vm,
+            snapshot=known.snapshot,
+        )
+
     sys.argv = ["director64 reference", "capture", "--game", game.slug,
-                "--edition", game.source["id"], *argv]
+                "--edition", game.source["id"], *rest]
     return runner(game.root).main()

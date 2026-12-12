@@ -259,14 +259,61 @@ timeout. A timeout is a failure, not an accepted comparison.
 ## Original-projector image comparison
 
 `director64 compare` runs one timed input replay (the reference runner's
-`host_monotonic_ms` format) through the original projector under Wine and the
-port's web probe, then reports where the port's images differ from the
-original's:
+`host_monotonic_ms` format) through the original projector (under Wine or the
+dedicated Lima Windows VM) and the port's web probe (or a real Chromium
+`visual` capture), then reports where the port differs from the original:
 
 ```sh
 uv run --locked director64 compare --game findus-ghosts --replay REPLAY --start 60
 uv run --locked director64 compare --game findus-ghosts \
   --original build/findus-ghosts/<source>/reference/<capture> --start 60
+uv run --locked director64 compare --game findus-birthday --journey all \
+  --backend wine --align dtw
+```
+
+In addition to per-movie persistent 4×4 block differences and sprite attribution,
+`compare` computes banded Dynamic Time Warping (`--align dtw`, reporting
+`pacing_ratio`, `mean_drift_s` and `dtw_mean_cost`), temporal motion-energy
+parity (`frozen-port` / `missing-motion`), text-vs-non-text region separation
+(using sprite `member_type` for fields, buttons and rich text), save-file hash
+diffs, and lossless audio parity (`--port-audio` or `--browser-capture`:
+activity IoU, RMS ratio, envelope correlation and 8-band spectral cosine
+similarity).
+
+## Automated differential Lingo oracles and assessment scorecard
+
+To measure engine semantics directly against original Director playback DLLs
+without relying on ScummVM, `director64 oracle` compiles the synthetic
+`tools/reference/*.lingo` probes through `director64-aot` and runs them on the
+unified C runtime (`tools/reference/oracle_runner.c`), then diffs the FileIO
+output line-by-line against cached original-projector captures (separating
+exact matches, cosmetic `string(...)` whitespace differences and semantic
+divergences):
+
+```sh
+uv run --locked director64 oracle --game findus-birthday --backend wine
+uv run --locked director64 oracle --game all --port-only
+```
+
+For native Windows ground truth alongside Wine, `director64 reference --backend
+windows` and `director64 windows-vm` drive a dedicated Lima QEMU Windows VM
+defined by `tools/reference/windows-vm/lima.yaml.tmpl` and its interactive
+Session 1 guest runner (`tools/reference/windows-vm/guest_runner.py`). The VM
+backend emits the same `provenance.json` / `capture.json` / `original.mkv` /
+`original.wav` contract with `runner.name = "lima-windows"`, supports QEMU QMP
+warm snapshots (`savevm` / `loadvm clean-ready`) for clean resets between runs,
+and is accepted by `director64 visual import-original` as an
+`original-windows` baseline.
+
+`director64 assess` aggregates the micro-oracle matrix and full-game journey
+comparisons into a JSON + HTML scorecard under `build/validation/assessment/`,
+classifying each journey into `pass`, `sync-error`, `wine-only`,
+`unconfirmed-wine-divergence` or `confirmed-port-divergence`, and optionally
+escalating Wine divergences to the Lima Windows VM (`--escalate-windows`):
+
+```sh
+uv run --locked director64 assess --game findus-birthday --backend wine
+uv run --locked director64 assess --game all --backend wine --escalate-windows
 ```
 
 `--journey NAME` runs a registered journey on the port, converts its recorded

@@ -52,6 +52,51 @@ def legacy_journey(game, name, output, activity=False):
     return 0
 
 
+def _windows_vm_cli(argv: list[str]) -> int:
+    from pathlib import Path
+
+    from .validate import windows_runner
+
+    parser = argparse.ArgumentParser(prog="director64 windows-vm")
+    sub = parser.add_subparsers(dest="action", required=True)
+    p_status = sub.add_parser("status", help="check the dedicated Lima Windows VM status")
+    p_status.add_argument("--vm", default=windows_runner.DEFAULT_VM_NAME)
+    p_render = sub.add_parser("render-config", help="render lima.yaml from lima.yaml.tmpl")
+    p_render.add_argument("--iso", type=Path, required=True, help="path to Windows x64 ISO")
+    p_render.add_argument("--cpus", type=int, default=6)
+    p_render.add_argument("--memory", default="8GiB")
+    p_render.add_argument("--disk", default="64GiB")
+    p_render.add_argument("--output", type=Path, help="write rendered YAML to this file")
+    p_snap = sub.add_parser("snapshot", help="save a warm QEMU snapshot via QMP")
+    p_snap.add_argument("--vm", default=windows_runner.DEFAULT_VM_NAME)
+    p_snap.add_argument("--name", default=windows_runner.DEFAULT_SNAPSHOT)
+    p_rest = sub.add_parser("restore", help="restore a warm QEMU snapshot via QMP")
+    p_rest.add_argument("--vm", default=windows_runner.DEFAULT_VM_NAME)
+    p_rest.add_argument("--name", default=windows_runner.DEFAULT_SNAPSHOT)
+    args = parser.parse_args(argv)
+    if args.action == "status":
+        print(json.dumps(windows_runner.vm_status(args.vm), indent=2))
+        return 0
+    if args.action == "render-config":
+        rendered = windows_runner.render_lima_config(
+            windows_iso=args.iso, cpus=args.cpus, memory=args.memory, disk=args.disk
+        )
+        if args.output:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(rendered, encoding="utf-8")
+            print(args.output)
+        else:
+            print(rendered, end="")
+        return 0
+    if args.action == "snapshot":
+        print(json.dumps(windows_runner.save_warm_snapshot(args.vm, args.name), indent=2))
+        return 0
+    if args.action == "restore":
+        print(json.dumps(windows_runner.restore_warm_snapshot(args.vm, args.name), indent=2))
+        return 0
+    return 2
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -64,12 +109,19 @@ def main(argv=None):
         "journey": "Arguments: [NAME] --list --output DIR --baseline DIR --repeat N "
         "--timeout SECONDS --max-slowdown RATIO --max-memory-growth RATIO; "
         "--game all runs all ports",
-        "reference": "Adapter options: --replay PATH --output PATH --windows-version VERSION "
-        "--experiment NAME --unmodified",
+        "reference": "Adapter options: --backend wine|windows --vm NAME --snapshot NAME "
+        "--replay PATH --output PATH --windows-version VERSION --experiment NAME --unmodified",
+        "oracle": "Options: [--game SLUG|all] --probe NAME --backend wine|windows "
+        "--port-only --no-cache --refresh --output DIR",
+        "assess": "Options: [--game SLUG|all] --backend wine|windows --escalate-windows "
+        "--skip-oracles --skip-compare --journey NAME --output DIR",
+        "windows-vm": "Actions: status | render-config --iso PATH [--output PATH] | "
+        "snapshot [--name NAME] | restore [--name NAME]",
         "visual": "Arguments: capture | compare | approve (local visual/audio evidence)",
         "metamorphic": "Options: --replay FILE --relation cache|chunks|clip|all --output DIR",
         "android-validate": "Replay journeys through an isolated Android validation APK",
         "compare": "Options: --journey NAME|all | --replay FILE | --original CAPTURE, "
+        "--backend wine|windows --align offset|dtw --port-audio FILE --browser-capture DIR "
         "--start SECONDS --fps N --window SECONDS --tolerance N --persist FRACTION --output DIR",
         "convert": "Options: --force --output DIR (default build/<slug>/<source>/converted)",
         "web": "Options: --reconvert --serve --port N (default 18064) --no-build (docs/web.md)",
@@ -80,6 +132,15 @@ def main(argv=None):
         help="the Android TV player, one APK per game: build | install --game SLUG",
         add_help=False,
     )
+    sub.add_parser(
+        "windows-vm",
+        help="manage the dedicated director64 Lima Windows reference VM",
+        add_help=False,
+    )
+    for name in ("oracle", "assess"):
+        p = sub.add_parser(name, epilog=help_text.get(name))
+        p.add_argument("--game", default="all")
+        p.add_argument("--source")
     for name in (
         "convert",
         "web",
@@ -104,6 +165,8 @@ def main(argv=None):
             from .android import main as android
 
             return android(remaining)
+        if args.command == "windows-vm":
+            return _windows_vm_cli(remaining)
         if args.command == "games":
             if remaining:
                 parser.error("unexpected arguments")
@@ -113,6 +176,28 @@ def main(argv=None):
             return 0
         if args.command == "extract" and remaining:
             parser.error("unexpected arguments: " + " ".join(remaining))
+        if args.command == "oracle":
+            from .validate.oracle import main as oracle
+
+            if args.game == "all":
+                if args.source:
+                    raise ValueError("--source requires one selected game")
+                return oracle(None, remaining)
+            game = GameSpec.load(args.game, args.source)
+            game.activate()
+            game.require_port()
+            return oracle(game, remaining)
+        if args.command == "assess":
+            from .validate.assess import main as assess
+
+            if args.game == "all":
+                if args.source:
+                    raise ValueError("--source requires one selected game")
+                return assess(None, remaining)
+            game = GameSpec.load(args.game, args.source)
+            game.activate()
+            game.require_port()
+            return assess(game, remaining)
         if args.command == "journey" and args.game == "all":
             from .validate.journeys import main as journeys
 

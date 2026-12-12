@@ -519,8 +519,11 @@ def import_original_reference(
             or metadata.get("layout", {}).get("compatibility")
             or original.get("compatibility")):
         raise ValueError("modified compatibility captures are not unmodified original references")
-    if metadata.get("runner", {}).get("name") != "wine-xvfb":
-        raise ValueError("this importer supports verified Wine-runner artifact layouts only")
+    runner_name = metadata.get("runner", {}).get("name")
+    if runner_name not in {"wine-xvfb", "lima-windows"}:
+        raise ValueError(
+            "this importer supports verified Wine-runner and Lima-Windows artifact layouts only"
+        )
     source = port.get("provenance", {})
     if not all(
         re.fullmatch(r"[a-f0-9]{64}", str(source.get(key, "")))
@@ -667,7 +670,7 @@ def import_original_reference(
         )
     result = {
         "schema_version": 1,
-        "kind": "original-wine",
+        "kind": "original-windows" if runner_name == "lima-windows" else "original-wine",
         "reviewed_by": reviewer,
         "capture": assessed["capture"],
         "reference_binding": {

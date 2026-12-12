@@ -109,3 +109,124 @@ def test_each_segment_finds_its_own_offset():
     port = np.concatenate([recording(25, shift=4), recording(25, shift=33)])
     assert best_offset(port, original, range(25), range(-3, 12)) == 4
     assert best_offset(port, original, range(25, 50), range(-3, 12)) == 8
+
+
+def test_dtw_align_recovers_pacing_slope_and_handles_pause():
+    from director64.validate.compare import dtw_align
+
+    # Original advances through the same scene with a 4-frame stall in the middle.
+    base = [scene(t) for t in range(30)]
+    original = np.stack(base[:12] + [base[12]] * 4 + base[12:])
+    port = np.stack(base)
+    aligned = dtw_align(port, original, list(range(len(port))), offset=0, band=10, fps=5.0)
+    assert aligned["mean_cost"] < 1.0
+    assert 0.9 <= aligned["pacing_ratio"] <= 1.3
+    assert aligned["mapping"][25] >= 28
+
+
+def test_motion_metrics_detects_frozen_port_vs_matching_motion():
+    from director64.validate.compare import motion_metrics
+
+    moving = recording(20)
+    frozen = np.stack([scene(0)] * 20)
+    pairs = [(i, i) for i in range(20)]
+    ok = motion_metrics(moving, moving, pairs)
+    assert ok["status"] == "ok"
+    assert ok["original_motion_mean"] > 0.5
+
+    bad = motion_metrics(frozen, moving, pairs)
+    assert bad["port_motion_mean"] == 0.0
+    assert bad["motion_ratio"] == 0.0
+
+
+def test_compare_audio_matches_identical_tone_and_flags_silence_or_pitch(tmp_path):
+    import wave
+
+    from director64.validate.compare import compare_audio
+
+    rate = 16000
+    t = np.arange(rate * 2, dtype=np.float32) / rate
+    # Modulated 440 Hz tone (active for 1s, silent for 1s).
+    envelope = (t < 1.0).astype(np.float32)
+    wave_440 = 0.25 * np.sin(2 * np.pi * 440 * t) * envelope
+    wave_3500 = 0.25 * np.sin(2 * np.pi * 3500 * t) * envelope
+    silence = np.zeros_like(t)
+
+    def write_wav(path, mono):
+        pcm = np.clip(mono * 32767.0, -32768, 32767).astype("<i2")
+        stereo = np.stack([pcm, pcm], axis=1).reshape(-1)
+        with wave.open(str(path), "wb") as handle:
+            handle.setnchannels(2)
+            handle.setsampwidth(2)
+            handle.setframerate(rate)
+            handle.writeframes(stereo.tobytes())
+
+    orig_wav = tmp_path / "original.wav"
+    port_same = tmp_path / "port_same.f32"
+    port_silent = tmp_path / "port_silent.f32"
+    port_high = tmp_path / "port_high.f32"
+    write_wav(orig_wav, wave_440)
+    np.stack([wave_440, wave_440], axis=1).astype("<f4").tofile(port_same)
+    np.stack([silence, silence], axis=1).astype("<f4").tofile(port_silent)
+    np.stack([wave_3500, wave_3500], axis=1).astype("<f4").tofile(port_high)
+
+    same = compare_audio(orig_wav, port_same, port_rate=rate, port_channels=2)
+    assert same["status"] == "matched"
+    assert same["spectral_cosine"] > 0.99
+    assert same["activity_iou"] > 0.9
+
+    muted = compare_audio(orig_wav, port_silent, port_rate=rate, port_channels=2)
+    assert muted["status"] == "silent-mismatch"
+
+    shifted = compare_audio(orig_wav, port_high, port_rate=rate, port_channels=2)
+    assert shifted["status"] == "diverged"
+    assert shifted["spectral_cosine"] < 0.2
+
+
+def test_compare_saves_and_text_region_classification():
+    from director64.validate.compare import compare_saves, is_text_region
+
+    assert compare_saves({"A.TXT": "11"}, {"a.txt": "11"})["status"] == "matched"
+    diff = compare_saves({"A.TXT": "11", "B.TXT": "22"}, {"a.txt": "99", "c.txt": "33"})
+    assert diff["status"] == "diverged"
+    assert diff["differs"][0]["file"] == "A.TXT"
+    assert diff["missing_in_port"] == ["B.TXT"]
+    assert diff["extra_in_port"] == ["c.txt"]
+
+    assert is_text_region([{"member_type": 3, "visible": True}])
+    assert is_text_region(
+        [{"member_type": 12, "visible": True}, {"member_type": 1, "visible": True}]
+    )
+    assert not is_text_region([{"member_type": 1, "visible": True}])
+
+
+def test_journey_replay_supports_pad_and_special_keys():
+    from director64.validate.compare import journey_replay, replay_commands
+
+    record = {
+        "commands": [
+            "pad 30 100 200 0",
+            "pad 6 100 200 1",
+            "key 36 13 1",
+            "key 36 13 0",
+            "key 18 49 1",
+            "key 18 49 0",
+            "step 30 100 200 0",
+        ],
+        "states": [
+            {"tick": 0},
+            {"tick": 30},
+            {"tick": 36},
+            {"tick": 36},
+            {"tick": 36},
+            {"tick": 36},
+            {"tick": 36},
+            {"tick": 66},
+        ],
+        "checkpoints": [{"label": "done", "state": 7}],
+    }
+    replay, _ = journey_replay("pad-keys", record)
+    keys = [a["key"] for a in replay["actions"] if a["type"] == "key"]
+    assert keys == ["Return", "1"]
+    cmds = replay_commands(replay)
+    assert "key 36 13 1" in cmds and "key 18 49 1" in cmds
