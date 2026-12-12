@@ -43,6 +43,31 @@ impl Reader<'_> {
         Ok(text)
     }
 }
+/// Extract `(reg_x, reg_y, center_reg_point)` from a FLSH v22/v23/v26 vectorShape
+/// descriptor header (verified on native Windows Director 10.1.1r16 via
+/// `tools/reference/vector-flash-probe.lingo`: word 4 is `centerRegPoint`,
+/// word 5 is signed `regY`, word 6 is signed `regX`).
+pub fn vector_shape_registration(payload: &[u8]) -> Option<(i64, i64, bool)> {
+    let word = |at: usize| {
+        payload
+            .get(at..at + 4)
+            .map(|b| u32::from_be_bytes(b.try_into().unwrap()))
+    };
+    if payload.get(..4) != Some(b"FLSH")
+        || !matches!(word(8), Some(22 | 23 | 26))
+        || payload.len() < 44
+    {
+        return None;
+    }
+    let centered = word(16)? != 0;
+    let reg_y = word(20)? as i32 as i64;
+    let reg_x = word(24)? as i32 as i64;
+    if !(-32768..=32767).contains(&reg_x) || !(-32768..=32767).contains(&reg_y) {
+        return None;
+    }
+    Some((reg_x, reg_y, centered))
+}
+
 /// None means the static SWF is supported but live polygon editing needs a
 /// descriptor/version/curve implementation. It must never be guessed from pixels.
 pub fn vector_shape_model(payload: &[u8]) -> R<Option<Value>> {
@@ -157,8 +182,10 @@ pub fn vector_shape_model(payload: &[u8]) -> R<Option<Value>> {
     if vertices.len() < 2 || curved || compound {
         return Ok(None);
     }
+    let center_reg_point = word(16).is_none_or(|v| v != 0);
     Ok(Some(
         json!({"vertices":vertices,"closed":closed != 0,"filled":mode == 1,
-        "strokeWidth":width,"strokeColor":stroke,"fillColor":fill}),
+        "strokeWidth":width,"strokeColor":stroke,"fillColor":fill,
+        "centerRegPoint":center_reg_point}),
     ))
 }

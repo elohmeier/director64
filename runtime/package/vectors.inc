@@ -23,7 +23,7 @@ static bool load_vectors(loader_t *l) {
     if (!v) return false;
     unsigned vertices = u16(r), flags = u8(r), reserved = u8(r);
     v->stroke_width = f64(r); v->stroke = u32(r); v->fill = u32(r);
-    if (vertices < 2 || vertices > 1024 || flags > 3 || reserved ||
+    if (vertices < 2 || vertices > 1024 || flags > 7 || reserved ||
         !isfinite(v->stroke_width) || v->stroke_width < 0 || v->stroke_width > 255 ||
         v->stroke > 0xffffff || v->fill > 0xffffff || !need(r, (size_t)vertices * 16))
       return fail(r, "invalid vector shape properties");
@@ -36,6 +36,7 @@ static bool load_vectors(loader_t *l) {
     }
     v->vertex_count = vertices; v->vertices = points;
     v->filled = (flags & 1) != 0; v->closed = (flags & 2) != 0;
+    v->fixed_reg_point = (flags & 4) != 0;
     member->vector_shape = v;
   }
   if (!r->failed && r->at != r->length) return fail(r, "trailing vector shape bytes");

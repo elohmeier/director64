@@ -181,7 +181,7 @@ typedef struct {
   const double *vertices; // Alternating horizontal, vertical coordinates.
   double stroke_width;
   uint32_t stroke, fill; // 0xRRGGBB.
-  bool filled, closed;
+  bool filled, closed, fixed_reg_point;
 } dg_vector_shape_t;
 typedef struct {
   uint32_t id;
@@ -625,6 +625,12 @@ typedef struct dg_runtime {
   uint32_t sound_queue[DG_SOUND_CHANNELS][DG_SOUND_QUEUE];
   uint8_t sound_queue_count[DG_SOUND_CHANNELS];
   bool sound_chain[DG_SOUND_CHANNELS];
+  // Runtime fileName overrides for linked external sound cast members.
+  struct {
+    uint32_t member;
+    char path[192];
+  } sound_files[16];
+  unsigned sound_file_count;
   // Each channel's stereo pan (-100..100).
   int8_t channel_pan[DG_SOUND_CHANNELS];
   // The Amplitude Xtra: curve samples per second and the channel it follows.

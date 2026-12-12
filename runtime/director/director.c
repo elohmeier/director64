@@ -364,6 +364,14 @@ static inline dg_runtime_t *sound_host(dg_runtime_t *d) { return dg_sound_host(d
 void dg_play_member(dg_runtime_t *d, unsigned channel,
                     const dg_member_t *m) {
   d->sound_paused[channel] = false;
+  if (dg_p_d10(&d->profile) && m && m->type == 6 && !m->source_xtra &&
+      (!m->asset || !*m->asset)) {
+    const char *path = dg_sound_member_file(d, m);
+    if (path && *path) {
+      dg_play_stream_path(d, channel, path);
+      return;
+    }
+  }
   if (!d->platform.sound)
     return;
   if (dg_p_d10(&d->profile))
@@ -3068,7 +3076,7 @@ bool dg_service(dg_runtime_t *d, unsigned budget) {
       // frame that would otherwise hold waiting for one.
       if (cue_dispatch(d)) continue;
     }
-    if (d85)
+    if (d85 || d10)
       d85_sound_service(d);
     if (d5 && d->source_paused) break;
     if (modern) {

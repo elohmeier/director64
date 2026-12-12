@@ -396,7 +396,11 @@ pub fn write(
         if let Some(v) = &m.vector_shape {
             vectors.u32(m.id);
             vectors.u16(u16_of(v.vertices.len(), "vector vertex count")?);
-            vectors.u8(u8::from(v.filled) | (u8::from(v.closed) << 1));
+            vectors.u8(
+                u8::from(v.filled)
+                    | (u8::from(v.closed) << 1)
+                    | (u8::from(v.fixed_reg_point) << 2),
+            );
             vectors.u8(0);
             vectors.f64(v.stroke_width);
             vectors.u32(v.stroke);

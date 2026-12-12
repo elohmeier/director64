@@ -45,6 +45,7 @@ pub struct VectorShape {
     pub fill: u32,
     pub filled: bool,
     pub closed: bool,
+    pub fixed_reg_point: bool,
 }
 
 fn vector_shape(value: &Value) -> Result<Option<VectorShape>, String> {
@@ -59,9 +60,14 @@ fn vector_shape(value: &Value) -> Result<Option<VectorShape>, String> {
     }).collect::<Result<Vec<_>, String>>()?;
     let width = value["strokeWidth"].as_f64().filter(|v| v.is_finite() && (0.0..=255.0).contains(v)).ok_or("invalid vector stroke width")?;
     let color = |name: &str| value[name].as_u64().filter(|v| *v <= 0xffffff).map(|v| v as u32).ok_or("invalid vector color");
+    let fixed_reg_point = match value.get("centerRegPoint") {
+        Some(v) => !v.as_bool().ok_or("invalid vector centerRegPoint flag")?,
+        None => false,
+    };
     Ok(Some(VectorShape { vertices, stroke_width: width, stroke: color("strokeColor")?,
         fill: color("fillColor")?, filled: value["filled"].as_bool().ok_or("invalid vector fill")?,
-        closed: value["closed"].as_bool().ok_or("invalid vector closed flag")? }))
+        closed: value["closed"].as_bool().ok_or("invalid vector closed flag")?,
+        fixed_reg_point }))
 }
 
 pub struct Cast {

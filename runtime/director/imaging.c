@@ -312,7 +312,9 @@ static bool imaging_polygon_stroke(const double *points, unsigned count, bool cl
 }
 static bool imaging_vector_render(dg_runtime_t *d,uint32_t member,double *points,
  unsigned count,uint32_t stroke_rgb,uint32_t fill_rgb) {
-  const dg_vector_shape_t *v=dg_member(d,member)->vector_shape;
+  const dg_member_t *mem = dg_member(d, member);
+  const dg_vector_shape_t *v = mem->vector_shape;
+  dg_image_entry_t *old = dg_imaging_member(d, member);
   double l=points[0],r=l,t=points[1],b=t;
   for(unsigned i=1;i<count;i++){l=fmin(l,points[i*2]);r=fmax(r,points[i*2]);t=fmin(t,points[i*2+1]);b=fmax(b,points[i*2+1]);}
   // Original8.5.1r104 reserves a full stroke width of exterior padding,
@@ -327,7 +329,12 @@ static bool imaging_vector_render(dg_runtime_t *d,uint32_t member,double *points
   dg_image_entry_t *p = dg_imaging_new(d, right-left, bottom-top, 32);
   if (!p) { free(points); return true; }
   p->image.use_alpha = true;
-  p->image.reg_x = (right-left)/2; p->image.reg_y = (bottom-top)/2;
+  if (v->fixed_reg_point) {
+    p->image.reg_x = old ? old->image.reg_x : mem->reg_x;
+    p->image.reg_y = old ? old->image.reg_y : mem->reg_y;
+  } else {
+    p->image.reg_x = (right-left)/2; p->image.reg_y = (bottom-top)/2;
+  }
   p->vertices = points; p->vertex_count = count;
   p->vector_stroke=stroke_rgb;p->vector_fill=fill_rgb;p->vector_colored=true;
   uint32_t fill = imaging_rgb(d, lv_make(LV_COLOR, fill_rgb));
@@ -352,7 +359,6 @@ static bool imaging_vector_render(dg_runtime_t *d,uint32_t member,double *points
     }
     p->image.pixels[(size_t)y*p->image.width+x] = pixel;
   }
-  dg_image_entry_t *old = dg_imaging_member(d, member);
   if (old) old->member = 0;
   p->member = member;
   dg_imaging_changed(d,p);

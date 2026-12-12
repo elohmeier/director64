@@ -29,6 +29,66 @@ static inline bool member_looping(dg_runtime_t *d, const dg_member_t *m) {
 static inline dg_runtime_t *sound_host(dg_runtime_t *d) {
   return dg_sound_host(d);
 }
+#include "stream_path.h"
+const char *dg_sound_member_file(const dg_runtime_t *d, const dg_member_t *m) {
+  if (!m) return NULL;
+  const dg_runtime_t *host = dg_sound_host((dg_runtime_t *)d);
+  for (unsigned i = 0; i < host->sound_file_count; i++)
+    if (host->sound_files[i].member == m->id) return host->sound_files[i].path;
+  return m->text;
+}
+bool dg_play_stream_path(dg_runtime_t *d, unsigned channel, const char *path) {
+  if (channel >= DG_SOUND_CHANNELS || !path) return false;
+  if (dg_p_d85(&d->profile)) {
+    // LZ8 clears a heading name on a repeated page, then still calls
+    // playFile("@:Sounds:" & EMPTY). Original 8.5.1r104 under Wine leaves
+    // existing playback alone for an empty filename or a directory path
+    // (stream-empty[-control].lingo). Keep named missing-media diagnostics.
+    size_t path_length = strlen(path);
+    if (!path_length || path[path_length - 1] == ':' ||
+        path[path_length - 1] == '/' || path[path_length - 1] == '\\')
+      return true;
+  }
+  char virtual_name[192];
+  if (d->profile.stream_paths) {
+    const char *current = d->platform.movie_path ? d->platform.movie_path(d->context) : NULL;
+    const char *root = d->profile.media_root ? d->profile.media_root : "";
+    if (!current || !dg_stream_path(root, current, path, virtual_name, sizeof(virtual_name))) {
+      error(d, "unresolved virtual audio path", path);
+      return false;
+    }
+  } else {
+    const char *base = path, *folder = path;
+    for (const char *p = path; *p; p++)
+      if (*p == '\\' || *p == '/' || *p == ':') { folder = base; base = p + 1; }
+    unsigned folder_length = 0;
+    while (folder[folder_length] && folder[folder_length] != '\\' &&
+           folder[folder_length] != '/' && folder[folder_length] != ':')
+      folder_length++;
+    snprintf(virtual_name, sizeof(virtual_name), "%.*s/%s",
+             (int)(folder == base ? 0 : folder_length), folder, base);
+    char *extension = strrchr(virtual_name, '.');
+    if (extension) *extension = 0;
+  }
+  // Windows resolved the authored path case-insensitively; the converted
+  // stream set canonicalizes to lowercase (sfx\silence.aif names the
+  // on-disk Silence.aif).
+  for (char *p = virtual_name; *p; p++)
+    if (*p >= 'A' && *p <= 'Z') *p += 32;
+  const char *resolved = d->platform.stream_name ? d->platform.stream_name(d->context, virtual_name) : virtual_name;
+  if (!resolved) { error(d, "missing packaged streamed sound", virtual_name); return false; }
+  d->sound_paused[channel] = false;
+  if (d->platform.play_file) {
+    sound_host(d)->linked_sound_owner[channel] = d;
+    d->sound_puppet[channel] = true;
+    d->platform.play_file(d->context, channel, resolved);
+  } else if (d->platform.trace) {
+    char text[128];
+    snprintf(text, sizeof(text), "PLAY_FILE channel=%u name=%.80s", channel + 1, virtual_name);
+    d->platform.trace(d->context, text);
+  }
+  return true;
+}
 static inline void play_member(dg_runtime_t *d, unsigned ch, const dg_member_t *m) {
   dg_play_member(d, ch, m);
 }
@@ -45,7 +105,6 @@ static inline void set_member(dg_sprite_t *s, uint32_t id) {
 /* The selected D10 game authors one independent controller window. Its
  * score/context lives in window.inc; its code and globals remain accessible
  * from the stage as required by the recovered controller interfaces. */
-#include "stream_path.h"
 const char *d10_path_base(const char *path) {
   const char *base = path;
   for (const char *p = path; *p; p++)
@@ -1024,8 +1083,16 @@ bool d10_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
   if (lv_type(owner) == LV_MEMBER && (eq(name, "linked") || ln == LN_FILENAME)) {
     const dg_member_t *m = dg_member(d, (uint32_t)lv_id(owner));
     if (m && m->type == 6) {
-      *out = ln == LN_FILENAME ? lv_text(r, m->text ? m->text : "", false)
-          : lv_num(m->text && *m->text);
+      const char *file = dg_sound_member_file(d, m);
+      *out = ln == LN_FILENAME ? lv_text(r, file ? file : "", false)
+          : lv_num(file && *file);
+      return true;
+    }
+    if (m && m->type == 9 && m->linked_movie) {
+      const dg_movie_t *target = d->platform.find_movie
+          ? d->platform.find_movie(d->context, NULL, m->linked_movie) : NULL;
+      const char *fname = target && target->code && target->code->name ? target->code->name : "";
+      *out = ln == LN_FILENAME ? lv_text(r, fname, false) : lv_num(*fname != 0);
       return true;
     }
   }
@@ -1369,6 +1436,44 @@ bool d10_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value) {
   if (lv_type(owner) == LV_VOID && (ln == LN_ACTORLIST)) {
     r->roots[DG_BEHAVIOR_ROOT + DG_SPRITES] = value;
     return true;
+  }
+  if (lv_type(owner) == LV_MEMBER && (ln == LN_FILENAME)) {
+    const dg_member_t *m = dg_member(d, (uint32_t)lv_id(owner));
+    if (m && m->type == 6 && !m->source_xtra) {
+      const char *path = lv_cstr(r, value);
+      if (strlen(path) >= sizeof(d->sound_files[0].path)) {
+        error(d, "sound filename too long", path);
+        return true;
+      }
+      dg_runtime_t *host = sound_host(d);
+      unsigned slot = host->sound_file_count;
+      for (unsigned i = 0; i < host->sound_file_count; i++)
+        if (host->sound_files[i].member == m->id) { slot = i; break; }
+      if (slot == host->sound_file_count) {
+        if (slot >= sizeof(host->sound_files) / sizeof(host->sound_files[0])) {
+          error(d, "sound filename override capacity", path);
+          return true;
+        }
+        host->sound_file_count++;
+      }
+      host->sound_files[slot].member = m->id;
+      snprintf(host->sound_files[slot].path, sizeof(host->sound_files[slot].path), "%s", path);
+      return true;
+    }
+    if (m && m->type == 9 && m->linked_movie) {
+      char stem[64];
+      snprintf(stem, sizeof(stem), "%s", d10_path_base(lv_cstr(r, value)));
+      char *dot = strrchr(stem, '.');
+      if (dot) *dot = 0;
+      const dg_movie_t *target =
+          d->platform.find_movie ? d->platform.find_movie(d->context, stem, 0) : NULL;
+      if (target && target->id == m->linked_movie) {
+        linked_reset_member(d, m->id);
+        return true;
+      }
+      error(d, "unsupported linked movie reassignment", lv_cstr(r, value));
+      return true;
+    }
   }
   if (lv_type(owner) == LV_CASTLIB && (ln == LN_FILENAME)) {
     const dg_cast_t *lib = d10_castlib(d, lv_id(owner));
@@ -1879,7 +1984,7 @@ bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
   // The sound object's playlist: queue and setPlaylist line sounds up,
   // play() starts the first and the channel then works through the rest;
   // play(sound) starts that one at once and the queue follows it.
-  if (dg_p_d85(&d->profile) &&
+  if ((dg_p_d85(&d->profile) || dg_p_d10(&d->profile)) &&
       ((ln == LN_QUEUE) || (ln == LN_SETPLAYLIST) || (ln == LN_GETPLAYLIST) ||
        (ln == LN_PLAY)) &&
       argc >= 1 && lv_type(a[0]) == LV_SOUND) {
@@ -2076,54 +2181,7 @@ bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
     }
     // The authored path ends "...\voc\NAME.aif"; the converted stream is the
     // virtual "folder/stem" wav64. Never interpret the path as a host path.
-    const char *path = lv_cstr(r, a[1]);
-    if (dg_p_d85(&d->profile)) {
-      // LZ8 clears a heading name on a repeated page, then still calls
-      // playFile("@:Sounds:" & EMPTY). Original 8.5.1r104 under Wine leaves
-      // existing playback alone for an empty filename or a directory path
-      // (stream-empty[-control].lingo). Keep named missing-media diagnostics.
-      size_t path_length = strlen(path);
-      if (!path_length || path[path_length - 1] == ':' ||
-          path[path_length - 1] == '/' || path[path_length - 1] == '\\')
-        return true;
-    }
-    char virtual_name[192];
-    if (d->profile.stream_paths) {
-      const char *current = d->platform.movie_path ? d->platform.movie_path(d->context) : NULL;
-      const char *root = d->profile.media_root ? d->profile.media_root : "";
-      if (!current || !dg_stream_path(root, current, path, virtual_name, sizeof(virtual_name))) {
-        error(d,"unresolved virtual audio path",path); return true;
-      }
-    } else {
-      const char *base = path, *folder = path;
-      for (const char *p = path; *p; p++)
-        if (*p == '\\' || *p == '/' || *p == ':') { folder = base; base = p + 1; }
-      unsigned folder_length = 0;
-      while (folder[folder_length] && folder[folder_length] != '\\' &&
-             folder[folder_length] != '/' && folder[folder_length] != ':')
-        folder_length++;
-      snprintf(virtual_name, sizeof(virtual_name), "%.*s/%s",
-               (int)(folder == base ? 0 : folder_length), folder, base);
-      char *extension = strrchr(virtual_name, '.');
-      if (extension) *extension = 0;
-    }
-    // Windows resolved the authored path case-insensitively; the converted
-    // stream set canonicalizes to lowercase (sfx\silence.aif names the
-    // on-disk Silence.aif).
-    for (char *p = virtual_name; *p; p++)
-      if (*p >= 'A' && *p <= 'Z') *p += 32;
-    const char *resolved = d->platform.stream_name ? d->platform.stream_name(d->context, virtual_name) : virtual_name;
-    if (!resolved) { error(d, "missing packaged streamed sound", virtual_name); return true; }
-    d->sound_paused[(unsigned)channel - 1] = false;
-    if (d->platform.play_file) {
-      sound_host(d)->linked_sound_owner[(unsigned)channel - 1] = d;
-      d->sound_puppet[(unsigned)channel - 1] = true;
-      d->platform.play_file(d->context, (unsigned)channel - 1, resolved);
-    } else if (d->platform.trace) {
-      char text[128];
-      snprintf(text, sizeof(text), "PLAY_FILE channel=%u name=%.80s", (unsigned)channel, virtual_name);
-      d->platform.trace(d->context, text);
-    }
+    dg_play_stream_path(d, (unsigned)channel - 1, lv_cstr(r, a[1]));
     return true;
   }
   // Buddy API surface. The projector used it for preference INI files (the

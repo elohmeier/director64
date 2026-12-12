@@ -3709,6 +3709,42 @@ static lv_t literal(lv_runtime_t *r, const char **p, unsigned depth,
     *valid = false;
     return (lv_t){0};
   }
+  // Functional member references serialized in data tables, e.g.
+  // member("Events01_popup", "EventsPopup") or member(12).
+  if (dg_p_d10(&r->profile)) {
+    const char *kw = "member";
+    size_t k = 0;
+    while (kw[k] && tolower((unsigned char)(*p)[k]) == kw[k]) k++;
+    if (!kw[k]) {
+      const char *q = *p + k;
+      spaces(&q);
+      if (*q == '(') {
+        *p = q + 1;
+        lv_t number = literal(r, p, depth + 1, valid);
+        spaces(p);
+        lv_t library = {0};
+        bool has_lib = false;
+        if (*valid && **p == ',') {
+          (*p)++;
+          library = literal(r, p, depth + 1, valid);
+          spaces(p);
+          has_lib = true;
+        }
+        if (*valid && **p == ')' && r->services.reference &&
+            (lv_type(number) == LV_NUMBER || lv_type(number) == LV_STRING) &&
+            (!has_lib || lv_type(library) == LV_NUMBER ||
+             lv_type(library) == LV_STRING)) {
+          (*p)++;
+          lv_t lib_ref = has_lib && lv_type(library) == LV_NUMBER
+                             ? lv_make(LV_CASTLIB, lv_integer(r, library))
+                             : library;
+          return r->services.reference(r, "member", number, lib_ref);
+        }
+        *valid = false;
+        return (lv_t){0};
+      }
+    }
+  }
   if (**p == '[') {
     (*p)++;
     spaces(p);

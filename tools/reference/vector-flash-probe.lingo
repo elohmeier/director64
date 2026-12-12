@@ -1,0 +1,69 @@
+-- Native Windows Server 2025 Director 10.1.1r16 probe (`Deutsch.dat`,
+-- lernerfolg-deutsch-1-2 `data\TEST2CB1.DXR`): vectorShape regPoint /
+-- centerRegPoint and Flash/vectorShape ink 36 (Background Transparent) vs ink 0.
+-- Observed output (2026-12-12, Lima VM `director64-windows`):
+--   V1_init: rect(0,0,36,34), regPoint=point(2,2), centerRegPoint=0, originMode=#center
+--   flash_ink36: corner=color(0,100,200) (transparent), interior=color(255,255,255) (opaque)
+--   flash_ink0:  corner=color(255,255,255), interior=color(255,255,255)
+--   vec_ink36:   corner=color(0,100,200) (transparent), interior=color(255,255,255) (opaque)
+--   vec_ink0:    corner=color(255,255,255), interior=color(255,255,255)
+global out
+out = new(xtra("fileio"))
+out.createFile("C:\vector-flash-probe.txt")
+out.openFile("C:\vector-flash-probe.txt", 2)
+w = window().new("director64-probe")
+w.fileName = the applicationPath & "data\TEST2CB1.DXR"
+w.open()
+tell w
+  -- 1. VectorShape V1 regPoint & centerRegPoint before/after vertexList
+  m = member("V1", "Picture")
+  out.writeString(string(["V1_init", m.rect, m.regPoint, m.centerRegPoint, m.originMode]) & RETURN)
+  -- 2. Draw blue backdrop on sprite 95, place Flash Card_2C on sprite 96 with ink 36 then ink 0
+  mBg = new(#bitmap)
+  bgImg = image(400, 200, 32)
+  bgImg.fill(rect(0, 0, 400, 200), rgb(0, 100, 200))
+  mBg.image = bgImg
+  mBg.regPoint = point(0, 0)
+  puppetSprite 95, TRUE
+  sprite(95).member = mBg
+  sprite(95).loc = point(0, 0)
+  sprite(95).ink = 0
+  mCard = member("Card_2C", "Cards")
+  puppetSprite 96, TRUE
+  sprite(96).member = mCard
+  sprite(96).loc = point(200, 100)
+  sprite(96).ink = 36
+  updateStage
+  im = w.image
+  -- Center (200, 100) is inside white card; top-left corner of card rect (78, 70) is outside tilted polygon
+  r = sprite(96).rect
+  out.writeString(string(["flash_ink36", r, im.getPixel(r.left + 1, r.top + 1), im.getPixel(200, 100)]) & RETURN)
+  sprite(96).ink = 0
+  updateStage
+  im = w.image
+  out.writeString(string(["flash_ink0", r, im.getPixel(r.left + 1, r.top + 1), im.getPixel(200, 100)]) & RETURN)
+  -- 3. White-filled vectorShape with ink 36 and ink 0 over blue backdrop
+  mv = new(#vectorShape)
+  mv.vertexList = [[#vertex: point(0, -20)], [#vertex: point(20, 20)], [#vertex: point(-20, 20)]]
+  mv.closed = TRUE
+  mv.fillMode = #solid
+  mv.fillColor = rgb(255, 255, 255)
+  mv.strokeWidth = 2
+  mv.strokeColor = rgb(0, 0, 0)
+  sprite(96).member = mv
+  sprite(96).loc = point(200, 100)
+  sprite(96).ink = 36
+  updateStage
+  im = w.image
+  rv = sprite(96).rect
+  out.writeString(string(["vec_ink36", rv, im.getPixel(rv.left + 1, rv.top + 1), im.getPixel(200, 105)]) & RETURN)
+  sprite(96).ink = 0
+  updateStage
+  im = w.image
+  out.writeString(string(["vec_ink0", rv, im.getPixel(rv.left + 1, rv.top + 1), im.getPixel(200, 105)]) & RETURN)
+  erase mv
+  erase mBg
+end tell
+w.close()
+w.forget()
+out.closeFile()

@@ -1555,13 +1555,17 @@ fn convert_member<'c>(
                 "vectorShape" => {
                     let xmed = xmed.ok_or("vectorShape has no static SWF media")?;
                     let shape = vector_shape_pixels(xmed)?;
+                    let (reg_x, reg_y) = match super::vector::vector_shape_registration(payload) {
+                        Some((rx, ry, false)) => (rx, ry),
+                        _ => (shape.reg_x, shape.reg_y),
+                    };
                     if let Some(vector) = super::vector::vector_shape_model(payload)? {
                         set(entry, "vectorShape", vector);
                     }
                     set(entry, "width", json!(shape.width));
                     set(entry, "height", json!(shape.height));
-                    set(entry, "regX", json!(shape.reg_x));
-                    set(entry, "regY", json!(shape.reg_y));
+                    set(entry, "regX", json!(reg_x));
+                    set(entry, "regY", json!(reg_y));
                     set(entry, "sourceType", json!(15));
                     set(entry, "type", json!(1));
                     let mut data = vec![0u8; 32];
@@ -1569,8 +1573,8 @@ fn convert_member<'c>(
                     data[4..8].copy_from_slice(&((32 + shape.pixels.len()) as u32).to_be_bytes());
                     data[8..10].copy_from_slice(&(shape.width as u16).to_be_bytes());
                     data[10..12].copy_from_slice(&(shape.height as u16).to_be_bytes());
-                    data[12..14].copy_from_slice(&(shape.reg_x as i16).to_be_bytes());
-                    data[14..16].copy_from_slice(&(shape.reg_y as i16).to_be_bytes());
+                    data[12..14].copy_from_slice(&(reg_x as i16).to_be_bytes());
+                    data[14..16].copy_from_slice(&(reg_y as i16).to_be_bytes());
                     data.extend_from_slice(&shape.pixels);
                     let asset = format!("{}.fdi", &sha256(&data)[..24]);
                     set(entry, "asset", json!(asset));

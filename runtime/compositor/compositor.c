@@ -1468,7 +1468,11 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
     if(dg_flash_render(d,i,&host,&plane)&&plane.pixels) {
       wc_image_t image={.width=plane.width,.height=plane.height,.pixels=plane.pixels,.follow_alpha=true};
       image_coverage(&image);
-      draw_bitmap(c,d,s,&image,l,t,r,b,s->value.ink,opacity,ox,oy);
+      // Director 10.1.1r16 (native Windows probe): Background Transparent
+      // (ink 36) makes a Flash member's stage background transparent while
+      // keeping interior white vector fills opaque.
+      unsigned flash_ink = s->value.ink == 36 ? 0 : s->value.ink;
+      draw_bitmap(c,d,s,&image,l,t,r,b,flash_ink,opacity,ox,oy);
     }
     free(plane.pixels);return;
   }
@@ -1491,10 +1495,11 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
       if (!values->failed) draw_film_direct(c,d,i,s,m,frame,ox,oy);
       free(driven_layers); return;
     }
+    unsigned film_ink = m->source_xtra == 1 && s->value.ink == 36 ? 0 : s->value.ink;
     wc_film_key_t key=film_key(d,i,film_source,m,frame);
     const wc_image_t *cached=key.valid ? plane_find(c,2,key.data,key.count) : NULL;
     if (cached) {
-      draw_bitmap(c,d,s,cached,l,t,r,b,s->value.ink,opacity,ox,oy);
+      draw_bitmap(c,d,s,cached,l,t,r,b,film_ink,opacity,ox,oy);
       free(driven_layers); free(key.data); return;
     }
     dg_film_bounds_t crop=dg_film_bounds(d,i,m,frame,width,height);
@@ -1563,7 +1568,7 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
         if (mask && mask->type == 1 && mask_pair(d, m, mask)) apply_mask(c, d, m, mask, &image);
       }
       if (key.valid) cached=plane_keep(c,2,key.data,key.count,key.identity_bytes,&image);
-      draw_bitmap(c, d, s, cached ? cached : &image, l, t, r, b, s->value.ink, opacity, ox, oy);
+      draw_bitmap(c, d, s, cached ? cached : &image, l, t, r, b, film_ink, opacity, ox, oy);
       if (cached) plane=NULL;
     }
     free(plane); free(driven_layers); free(key.data);
@@ -1648,7 +1653,10 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
         apply_mask(c, d, &source, mask, &image);
       }
     }
-    draw_bitmap(c, d, s, &image, l, t, r, b, s->value.ink, opacity, ox, oy);
+    unsigned draw_ink = (m->source_xtra == 1 || m->source_xtra == 2) && s->value.ink == 36
+                            ? 0
+                            : s->value.ink;
+    draw_bitmap(c, d, s, &image, l, t, r, b, draw_ink, opacity, ox, oy);
     free(masked_pixels);
     return;
   }
@@ -1667,7 +1675,9 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
     // A background key is applied at draw time, since sprites sharing an
     // asset can choose different keys and change them without reloading.
     unsigned decode_ink = ink == 0 && dg_blended_copy_matte_v(d85, opacity) ? 8 : ink;
-    if (modern && ink == 36 && m->type != 12) decode_ink = 0;
+    bool alpha_xtra_ink36 = (m->source_xtra == 1 || m->source_xtra == 2) && ink == 36;
+    if (modern && ink == 36 && m->type != 12) decode_ink = alpha_xtra_ink36 ? 8 : 0;
+    else if (alpha_xtra_ink36) decode_ink = 8;
     if (d10 && ink == 9) decode_ink = 8;
     const wc_image_t *image;
     wc_image_t cropped_pose;
@@ -1702,7 +1712,7 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
         if (!image) return;
       }
     }
-    draw_bitmap(c, d, s, image, l, t, r, b, ink, opacity, ox, oy);
+    draw_bitmap(c, d, s, image, l, t, r, b, alpha_xtra_ink36 ? 0 : ink, opacity, ox, oy);
     if (d10) {
       free(masked.pixels);
       if (m->flash_field_count)

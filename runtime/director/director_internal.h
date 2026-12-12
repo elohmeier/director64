@@ -65,6 +65,8 @@ void dg_sprite_rect(dg_runtime_t *d, const dg_sprite_t *s, int *left, int *top,
                     int *right, int *bottom);
 dg_runtime_t *dg_sound_host(dg_runtime_t *d);
 void dg_play_member(dg_runtime_t *d, unsigned channel, const dg_member_t *m);
+const char *dg_sound_member_file(const dg_runtime_t *d, const dg_member_t *m);
+bool dg_play_stream_path(dg_runtime_t *d, unsigned channel, const char *path);
 bool dg_sprite_event(dg_runtime_t *d, const char *event, unsigned channel,
                      unsigned mask);
 unsigned dg_style_advance(const dg_text_style_t *style, unsigned cp);
@@ -130,6 +132,7 @@ void film_picture_committed(dg_runtime_t *d, const dg_sprite_t *sprite);
 const dg_movie_t *linked_loaded(const dg_runtime_t *d, unsigned file,
                                 const lv_movie_t *code);
 void linked_reset(dg_runtime_t *d);
+void linked_reset_member(dg_runtime_t *d, uint32_t member);
 bool linked_update(dg_runtime_t *parent, unsigned budget);
 bool linked_key(dg_runtime_t *parent, unsigned code, unsigned character, bool down);
 bool linked_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out);

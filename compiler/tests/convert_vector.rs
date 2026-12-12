@@ -1,5 +1,5 @@
 //! Authored source-free FLSH descriptor; no game payload bytes.
-use director64_aot::convert::vector::vector_shape_model;
+use director64_aot::convert::vector::{vector_shape_model, vector_shape_registration};
 use serde_json::json;
 fn word(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_be_bytes());
@@ -44,7 +44,29 @@ fn source_polygon_retains_signed_xy_color_and_fractional_stroke() {
     assert_eq!(
         v,
         json!({"vertices":[[-8,3],[9,-4],[2,11]],"closed":true,"filled":true,
-        "strokeWidth":2.5,"strokeColor":0x123456,"fillColor":0xa1b2c3})
+        "strokeWidth":2.5,"strokeColor":0x123456,"fillColor":0xa1b2c3,"centerRegPoint":false})
+    );
+}
+#[test]
+fn vector_registration_parses_center_flag_and_signed_point() {
+    let mut fixed = descriptor();
+    fixed[16..20].copy_from_slice(&0u32.to_be_bytes());
+    fixed[20..24].copy_from_slice(&2i32.to_be_bytes());
+    fixed[24..28].copy_from_slice(&2i32.to_be_bytes());
+    assert_eq!(vector_shape_registration(&fixed), Some((2, 2, false)));
+    assert_eq!(
+        vector_shape_model(&fixed).unwrap().unwrap()["centerRegPoint"],
+        json!(false)
+    );
+
+    let mut centered = descriptor();
+    centered[16..20].copy_from_slice(&1u32.to_be_bytes());
+    centered[20..24].copy_from_slice(&(-5i32).to_be_bytes());
+    centered[24..28].copy_from_slice(&12i32.to_be_bytes());
+    assert_eq!(vector_shape_registration(&centered), Some((12, -5, true)));
+    assert_eq!(
+        vector_shape_model(&centered).unwrap().unwrap()["centerRegPoint"],
+        json!(true)
     );
 }
 #[test]

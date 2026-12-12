@@ -222,7 +222,7 @@ def test_linked_movie_metadata_survives_packaging(tmp_path):
     vector_offset = next(struct.unpack_from("<I", data, 32 + i * 12 + 4)[0]
                          for i in range(sections) if data[32 + i * 12:36 + i * 12] == b"VECT")
     for name, offset, fmt, value in (("member", 4, "I", 1), ("count", 8, "H", 1025),
-                                   ("flags", 10, "B", 4), ("width", 12, "d", float("nan")),
+                                   ("flags", 10, "B", 8), ("width", 12, "d", float("nan")),
                                    ("point", 28, "d", float("inf"))):
         corrupt = bytearray(data)
         struct.pack_into("<" + fmt, corrupt, vector_offset + offset, value)

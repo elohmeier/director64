@@ -250,6 +250,13 @@ static void linked_remove(dg_runtime_t *parent, dg_linked_child_t **link) {
 void linked_reset(dg_runtime_t *d) {
   while (d->linked_children) linked_remove(d, &d->linked_children);
 }
+void linked_reset_member(dg_runtime_t *d, uint32_t member) {
+  dg_linked_child_t **link = &d->linked_children;
+  while (*link) {
+    if ((*link)->member == member) linked_remove(d, link);
+    else link = &(*link)->next;
+  }
+}
 bool linked_update(dg_runtime_t *parent, unsigned budget) {
   lv_runtime_t *r = parent->values;
   bool any = false;

@@ -34,6 +34,22 @@ static bool write_file(void *ctx,const char *name,const char *data,unsigned leng
  memcpy(saved,data,length);saved[length]=0;return true;
 }
 static void sound(void *ctx,unsigned channel,const dg_member_t *m) {(void)ctx;(void)channel;if(m)sounds++;}
+static char played_stream[64];
+static unsigned played_stream_channel, played_stream_count;
+static bool stream_busy_flag;
+static const char *stream_name_cb(void *ctx,const char *name) {
+ (void)ctx;
+ if(!strcmp(name,"sfx/music1") || !strcmp(name,"sfx/j9game"))return name;
+ return NULL;
+}
+static void play_file_cb(void *ctx,unsigned channel,const char *name) {
+ (void)ctx;
+ played_stream_channel=channel;played_stream_count++;
+ snprintf(played_stream,sizeof(played_stream),"%s",name);
+}
+static bool sound_busy_cb(void *ctx,unsigned channel) {
+ (void)ctx;(void)channel;return stream_busy_flag;
+}
 static void trace(void *ctx,const char *s) {(void)ctx;if(strstr(s,"SCORE_SOUND_EMPTY"))empty_sounds++;}
 static lv_flow_t local(lv_runtime_t *v,lv_frame_t *f) {
  assert(lv_type(f->self)==LV_VOID && lv_numeric(f->locals[0])==42);
@@ -75,6 +91,10 @@ static const dg_member_t members[]={
  {.id=0x22000c,.number=12,.cast=2,.type=3,.name="entry",.text="",.editable=true},
  // A two-second speech member: room ambience sizes its waits from endTime.
  {.id=0x22000d,.number=13,.cast=2,.type=6,.name="speech",.samples=44100,.rate=22050},
+ // Linked external sound cast member (bonus-game music/atmo pattern).
+ {.id=0x22000e,.number=14,.cast=2,.type=6,.name="music",.text="C:\\data\\sfx:j9game.aif"},
+ // Linked movie cast member (bonus-game LinkedDemo.dir pattern).
+ {.id=0x22000f,.number=15,.cast=2,.type=9,.name="LinkedDemo.dir",.linked_movie=3,.width=320,.height=240},
 };
 static const dg_delta_t deltas[]={
  {.channel=0,.mask=DG_ALL,.value={.script=0x210001}},
@@ -83,7 +103,7 @@ static const dg_delta_t deltas[]={
  {.channel=1005,.mask=DG_ALL,.value={.member=0x22000a,.type=1}},
 };
 static const dg_frame_t frames[]={{0,3}};
-static const dg_movie_t movie={.code=&code,.id=1,.tempo=1,.cast_count=2,.casts=casts,.members=members,.member_count=4,
+static const dg_movie_t movie={.code=&code,.id=1,.tempo=1,.cast_count=2,.casts=casts,.members=members,.member_count=6,
  .frame_count=1,.frames=frames,.deltas=deltas};
 static lv_flow_t iface(lv_runtime_t *v,lv_frame_t *f) {(void)f;v->result=lv_num(77);return LV_RETURN;}
 static const lv_handler_t control_handlers[]={
@@ -110,7 +130,7 @@ static const dg_movie_t extra2={.code=&extra2_code,.id=4,.tempo=1,.cast_count=1,
 static const dg_movie_t *find_movie(void *ctx,const char *stem,unsigned file) {
  (void)ctx;
  if(stem && (!strcmp(stem,"control") || !strcmp(stem,"CONTROL")))return &control;
- if(stem && (!strcmp(stem,"check") || !strcmp(stem,"CHECK")))return &check;
+ if(stem ? (!strcmp(stem,"check") || !strcmp(stem,"CHECK")) : file==3)return &check;
  if(stem?!strcmp(stem,"extra2"):file==4)return &extra2;
  return NULL;
 }
@@ -132,7 +152,8 @@ int main(void) {
  assert(DG_MAX_TEMPO==999 && DG_SPRITES==1001 && DG_SCORE_CHANNELS==1006);
  assert(DG_FILES==25 && LV_SHARED==24);
  dg_init(&d,&r,(dg_platform_t){.long_date=date,.read_file=read_file,.write_file=write_file,
-  .sound=sound,.trace=trace,.hit=hit,.find_movie=find_movie,.read_data=read_data},
+  .sound=sound,.trace=trace,.hit=hit,.find_movie=find_movie,.read_data=read_data,
+  .stream_name=stream_name_cb,.play_file=play_file_cb,.sound_busy=sound_busy_cb},
   NULL,global_names,2,42);
  assert(dg_enter(&d,&movie,1,NULL,0));
  assert(!strcmp(lv_cstr(&r,lv_get(&r,NULL,"longdate",(lv_t){0})),date(NULL)));
@@ -360,7 +381,30 @@ int main(void) {
  lv_t swapped=lv_reference(&r,"member",lv_num(10),lv_text(&r,"Extra",false));
  assert(lv_type(swapped)==LV_MEMBER && (uint32_t)lv_id(swapped)==0x81000au);
  assert(!strcmp(lv_cstr(&r,lv_get(&r,NULL,"name",swapped)),"alt"));
- assert(!strcmp(lv_cstr(&r,lv_get(&r,NULL,"filename",lib)),"extra2"));
+  assert(!strcmp(lv_cstr(&r,lv_get(&r,NULL,"filename",lib)),"extra2"));
+ // Functional member() inside value() literals (bonus-game EventsPopup tables).
+ lv_t parsed=call("value",1,(lv_t[]){lv_text(&r,"[#member:member(\"alt\" ,\"Extra\"), #loc:point(10, 20)]",false)});
+ assert(!r.failed && lv_type(parsed)==LV_PROPLIST);
+ lv_t parsed_mem=lv_get(&r,NULL,"member",parsed);
+ assert(lv_type(parsed_mem)==LV_MEMBER && (uint32_t)lv_id(parsed_mem)==0x81000au);
+ // Linked movie fileName getter and same-target reload setter.
+ lv_t linked=lv_make(LV_MEMBER,0x22000f);
+ assert(!strcmp(lv_cstr(&r,lv_get(&r,NULL,"filename",linked)),"CHECK.DXR"));
+ assert(lv_numeric(lv_get(&r,NULL,"linked",linked))==1);
+ lv_set(&r,NULL,"filename",linked,lv_text(&r,"C:\\Work\\CHECK.DXR",false));
+ assert(!r.failed);
+ // Linked external sound fileName getter/setter + D10 sound(n).queue() chaining.
+ lv_t music=lv_make(LV_MEMBER,0x22000e);
+ assert(!strcmp(lv_cstr(&r,lv_get(&r,NULL,"filename",music)),"C:\\data\\sfx:j9game.aif"));
+ lv_set(&r,NULL,"filename",music,lv_text(&r,"C:\\data\\sfx:music1.aif",false));
+ assert(!r.failed && !strcmp(lv_cstr(&r,lv_get(&r,NULL,"filename",music)),"C:\\data\\sfx:music1.aif"));
+ lv_t ch8=lv_make(LV_SOUND,8);
+ call("queue",2,(lv_t[]){ch8,music});
+ lv_t pl=call("getplaylist",1,(lv_t[]){ch8});
+ assert(!r.failed && lv_type(pl)==LV_LIST && lv_count(&r,pl)==1);
+ stream_busy_flag=false;
+ call("play",1,(lv_t[]){ch8});
+ assert(!r.failed && played_stream_count==1 && played_stream_channel==7 && !strcmp(played_stream,"sfx/music1"));
  // Emergency in-place collection: when one step outgrows the free
  // remainder, garbage from earlier steps frees without moving anything —
  // rooted values keep their content AND their raw heap addresses, and
