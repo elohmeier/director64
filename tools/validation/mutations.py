@@ -59,6 +59,14 @@ def main() -> int:
                       "waste>bad->pixels-bad->sampled_pixels)",
                       "if(pixels>samples*WC_INVERSE_SCAN_RATIO && waste>previous && "
                       "waste>bad->pixels-bad->sampled_pixels)")]},
+        {"id": "mask-ink-fallback", "test": "tests/native/test_mask_ink_work.c",
+         "source": "runtime/compositor/compositor.c", "compositor": True,
+         "replace": [("if (d85 && ink == 9 && opacity && (row[x] >> 24) == 255)",
+                      "if (false && d85 && ink == 9 && opacity && (row[x] >> 24) == 255)")]},
+        {"id": "disabled-damage-rects", "test": "tests/native/test_mask_ink_work.c",
+         "source": "runtime/compositor/compositor.c", "compositor": True,
+         "replace": [("if (snap_ok && !c->damage_disabled && c->damage_valid && c->drawn &&",
+                      "if (false && snap_ok && !c->damage_disabled && c->damage_valid && c->drawn &&")]},
     ]
     results = []
     for case in cases:

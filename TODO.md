@@ -8,8 +8,13 @@ passes the EPSON HB73 hardware pacing gate since `6926435` (render cost cut from
 but worker utilization remains 69–97% with thin headroom.
 
 Remaining work:
-- [ ] Add a portable cost regression for the `draw_bitmap` / Mask-ink hot path
-  (`mise run test-performance` currently passes all 25 journeys without
-  catching this hardware cost).
-- [ ] Implement damage-rectangle redraws in the compositor: most of the ~39
-  redraws/s only move the ghosts over unchanged full-stage layers.
+- [x] Add a portable cost regression for the `draw_bitmap` / Mask-ink hot path
+  (`tests/native/test_mask_ink_work.c`, `runtime/compositor/compositor.h`
+  counters + `src/director64/validate/render_work.py` fallback gate, and
+  `mask-ink-fallback` / `disabled-damage-rects` mutation oracles in
+  `tools/validation/mutations.py`).
+- [x] Implement damage-rectangle redraws in the compositor
+  (`runtime/compositor/compositor_damage.h` + `compositor.c` clipped disjoint
+  damage passes; ~14–16x fewer bitmap/Mask9 pixels on ghost-only redraws).
+- [ ] Re-measure Findus Geist `LOGIN.DXR` worker utilization on the EPSON HB73
+  hardware target when available.

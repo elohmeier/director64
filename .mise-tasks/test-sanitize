@@ -29,7 +29,7 @@ ar rcs build/sanitize/libdirector64.a "${core_objs[@]}"
 "$cc" "${flags[@]}" "${profile[@]}" tests/native/test_lingo_encoding.c \
     build/sanitize/libdirector64.a -lm -o build/sanitize/lingo_encoding
 build/sanitize/lingo_encoding
-for name in web_metamorphic web_render_cache web_flash_cache web_flash_text_hit web_film_backdrop web_film_work web_lifecycle windows \
+for name in web_metamorphic web_render_cache web_flash_cache web_flash_text_hit web_film_backdrop web_film_work mask_ink_work web_lifecycle windows \
             user_files user_images text_limit buttons idle_period \
             formatted_text text_ranges text_chrome classic_text text_selection button_render vector_style; do
     "$cc" "${flags[@]}" "${profile[@]}" "tests/native/test_$name.c" \

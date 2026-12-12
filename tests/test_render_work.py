@@ -59,6 +59,7 @@ def test_runtime_and_evaluator_must_use_the_same_scan_ratio_policy():
     ("peak_frame_pixels", 480000 * 17),
     ("peak_frame_inverse_pixels", 480000 * 9),
     ("peak_cache_pressure_run", 3),
+    ("mask_ink_fallback_pixels", 1),
 ])
 def test_work_and_cache_limits(key, bad):
     value = work()

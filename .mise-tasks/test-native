@@ -290,6 +290,7 @@ for profile in d10 d85; do
     done
     if [ "$profile" = d85 ]; then
         compile web_film_backdrop_d85 "${options[@]}" tests/native/test_web_film_backdrop.c
+        compile mask_ink_work_d85 "${options[@]}" tests/native/test_mask_ink_work.c
     fi
 done
 compile package tests/native/test_package.c
@@ -320,7 +321,7 @@ omp() {
 omp web_compositor_fixes_d6 -DDIRECTOR64_DIRECTOR_VERSION=6 -DDIRECTOR64_EXTENDED_D6=1
 modern=(-DDIRECTOR64_NATIVE_STAGE=1 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1
         -DDIRECTOR64_D85=1)
-for test in web_compositor_fixes web_render_cache web_metamorphic web_film_work; do
+for test in web_compositor_fixes web_render_cache web_metamorphic web_film_work mask_ink_work; do
     omp "${test}_d85" "${modern[@]}"
 done
 # The web and Android builds compile with clang, whose warnings differ from
