@@ -227,6 +227,8 @@ def runtime_sources(game: GameSpec) -> list[str]:
         "runtime/session/session_input.c",
         "runtime/session/printing.c",
         "runtime/compositor/compositor.c",
+        "runtime/compositor/compositor_images.c",
+        "runtime/compositor/compositor_cursor.c",
         "runtime/compositor/webp_image.c",
         *webp_decoder_sources(game.root),
         "runtime/lingo/lingo_runtime.c",

@@ -89,7 +89,7 @@ static void prefix_capture(wc_t *c, const wc_film_key_t *key,
                       .cover_b = c->height,
                       .pixels = copy,
                       .follow_alpha = true};
-  if (plane_keep(c, 3, key->data, key->count, key->identity_bytes, &image))
+  if (wc_plane_keep(c, 3, key->data, key->count, key->identity_bytes, &image))
     c->prefix_builds++;
   else
     free(copy);

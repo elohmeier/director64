@@ -30,6 +30,8 @@ core_sources=(
     runtime/interaction/input.c
     runtime/package/package.c
     runtime/compositor/compositor.c
+    runtime/compositor/compositor_images.c
+    runtime/compositor/compositor_cursor.c
     runtime/session/session_input.c
     runtime/session/printing.c
 )

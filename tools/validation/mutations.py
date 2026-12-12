@@ -102,7 +102,10 @@ def main() -> int:
                        root / "runtime/flash/flash_runtime.c", root / "runtime/flash/flash_bridge.c",
                        root / "runtime/lingo/lingo_runtime.c"]
             if case["compositor"]:
-                sources += [tree / case["source"], root / "runtime/director/shape.c"]
+                sources += [tree / case["source"],
+                            root / "runtime/compositor/compositor_images.c",
+                            root / "runtime/compositor/compositor_cursor.c",
+                            root / "runtime/director/shape.c"]
             subprocess.run([os.environ.get("CC", "cc"), *flags, *map(str, sources),
                             "-lm", "-o", str(binary)], cwd=root, check=True)
             with (tree / "result.log").open("w") as log:
