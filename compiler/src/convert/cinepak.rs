@@ -359,3 +359,56 @@ impl<'a> Frames<'a> {
         Ok(None)
     }
 }
+
+/// Write every decoded RGBX frame to `out` and return `{"width", "height", "times"}`.
+pub fn write_frames(bytes: &[u8], out: &std::path::Path) -> Result<serde_json::Value, String> {
+    use std::io::Write;
+    let mut frames = Frames::new(bytes)?;
+    let file = std::fs::File::create(out).map_err(|e| e.to_string())?;
+    let mut writer = std::io::BufWriter::new(file);
+    let mut times = Vec::new();
+    while let Some((time, pixels)) = frames.next_frame()? {
+        writer.write_all(&pixels).map_err(|e| e.to_string())?;
+        times.push(time);
+    }
+    writer.flush().map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({"width": frames.width(), "height": frames.height(), "times": times}))
+}
+
+/// SHA-256 of every decoded RGB24 frame (matching `ffmpeg -f framehash -hash sha256 -pix_fmt rgb24`),
+/// optionally dumping the raw concatenated RGB24 frames to `dump_out`.
+pub fn frame_hashes(
+    bytes: &[u8],
+    dump_out: Option<&std::path::Path>,
+) -> Result<Vec<String>, String> {
+    use sha2::Digest;
+    let movie = crate::convert::quicktime::parse(bytes)?;
+    let track = movie.video().ok_or("movie without video")?;
+    if track.codec != "cvid" {
+        return Err(format!("video codec {:?}", track.codec));
+    }
+    let mut decoder = Decoder::new(track.width as usize, track.height as usize);
+    let mut lines = Vec::new();
+    let mut dump = Vec::new();
+    for sample in track
+        .samples
+        .iter()
+        .filter(|s| track.edit_end.is_none_or(|end| s.time < end))
+    {
+        let start = sample.offset as usize;
+        let data = bytes
+            .get(start..start + sample.size as usize)
+            .ok_or("sample outside the movie")?;
+        if decoder.decode(data) {
+            let digest = sha2::Sha256::digest(decoder.frame());
+            lines.push(digest.iter().map(|b| format!("{b:02x}")).collect::<String>());
+            if dump_out.is_some() {
+                dump.extend_from_slice(decoder.frame());
+            }
+        }
+    }
+    if let Some(path) = dump_out {
+        std::fs::write(path, &dump).map_err(|e| e.to_string())?;
+    }
+    Ok(lines)
+}

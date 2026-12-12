@@ -150,6 +150,38 @@ fn png_gray1(width: u32, height: u32, filtered_rows: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Pack the model's print documents and PICT artwork from `dir` into `out` and
+/// return its `{name: [offset, length]}` index.
+pub fn pack_print(
+    out: &std::path::Path,
+    model: &Value,
+    dir: &str,
+) -> Result<Value, String> {
+    let docs = documents(model)?;
+    let mut files = vec![("documents.json".to_string(), docs.to_string().into_bytes())];
+    let mut pictures: Vec<_> = std::fs::read_dir(dir)
+        .map_err(|e| format!("{dir}: {e}"))?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".PCT"))
+        .collect();
+    pictures.sort_by_key(|e| e.file_name());
+    for entry in pictures {
+        let name = entry.file_name().to_string_lossy().replace(".PCT", ".png");
+        let (png, _, _) =
+            pict_png(&std::fs::read(entry.path()).map_err(|e| e.to_string())?)
+                .map_err(|e| format!("{name}: {e}"))?;
+        files.push((name, png));
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let (mut blob, mut index) = (Vec::new(), serde_json::Map::new());
+    for (name, bytes) in files {
+        index.insert(name, serde_json::json!([blob.len(), bytes.len()]));
+        blob.extend(bytes);
+    }
+    std::fs::write(out, &blob).map_err(|e| e.to_string())?;
+    Ok(Value::Object(index))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

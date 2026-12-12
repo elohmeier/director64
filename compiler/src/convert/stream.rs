@@ -161,6 +161,116 @@ fn mp3_milliseconds(bytes: &[u8]) -> R<u32> {
     Ok((samples * 1000 / rate as u64) as u32)
 }
 
+/// Pack disc audio folders (`FOLDER=DIR` specs) into one streams blob and return
+/// its `{name: [offset, length, milliseconds]}` index.
+pub fn pack_streams(
+    out: &std::path::Path,
+    specs: &[String],
+    prefer_wav: bool,
+    prefer_lossless: bool,
+    source_map: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    let mut files = Vec::new();
+    for spec in specs {
+        let (folder, dir) = spec.split_once('=').ok_or("FOLDER=DIR")?;
+        let mut names: Vec<_> = std::fs::read_dir(dir)
+            .map_err(|e| format!("{dir}: {e}"))?
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().is_file())
+            // Scene folders can contain movies and Sound Forge peak caches
+            // beside their audio. Only sound files enter the stream namespace;
+            // the decoder still validates by magic.
+            .filter(|e| {
+                e.path().extension().and_then(|s| s.to_str()).is_some_and(|s| {
+                    ["aif", "aiff", "wav", "mp3", "swa"]
+                        .contains(&s.to_ascii_lowercase().as_str())
+                })
+            })
+            .collect();
+        names.sort_by_key(|e| e.file_name());
+        let wavs: std::collections::BTreeSet<_> = names
+            .iter()
+            .filter_map(|e| {
+                let p = e.path();
+                (p.extension()?.to_str()?.eq_ignore_ascii_case("wav"))
+                    .then(|| p.file_stem().unwrap().to_string_lossy().to_lowercase())
+            })
+            .collect();
+        let aifs: std::collections::BTreeSet<_> = names
+            .iter()
+            .filter_map(|e| {
+                let p = e.path();
+                (["aif", "aiff"].contains(&p.extension()?.to_str()?.to_ascii_lowercase().as_str()))
+                    .then(|| p.file_stem().unwrap().to_string_lossy().to_lowercase())
+            })
+            .collect();
+        for entry in names {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let stem = name
+                .rsplit_once('.')
+                .map_or(name.as_str(), |(s, _)| s)
+                .to_lowercase();
+            if prefer_wav && !name.to_ascii_lowercase().ends_with(".wav") && wavs.contains(&stem) {
+                continue;
+            }
+            if prefer_lossless
+                && ((wavs.contains(&stem) && !name.to_ascii_lowercase().ends_with(".wav"))
+                    || (!wavs.contains(&stem)
+                        && aifs.contains(&stem)
+                        && !["aif", "aiff"].contains(
+                            &entry
+                                .path()
+                                .extension()
+                                .unwrap()
+                                .to_string_lossy()
+                                .to_ascii_lowercase()
+                                .as_str(),
+                        )))
+            {
+                continue;
+            }
+            let key = if folder.is_empty() {
+                stem
+            } else {
+                format!("{folder}/{stem}")
+            };
+            files.push((key.to_lowercase(), entry.path()));
+        }
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let (mut blob, mut index) = (Vec::new(), serde_json::Map::new());
+    let mut sources = serde_json::Map::new();
+    let mut previous: Vec<u8> = Vec::new();
+    for (name, path) in files {
+        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        // Folders merged into one namespace may carry the same file twice;
+        // sorted, a name's copies are neighbours.
+        if index.contains_key(&name) {
+            if previous == bytes {
+                sources
+                    .get_mut(&name)
+                    .and_then(serde_json::Value::as_array_mut)
+                    .ok_or("stream source map mismatch")?
+                    .push(serde_json::json!(path));
+                continue;
+            }
+            return Err(format!("two sound files are both {name}"));
+        }
+        previous = bytes.clone();
+        let (stream, ms) =
+            browser_stream(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        sources.insert(name.clone(), serde_json::json!([path]));
+        index.insert(name, serde_json::json!([blob.len(), stream.len(), ms]));
+        blob.extend(stream);
+    }
+    std::fs::write(out, &blob).map_err(|e| e.to_string())?;
+    if let Some(path) = source_map {
+        std::fs::write(path, serde_json::Value::Object(sources).to_string())
+            .map_err(|e| format!("{path}: {e}"))?;
+    }
+    Ok(serde_json::Value::Object(index))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

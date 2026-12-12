@@ -241,19 +241,14 @@ fn director(args: &[PathBuf]) -> Result<String, String> {
             ))
         }
         "analyze" => {
-            let now = std::process::Command::new("date")
-                .args(["-u", "+%Y-%m-%dT%H:%M:%S.000Z"])
-                .output()
-                .ok()
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-                .unwrap_or_default();
+            let now = utc_timestamp_iso();
             let totals = analyze::analyze(
                 &mut fs,
                 &text(1)?,
                 &text(2)?,
                 &text(3)?,
                 &json_file(4)?,
-                now.trim(),
+                &now,
             )?;
             Ok(js::stringify_pretty(&totals))
         }
@@ -332,106 +327,37 @@ fn director(args: &[PathBuf]) -> Result<String, String> {
         // director stream-pack OUT.bin FOLDER=DIR...: the streams pack from
         // disc folders; prints its {name: [offset, length, milliseconds]} index.
         "stream-pack" => {
-            let mut files = Vec::new();
             let prefer_wav = args.iter().any(|a| a.to_str() == Some("--prefer-wav"));
             let prefer_lossless = args.iter().any(|a| a.to_str() == Some("--prefer-lossless"));
-            let source_map = args.iter().filter_map(|a| a.to_str())
+            let source_map = args
+                .iter()
+                .filter_map(|a| a.to_str())
                 .find_map(|a| a.strip_prefix("--source-map="));
+            let mut specs = Vec::new();
             for i in 2..args.len() {
                 let spec = text(i)?;
-                if spec == "--prefer-wav" || spec == "--prefer-lossless" || spec.starts_with("--source-map=") { continue; }
-                let (folder, dir) = spec.split_once('=').ok_or("FOLDER=DIR")?;
-                let mut names: Vec<_> = std::fs::read_dir(dir)
-                    .map_err(|e| format!("{dir}: {e}"))?
-                    .filter_map(|e| e.ok())
-                    .filter(|e| e.path().is_file())
-                    // Scene folders can contain movies and Sound Forge peak
-                    // caches beside their audio. Only sound files enter the
-                    // stream namespace; the decoder still validates by magic.
-                    .filter(|e| {
-                        e.path().extension().and_then(|s| s.to_str())
-                            .is_some_and(|s| ["aif", "aiff", "wav", "mp3", "swa"].contains(&s.to_ascii_lowercase().as_str()))
-                    })
-                    .collect();
-                names.sort_by_key(|e| e.file_name());
-                let wavs: std::collections::BTreeSet<_> = names.iter().filter_map(|e| {
-                    let p = e.path();
-                    (p.extension()?.to_str()?.eq_ignore_ascii_case("wav"))
-                        .then(|| p.file_stem().unwrap().to_string_lossy().to_lowercase())
-                }).collect();
-                let aifs: std::collections::BTreeSet<_> = names.iter().filter_map(|e| {
-                    let p = e.path();
-                    (["aif", "aiff"].contains(&p.extension()?.to_str()?.to_ascii_lowercase().as_str()))
-                        .then(|| p.file_stem().unwrap().to_string_lossy().to_lowercase())
-                }).collect();
-                for entry in names {
-                    let name = entry.file_name().to_string_lossy().to_string();
-                    let stem = name
-                        .rsplit_once('.')
-                        .map_or(name.as_str(), |(s, _)| s)
-                        .to_lowercase();
-                    if prefer_wav && !name.to_ascii_lowercase().ends_with(".wav") && wavs.contains(&stem) { continue; }
-                    if prefer_lossless && ((wavs.contains(&stem) && !name.to_ascii_lowercase().ends_with(".wav")) ||
-                        (!wavs.contains(&stem) && aifs.contains(&stem) && !["aif", "aiff"].contains(&entry.path().extension().unwrap().to_string_lossy().to_ascii_lowercase().as_str()))) { continue; }
-                    let key = if folder.is_empty() { stem } else { format!("{folder}/{stem}") };
-                    files.push((key.to_lowercase(), entry.path()));
+                if spec != "--prefer-wav"
+                    && spec != "--prefer-lossless"
+                    && !spec.starts_with("--source-map=")
+                {
+                    specs.push(spec);
                 }
             }
-            files.sort_by(|a, b| a.0.cmp(&b.0));
-            let (mut blob, mut index) = (Vec::new(), serde_json::Map::new());
-            let mut sources = serde_json::Map::new();
-            let mut previous: Vec<u8> = Vec::new();
-            for (name, path) in files {
-                let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-                // Folders merged into one namespace may carry the same file
-                // twice; sorted, a name's copies are neighbours.
-                if index.contains_key(&name) {
-                    if previous == bytes {
-                        sources.get_mut(&name).and_then(serde_json::Value::as_array_mut)
-                            .ok_or("stream source map mismatch")?
-                            .push(serde_json::json!(path));
-                        continue;
-                    }
-                    return Err(format!("two sound files are both {name}"));
-                }
-                previous = bytes.clone();
-                let (stream, ms) = director64_aot::convert::stream::browser_stream(&bytes)
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
-                sources.insert(name.clone(), serde_json::json!([path]));
-                index.insert(name, serde_json::json!([blob.len(), stream.len(), ms]));
-                blob.extend(stream);
-            }
-            std::fs::write(text(1)?, &blob).map_err(|e| e.to_string())?;
-            if let Some(path) = source_map {
-                std::fs::write(path, serde_json::Value::Object(sources).to_string())
-                    .map_err(|e| format!("{path}: {e}"))?;
-            }
-            Ok(serde_json::Value::Object(index).to_string())
+            let out = std::path::PathBuf::from(text(1)?);
+            Ok(director64_aot::convert::stream::pack_streams(
+                &out,
+                &specs,
+                prefer_wav,
+                prefer_lossless,
+                source_map,
+            )?
+            .to_string())
         }
         // director mpeg-info FILE: bounded MPEG-1 timing and stream metadata.
         "mpeg-info" => Ok(director64_aot::convert::mpeg::info(&read_bytes(&args[1])?)?.to_string()),
         // director mov-info FILE: the movie's duration and tracks as JSON.
         "mov-info" => {
-            let movie = director64_aot::convert::quicktime::parse(&read_bytes(&args[1])?)?;
-            let tracks: Vec<serde_json::Value> = movie
-                .tracks
-                .iter()
-                .map(|t| {
-                    serde_json::json!({
-                        "kind": format!("{:?}", t.kind).to_lowercase(), "codec": t.codec,
-                        "timescale": t.timescale, "duration": t.duration,
-                        "width": t.width, "height": t.height, "depth": t.depth,
-                        "rate": t.rate, "channels": t.channels, "bits": t.bits,
-                        "samples": t.samples.len(),
-                        "keyframes": t.samples.iter().filter(|s| s.keyframe).count(),
-                    })
-                })
-                .collect();
-            Ok(
-                serde_json::json!({"timescale": movie.timescale, "duration": movie.duration,
-                "duration_seconds": movie.duration_seconds, "tracks": tracks})
-                .to_string(),
-            )
+            Ok(director64_aot::convert::quicktime::info_json(&read_bytes(&args[1])?)?.to_string())
         }
         // director mov-audio FILE OUT.wav: the first sound track as s16le WAV.
         "mov-audio" => match director64_aot::convert::quicktime::audio_wav(&read_bytes(&args[1])?)?
@@ -453,98 +379,26 @@ fn director(args: &[PathBuf]) -> Result<String, String> {
         // director cinepak-frames FILE OUT: the video track's frames in
         // presentation order as RGBX into OUT, for the video encoder; prints
         // {"width", "height", "times": [microseconds per frame]}.
-        "cinepak-frames" => {
-            use std::io::Write;
-            let bytes = read_bytes(&args[1])?;
-            let mut frames = director64_aot::convert::cinepak::Frames::new(&bytes)?;
-            let out = std::fs::File::create(&args[2]).map_err(|e| e.to_string())?;
-            let mut out = std::io::BufWriter::new(out);
-            let mut times = Vec::new();
-            while let Some((time, pixels)) = frames.next_frame()? {
-                out.write_all(&pixels).map_err(|e| e.to_string())?;
-                times.push(time);
-            }
-            out.flush().map_err(|e| e.to_string())?;
-            Ok(serde_json::json!({"width": frames.width(), "height": frames.height(), "times": times})
-                .to_string())
-        }
+        "cinepak-frames" => Ok(
+            director64_aot::convert::cinepak::write_frames(&read_bytes(&args[1])?, &args[2])?
+                .to_string(),
+        ),
         // director cinepak-hash FILE [OUT]: the SHA-256 of every RGB24 frame the
         // video track outputs, one per line (ffmpeg -f framehash -hash sha256
         // -pix_fmt rgb24).
         "cinepak-hash" => {
-            let bytes = read_bytes(&args[1])?;
-            let movie = director64_aot::convert::quicktime::parse(&bytes)?;
-            let track = movie.video().ok_or("movie without video")?;
-            if track.codec != "cvid" {
-                return Err(format!("video codec {:?}", track.codec));
-            }
-            let mut decoder = director64_aot::convert::cinepak::Decoder::new(
-                track.width as usize,
-                track.height as usize,
-            );
-            let mut lines = Vec::new();
-            let mut dump = Vec::new();
-            // ffmpeg drops the samples the edit list ends before.
-            for sample in track
-                .samples
-                .iter()
-                .filter(|s| track.edit_end.is_none_or(|end| s.time < end))
-            {
-                let start = sample.offset as usize;
-                let data = bytes
-                    .get(start..start + sample.size as usize)
-                    .ok_or("sample outside the movie")?;
-                if decoder.decode(data) {
-                    use sha2::Digest;
-                    let digest = sha2::Sha256::digest(decoder.frame());
-                    lines.push(
-                        digest
-                            .iter()
-                            .map(|b| format!("{b:02x}"))
-                            .collect::<String>(),
-                    );
-                    if args.len() > 2 {
-                        dump.extend_from_slice(decoder.frame());
-                    }
-                }
-            }
-            // An optional OUT receives the frames themselves, concatenated.
-            if args.len() > 2 {
-                std::fs::write(text(2)?, &dump).map_err(|e| e.to_string())?;
-            }
-            Ok(lines.join("\n"))
+            let dump = (args.len() > 2).then(|| args[2].as_path());
+            Ok(director64_aot::convert::cinepak::frame_hashes(&read_bytes(&args[1])?, dump)?
+                .join("\n"))
         }
         // director print-pack OUT.bin MODEL PRINT-DIR: the print documents and
         // their artwork as the browser's print pack; prints its index.
         "print-pack" => {
-            let documents = director64_aot::convert::print::documents(&json_file(2)?)?;
-            let dir = text(3)?;
-            let mut files = vec![(
-                "documents.json".to_string(),
-                documents.to_string().into_bytes(),
-            )];
-            let mut pictures: Vec<_> = std::fs::read_dir(&dir)
-                .map_err(|e| format!("{dir}: {e}"))?
-                .filter_map(|e| e.ok())
-                .filter(|e| e.file_name().to_string_lossy().ends_with(".PCT"))
-                .collect();
-            pictures.sort_by_key(|e| e.file_name());
-            for entry in pictures {
-                let name = entry.file_name().to_string_lossy().replace(".PCT", ".png");
-                let (png, _, _) = director64_aot::convert::print::pict_png(
-                    &std::fs::read(entry.path()).map_err(|e| e.to_string())?,
-                )
-                .map_err(|e| format!("{name}: {e}"))?;
-                files.push((name, png));
-            }
-            files.sort_by(|a, b| a.0.cmp(&b.0));
-            let (mut blob, mut index) = (Vec::new(), serde_json::Map::new());
-            for (name, bytes) in files {
-                index.insert(name, serde_json::json!([blob.len(), bytes.len()]));
-                blob.extend(bytes);
-            }
-            std::fs::write(text(1)?, &blob).map_err(|e| e.to_string())?;
-            Ok(serde_json::Value::Object(index).to_string())
+            let out = std::path::PathBuf::from(text(1)?);
+            Ok(
+                director64_aot::convert::print::pack_print(&out, &json_file(2)?, &text(3)?)?
+                    .to_string(),
+            )
         }
         // director stream FILE...: each file's browser stream length and duration.
         "stream" => {
@@ -727,4 +581,30 @@ fn package(
 
 fn read_bytes(path: &PathBuf) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Format the current UTC wall-clock time as `YYYY-MM-DDTHH:MM:SS.000Z` without
+/// spawning an external `date` process (Howard Hinnant's civil-from-days formula).
+fn utc_timestamp_iso() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let days = (secs / 86_400) as i64;
+    let tod = secs % 86_400;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(m <= 2);
+    format!(
+        "{year:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z",
+        tod / 3600,
+        (tod % 3600) / 60,
+        tod % 60
+    )
 }

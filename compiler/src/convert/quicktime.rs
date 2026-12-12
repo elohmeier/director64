@@ -532,6 +532,31 @@ fn atoms_le(b: &[u8]) -> R<Vec<([u8; 4], usize, usize)>> {
     Ok(out)
 }
 
+/// The movie's duration and tracks as JSON (for `director mov-info`).
+pub fn info_json(bytes: &[u8]) -> Result<serde_json::Value, String> {
+    let movie = parse(bytes)?;
+    let tracks: Vec<serde_json::Value> = movie
+        .tracks
+        .iter()
+        .map(|t| {
+            serde_json::json!({
+                "kind": format!("{:?}", t.kind).to_lowercase(), "codec": t.codec,
+                "timescale": t.timescale, "duration": t.duration,
+                "width": t.width, "height": t.height, "depth": t.depth,
+                "rate": t.rate, "channels": t.channels, "bits": t.bits,
+                "samples": t.samples.len(),
+                "keyframes": t.samples.iter().filter(|s| s.keyframe).count(),
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({
+        "timescale": movie.timescale,
+        "duration": movie.duration,
+        "duration_seconds": movie.duration_seconds,
+        "tracks": tracks,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
