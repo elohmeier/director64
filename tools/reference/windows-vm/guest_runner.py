@@ -207,7 +207,7 @@ def query_loaded_modules(pid: int) -> dict[str, dict]:
     return modules
 
 
-def find_stage_rect(pid: int, width: int, height: int) -> tuple[int, int, int, int]:
+def find_stage_rect(pid: int, width: int, height: int) -> tuple[int, int, int, int] | None:
     """Locate the projector's stage client rect `(left, top, width, height)`."""
     if sys.platform != "win32":
         return (0, 0, width, height)
@@ -253,7 +253,7 @@ def find_stage_rect(pid: int, width: int, height: int) -> tuple[int, int, int, i
         if rw >= width and rh >= height:
             return (rx + (rw - width) // 2, ry + (rh - height) // 2, width, height)
         return (rx, ry, rw, rh)
-    return (0, 0, width, height)
+    return None
 
 
 def send_pointer(screen_x: int, screen_y: int) -> None:
@@ -427,11 +427,11 @@ def run_job(job_dir: Path) -> int:
 
         # Wait briefly for stage window creation so capture crops to exact client area.
         stage_x, stage_y, stage_w, stage_h = 0, 0, width, height
-        deadline = time.monotonic() + 5.0
+        deadline = time.monotonic() + 10.0
         while time.monotonic() < deadline:
-            rx, ry, rw, rh = find_stage_rect(proc.pid, width, height)
-            if (rw, rh) == (width, height):
-                stage_x, stage_y, stage_w, stage_h = rx, ry, rw, rh
+            rect = find_stage_rect(proc.pid, width, height)
+            if rect is not None:
+                stage_x, stage_y, stage_w, stage_h = rect
                 break
             time.sleep(0.1)
         result["stage_rect"] = [stage_x, stage_y, stage_w, stage_h]
@@ -590,6 +590,14 @@ def run_job(job_dir: Path) -> int:
             ).stdout
         )
         write_json(job_dir / "media.json", probe)
+
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
 
         if layout.get("experiment"):
             observed = Path("C:/") / layout["experiment"]["result"]

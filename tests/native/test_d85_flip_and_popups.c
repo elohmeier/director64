@@ -23,6 +23,9 @@ static int open_order[4];
 static int open_count;
 static int sprite_down_count, sprite_up_count;
 static bool should_stop_event;
+static int hand_begin_count, hand_set_count;
+static char hand_seen_in_begin[32];
+static char hand_saved_name[32];
 
 static lv_flow_t on_open_popup(lv_runtime_t *r, lv_frame_t *f) {
   lv_t tag = lv_get(r, f, "ptag", f->locals[0]);
@@ -50,6 +53,37 @@ static lv_flow_t on_begin(lv_runtime_t *r, lv_frame_t *f) {
   (void)r; (void)f;
   return LV_RETURN;
 }
+// Mirrors SCHATTEN.DXR: channel 4's beginSprite swaps channel 5's member to
+// "turtle_right_small" and sends #setmynames to channel 5 before the outer
+// beginSprite loop reaches channel 5.
+static lv_flow_t on_ctrl_begin(lv_runtime_t *r, lv_frame_t *f) {
+  lv_t sp5 = lv_make(LV_SPRITE, 5);
+  lv_t mem = lv_call(r, f, "member", 1, (lv_t[]){lv_text(r, "turtle_right_small", false)});
+  lv_set(r, f, "member", sp5, mem);
+  lv_call(r, f, "sendsprite", 2, (lv_t[]){lv_num(5), lv_symbol(r, "setmynames")});
+  return LV_RETURN;
+}
+static lv_flow_t on_hand_begin(lv_runtime_t *r, lv_frame_t *f) {
+  hand_begin_count++;
+  lv_t me = f->locals[0];
+  lv_t sp = lv_make(LV_SPRITE, (int32_t)lv_integer(r, lv_get(r, f, "spritenum", me)));
+  lv_set(r, f, "psprite", me, sp);
+  lv_set(r, f, "pmymem", me, lv_text(r, "", false));
+  lv_t m = lv_get(r, f, "member", sp);
+  lv_t nm = lv_get(r, f, "name", m);
+  snprintf(hand_seen_in_begin, sizeof(hand_seen_in_begin), "%s", lv_cstr(r, nm));
+  return LV_RETURN;
+}
+static lv_flow_t on_hand_set_names(lv_runtime_t *r, lv_frame_t *f) {
+  hand_set_count++;
+  lv_t me = f->locals[0];
+  lv_t sp = lv_get(r, f, "psprite", me);
+  lv_t m = lv_get(r, f, "member", sp);
+  lv_t nm = lv_get(r, f, "name", m);
+  lv_set(r, f, "pmymem", me, nm);
+  snprintf(hand_saved_name, sizeof(hand_saved_name), "%s", lv_cstr(r, nm));
+  return LV_RETURN;
+}
 
 static const char *const me_local[] = {"me"};
 static const lv_handler_t handlers[] = {
@@ -63,9 +97,15 @@ static const lv_handler_t handlers[] = {
      .arguments = 1, .locals = 1, .local_names = me_local, .step = on_sprite_up},
     {.name = "dismiss", .member = 4, .cast = "Internal", .kind = "MovieScript",
      .arguments = 0, .locals = 0, .step = on_dismiss},
+    {.name = "beginsprite", .member = 8, .cast = "Internal", .kind = "BehaviorScript",
+     .arguments = 1, .locals = 1, .local_names = me_local, .step = on_ctrl_begin},
+    {.name = "beginsprite", .member = 9, .cast = "Internal", .kind = "BehaviorScript",
+     .arguments = 1, .locals = 1, .local_names = me_local, .step = on_hand_begin},
+    {.name = "setmynames", .member = 9, .cast = "Internal", .kind = "BehaviorScript",
+     .arguments = 1, .locals = 1, .local_names = me_local, .step = on_hand_set_names},
 };
 static const lv_movie_t code = {
-    .name = "FLIPPOP.DXR", .count = 5, .handlers = handlers};
+    .name = "FLIPPOP.DXR", .count = 8, .handlers = handlers};
 static const dg_cast_t cast = {.name = "Internal", .file = 1, .cast = 1};
 static const uint32_t palette[256] = {[0] = 0xffffff, [1] = 0x000000};
 
@@ -102,10 +142,23 @@ static dg_member_t members[] = {
     {.id = DG_ID(1, 1, 6), .number = 6, .cast = 1, .type = 2,
      .width = 40, .height = 20, .reg_x = 20, .reg_y = 10,
      .film_loop = 1, .film_count = 2, .film_frames = film_frames},
+    // 7: Unnamed text member (like SCHATTEN 1:8 Marker) — member("") must NOT match it.
+    {.id = DG_ID(1, 1, 7), .number = 7, .cast = 1, .type = 3, .name = "", .text = "Marker"},
+    // 8: Controller behavior (like SCHATTEN Scripts 10 on channel 10).
+    {.id = DG_ID(1, 1, 8), .number = 8, .cast = 1, .type = 11, .name = "ctrl"},
+    // 9: Hand behavior (like SCHATTEN Scripts 9 on channel 30).
+    {.id = DG_ID(1, 1, 9), .number = 9, .cast = 1, .type = 11, .name = "hand"},
+    // 10 & 11: Named hand bitmaps.
+    {.id = DG_ID(1, 1, 10), .number = 10, .cast = 1, .type = 1, .name = "boxer_left_small",
+     .width = 20, .height = 20, .reg_x = 10, .reg_y = 10},
+    {.id = DG_ID(1, 1, 11), .number = 11, .cast = 1, .type = 1, .name = "turtle_right_small",
+     .width = 20, .height = 20, .reg_x = 10, .reg_y = 10},
 };
 
 static const dg_behavior_t click_beh = {DG_ID(1, 1, 3), ""};
 static const dg_behavior_t open_beh = {DG_ID(1, 1, 2), ""};
+static const dg_behavior_t ctrl_beh = {DG_ID(1, 1, 8), ""};
+static const dg_behavior_t hand_beh = {DG_ID(1, 1, 9), ""};
 
 static const dg_delta_t deltas[] = {
     // Frame 1: sprite 1 has score-authored DG_FLIP_H; sprite 2 has click behavior; sprite 3 has film loop.
@@ -124,12 +177,21 @@ static const dg_delta_t deltas[] = {
     // Frame 3: authored thickness change on sprite 1 clears DG_FLIP_H and sets DG_FLIP_V.
     {.channel = 6, .mask = DG_THICKNESS,
      .value = {.thickness = DG_HAS_BLEND | DG_FLIP_V | 1}},
+    // Frame 4: controller on sprite 4 (ch 9) and hand on sprite 5 (ch 10) enter together.
+    {.channel = 9, .mask = DG_ALL | DG_SPAN,
+     .value = {.member = DG_ID(1, 1, 10), .type = 16, .x = 50, .y = 50,
+               .width = 20, .height = 20, .blend = 100, .thickness = DG_HAS_BLEND | 1,
+               .behaviors = &ctrl_beh, .behavior_count = 1}},
+    {.channel = 10, .mask = DG_ALL | DG_SPAN,
+     .value = {.member = DG_ID(1, 1, 10), .type = 16, .x = 80, .y = 50,
+               .width = 20, .height = 20, .blend = 100, .thickness = DG_HAS_BLEND | 1,
+               .behaviors = &hand_beh, .behavior_count = 1}},
 };
-static const dg_frame_t frames[] = {{0, 3}, {3, 0}, {3, 1}};
+static const dg_frame_t frames[] = {{0, 3}, {3, 0}, {3, 1}, {4, 2}};
 static const dg_movie_t movie = {
     .id = 1, .code = &code, .casts = &cast, .cast_count = 1,
-    .members = members, .member_count = 6,
-    .frames = frames, .frame_count = 3, .deltas = deltas,
+    .members = members, .member_count = 11,
+    .frames = frames, .frame_count = 4, .deltas = deltas,
     .palette = palette, .stage_color = 0x102030, .tempo = 30};
 
 static bool near(float a, float b) { return fabsf(a - b) < 0.01f; }
@@ -247,6 +309,13 @@ int main(void) {
   assert(!values.failed);
   assert(open_count == 2 && open_order[0] == 310 && open_order[1] == 311);
 
+  // 3b. Indexed write on an integer-keyed proplist (DACHBODE pUsedChannels[k] = 1).
+  lv_t int_pairs[4] = {lv_num(1), lv_num(0), lv_num(2), lv_num(0)};
+  lv_t int_plist = lv_list(&values, 4, int_pairs, true);
+  lv_index_set(&values, int_plist, lv_num(2), lv_num(1));
+  assert(!values.failed);
+  assert(lv_integer(&values, lv_index_get(&values, int_plist, lv_num(2))) == 1);
+
   // 4. stopEvent inside the mouseDownScript cancels both sprite mouseDown and mouseUp.
   director.sprites[2].visible = true;
   dg_sprite_changed(&director, 2);
@@ -262,6 +331,30 @@ int main(void) {
   assert(dg_tick(&director, 200, 110, true, DG_SERVICE_BUDGET));
   assert(dg_tick(&director, 200, 110, false, DG_SERVICE_BUDGET));
   assert(sprite_down_count == 1 && sprite_up_count == 1);
+
+  // 5. member("") does not match unnamed authored cast members (native D8.5 schatten-probe).
+  lv_t empty_ref = lv_call(&values, &frame, "member", 1, (lv_t[]){lv_text(&values, "", false)});
+  assert(!values.failed);
+  assert(lv_type(empty_ref) == LV_MEMBER && lv_id(empty_ref) == 0);
+  lv_t named_ref = lv_call(&values, &frame, "member", 1, (lv_t[]){lv_text(&values, "turtle_right_small", false)});
+  assert(!values.failed);
+  assert(lv_type(named_ref) == LV_MEMBER && lv_id(named_ref) == DG_ID(1, 1, 11));
+
+  // 6. On-demand beginSprite flush on sendSprite during an earlier channel's beginSprite
+  // (native D8.5 schatten-probe: sp=4 swaps sp=5 member then sends #setmynames).
+  hand_begin_count = hand_set_count = 0;
+  hand_seen_in_begin[0] = hand_saved_name[0] = 0;
+  assert(dg_seek(&director, 4));
+  assert(dg_tick(&director, 0, 0, false, DG_SERVICE_BUDGET));
+  assert(!values.failed);
+  assert(hand_begin_count == 1);
+  assert(hand_set_count == 1);
+  assert(!strcmp(hand_seen_in_begin, "turtle_right_small"));
+  assert(!strcmp(hand_saved_name, "turtle_right_small"));
+  lv_t sp5_list = values.roots[DG_BEHAVIOR_ROOT + 5];
+  lv_t sp5_inst = lv_at(&values, sp5_list, 1);
+  lv_t saved_prop = lv_get(&values, NULL, "pmymem", sp5_inst);
+  assert(!strcmp(lv_cstr(&values, saved_prop), "turtle_right_small"));
 
   wc_release(&compositor);
   dg_films_dispose(&director);

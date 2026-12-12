@@ -575,11 +575,16 @@ uint32_t dg_member_name_hash(const char *name) { return lv_text_hash(name); }
 // comparison and folding disagreements cannot resolve the wrong member.
 static unsigned indexed_member(const dg_movie_t *file, unsigned cast,
                                const char *name, uint32_t hash) {
+  // Director 8.5.1r104 verified on native Windows (schatten-probe): member("")
+  // does not match unnamed authored cast members (it returns member -1 of castLib 1).
+  if (!name || !name[0])
+    return 0;
   // Hand-written movies (tests, fixtures) carry no index; walk the table the
   // way this always did rather than making the index a construction rule.
   if (!file->member_index) {
     for (unsigned i = 0; i < file->member_count; i++)
-      if (file->members[i].cast == cast && eq(file->members[i].name, name))
+      if (file->members[i].cast == cast && file->members[i].name &&
+          eq(file->members[i].name, name))
         return file->members[i].number;
     return 0;
   }
@@ -683,7 +688,7 @@ static lv_t reference_value(lv_runtime_t *r, const char *kind, lv_t value,
     // makes entering a behavior-heavy scene affordable.
     const char *wanted_member = lv_cstr(r, value);
     const uint32_t wanted_hash = dg_member_name_hash(wanted_member);
-    if (dg_p_extended(&d->profile)) {
+    if (dg_p_extended(&d->profile) && wanted_member[0]) {
       for (unsigned i = 0; i < d->dynamic_count; i++) {
         const dg_member_t *m = &d->dynamic_members[i].member;
         if (!m->type || !eq(m->name, wanted_member)) continue;
@@ -2646,6 +2651,27 @@ bool dg_edit_text(dg_runtime_t *d, unsigned channel, const char *text) {
   }
   return !d->values->failed;
 }
+void dg_dispatch_begin_sprite(dg_runtime_t *d, unsigned channel) {
+  lv_runtime_t *r = d->values;
+  if (!channel || channel >= dg_p_sprite_limit(&d->profile) ||
+      !d->begin_pending[channel] || r->failed)
+    return;
+  d->begin_pending[channel] = false;
+  lv_t list = r->roots[DG_BEHAVIOR_ROOT + channel];
+  unsigned previous = d->current_event_sprite;
+  d->current_event_sprite = channel;
+  for (unsigned n = 1; n <= lv_count(r, list) && !r->failed; n++) {
+    lv_t instance = lv_at(r, list, n);
+    lv_t script = lv_get(r, NULL, "script", instance);
+    const lv_movie_t *owner = NULL;
+    // Dispatch keeps collection running across the begin fan-out.
+    if (resolve_script(r, script, "beginsprite", &owner))
+      lv_dispatch_method(r, r->depth ? &r->frames[r->depth - 1] : NULL,
+                         "beginsprite", instance, 0, NULL);
+  }
+  d->current_event_sprite = previous;
+}
+
 bool dg_tick(dg_runtime_t *d, int x, int y, bool down, unsigned budget) {
   const bool modern = dg_p_modern(&d->profile);
   const bool d10 = dg_p_d10(&d->profile);
@@ -2976,20 +3002,7 @@ bool dg_service(dg_runtime_t *d, unsigned budget) {
         r->roots[DG_HELD_RESULT_ROOT] = r->result;
       for (unsigned i = 1; i < sprite_limit && !r->failed; i++) {
         if (!d->begin_pending[i]) continue;
-        d->begin_pending[i] = false;
-        lv_t list = r->roots[DG_BEHAVIOR_ROOT + i];
-        unsigned previous = d->current_event_sprite;
-        d->current_event_sprite = i;
-        for (unsigned n = 1; n <= lv_count(r, list) && !r->failed; n++) {
-          lv_t instance = lv_at(r, list, n);
-          lv_t script = lv_get(r, NULL, "script", instance);
-          const lv_movie_t *owner = NULL;
-          // Dispatch keeps collection running across the begin fan-out.
-          if (resolve_script(r, script, "beginsprite", &owner))
-            lv_dispatch_method(r, r->depth ? &r->frames[r->depth - 1] : NULL,
-                               "beginsprite", instance, 0, NULL);
-        }
-        d->current_event_sprite = previous;
+        dg_dispatch_begin_sprite(d, i);
       }
       if (d85) {
         r->result = r->roots[DG_HELD_RESULT_ROOT];

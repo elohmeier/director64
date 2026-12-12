@@ -1,0 +1,35 @@
+-- Probe SCHATTEN.DXR frame 5/60 beginSprite state and member("") on native Director 8.5.
+global out, gKonstantenList
+out = new(xtra("fileio"))
+out.openFile("C:\schatten-probe.txt", 0)
+out.delete()
+out.createFile("C:\schatten-probe.txt")
+out.openFile("C:\schatten-probe.txt", 2)
+gKonstantenList = [#volume: 140, #scorePfad: the applicationPath & "Score\pfScore.dat", #pfadtrenner: "\", #diskPfad: the applicationPath]
+w = window("director64-probe")
+w.fileName = the applicationPath & "DATA\Schattenspiel\Schattenspiel.dxr"
+w.open()
+tell w
+  out.writeString(string(["mem8", member(8, 1), member(8, 1).name, member(8, 1).name = "", member(8, 1).type]) & RETURN)
+  out.writeString(string(["empty_all", member(""), "empty_c1", member("", 1)]) & RETURN)
+  mNew = new(#text)
+  out.writeString(string(["mNew_unset", mNew.number, mNew.name, member("")]) & RETURN)
+  mNew.name = ""
+  out.writeString(string(["mNew_set_empty", mNew.number, mNew.name, member("")]) & RETURN)
+  erase mNew
+  go frame 5
+  t0 = the ticks
+  repeat while the ticks < t0 + 30
+    updateStage
+  end repeat
+  out.writeString(string(["after_wait_frame", the frame, "sp10_cnt", sprite(10).scriptInstanceList.count, "sp20_cnt", sprite(20).scriptInstanceList.count]) & RETURN)
+  if sprite(20).scriptInstanceList.count > 0 then
+    s20 = sprite(20).scriptInstanceList[1]
+    s30 = sprite(30).scriptInstanceList[1]
+    out.writeString(string(["sp20", sprite(20).member.name, s20.pSprite, s20.pMyMem, s20.pMyBigMem, s20.pMyFigur, s20.pSchattenSprite]) & RETURN)
+    out.writeString(string(["sp30", sprite(30).member.name, s30.pSprite, s30.pMyMem, s30.pMyBigMem, s30.pMyFigur, s30.pSchattenSprite]) & RETURN)
+  end if
+end tell
+w.close()
+w.forget()
+out.closeFile()

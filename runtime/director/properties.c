@@ -1700,6 +1700,16 @@ bool dg_call_value(lv_runtime_t *r, const char *name, unsigned argc,
         }
       }
       if (extended) {
+        // Director 8.5.1r104 verified on native Windows (schatten-probe):
+        // messaging a newly entered sprite during an earlier channel's
+        // beginSprite delivers the target's beginSprite first, once, so
+        // sprite(30).setMyNames() sees pSprite initialized and beginSprite
+        // does not overwrite the state setMyNames populated afterward.
+        if (d85 && channel > 0 && d->begin_pending[channel] && !eq(event, "beginsprite")) {
+          dg_dispatch_begin_sprite(d, channel);
+          if (r->failed) return true;
+          list = r->roots[DG_BEHAVIOR_ROOT + channel];
+        }
         if (argc > LV_LOCALS - 4) {
           error(d, "sendSprite arguments", "continuation capacity");
           return true;

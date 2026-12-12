@@ -1281,15 +1281,22 @@ void lv_index_set(lv_runtime_t *r, lv_t owner, lv_t key, lv_t value) {
     if (!index || index > lv_count(r, owner))
       lv_script_fail(r, "property list index out of range");
     else {
-      if(r->services.property_set && r->services.property_set(r,owner,lv_cstr(r,lv_at(r,owner,index*2-1)),value))return;
+      lv_t prop = lv_at(r, owner, index * 2 - 1);
+      bool named = lv_type(prop) == LV_STRING || lv_type(prop) == LV_SYMBOL;
+      if (named && r->services.property_set &&
+          r->services.property_set(r, owner, lv_cstr(r, prop), value))
+        return;
       lv_set_at(r, owner, index * 2, value);
-      if (r->services.property_changed)
-        r->services.property_changed(r, owner, lv_cstr(r, lv_at(r, owner, index * 2 - 1)));
+      if (named && r->services.property_changed)
+        r->services.property_changed(r, owner, lv_cstr(r, prop));
     }
     return;
   }
   if (lv_type(owner) == LV_PROPLIST || lv_type(owner) == LV_INSTANCE) {
-    if(lv_type(owner)==LV_PROPLIST && r->services.property_set && r->services.property_set(r,owner,lv_cstr(r,key),value))return;
+    bool named = lv_type(key) == LV_STRING || lv_type(key) == LV_SYMBOL;
+    if (lv_type(owner) == LV_PROPLIST && named && r->services.property_set &&
+        r->services.property_set(r, owner, lv_cstr(r, key), value))
+      return;
     unsigned index = prop_index(r, owner, key);
     if (!index) {
       lv_object_t *o = object(r, owner);
@@ -1299,7 +1306,7 @@ void lv_index_set(lv_runtime_t *r, lv_t owner, lv_t key, lv_t value) {
       lv_set_at(r, owner, index - 1, key);
     }
     lv_set_at(r, owner, index, value);
-    if (lv_type(owner) == LV_PROPLIST && r->services.property_changed)
+    if (lv_type(owner) == LV_PROPLIST && named && r->services.property_changed)
       r->services.property_changed(r, owner, lv_cstr(r, key));
     return;
   }
