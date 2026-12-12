@@ -133,6 +133,18 @@ compile_standalone android_audio_output -DDIRECTOR64_DIRECTOR_VERSION=5 \
 compile android_gl -DDIRECTOR64_NATIVE_STAGE=1 -DDIRECTOR64_DIRECTOR_VERSION=10 \
     -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 \
     -Itests/native/android_stubs -Iplatforms/android/jni tests/native/test_android_gl.c
+if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists egl glesv2; then
+    "$cc" "${cflags[@]}" "${includes[@]}" -DDIRECTOR64_GL_HEADLESS=1 -Iplatforms/android/jni \
+        -c platforms/android/jni/gl_renderer.c -o build/tests/gl_renderer_headless.o
+    for d85 in 0 1; do
+        "$cc" "${cflags[@]}" "${includes[@]}" -DDIRECTOR64_NATIVE_STAGE=1 \
+            -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85="$d85" \
+            -Iplatforms/android/jni tests/native/test_gles_cpu_parity.c \
+            build/tests/gl_renderer_headless.o build/tests/libdirector64.a \
+            -lEGL -lGLESv2 -lm -o "build/tests/gles_cpu_parity_$d85"
+        LIBGL_ALWAYS_SOFTWARE=1 "build/tests/gles_cpu_parity_$d85"
+    done
+fi
 for profile in d5 d10 d85; do
     options=(-DDIRECTOR64_NATIVE_STAGE=1)
     if [ "$profile" = d5 ]; then

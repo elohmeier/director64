@@ -109,6 +109,7 @@ void glUniform1ui(GLint, GLuint);
 void glUniform2f(GLint, GLfloat, GLfloat);
 void glUniform2fv(GLint, GLsizei, const GLfloat *);
 void glUniform2i(GLint, GLint, GLint);
+void glUniform4i(GLint, GLint, GLint, GLint, GLint);
 void glUniform3ui(GLint, GLuint, GLuint, GLuint);
 void glUseProgram(GLuint);
 void glVertexAttribPointer(GLuint, GLint, GLenum, GLboolean, GLsizei, const void *);

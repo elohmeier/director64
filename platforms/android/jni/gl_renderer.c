@@ -2,12 +2,21 @@
 #include "gl_renderer.h"
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
+#ifdef DIRECTOR64_GL_HEADLESS
+#include <EGL/eglext.h>
+#include <stdio.h>
+#define GL_LOG(...)                                                            \
+  do {                                                                         \
+    fprintf(stderr, "director64-gl: " __VA_ARGS__);                            \
+    fputc('\n', stderr);                                                       \
+  } while (0)
+#else
 #include <android/log.h>
-#include <stdlib.h>
-#include <string.h>
-
 #define GL_LOG(...)                                                            \
   __android_log_print(ANDROID_LOG_INFO, "director64", __VA_ARGS__)
+#endif
+#include <stdlib.h>
+#include <string.h>
 
 enum {
   GL_TEX_HASH_SLOTS = 1024,
@@ -29,8 +38,10 @@ struct d64_gl {
   EGLContext context;
   EGLSurface surface;
   EGLSurface pbuffer;
+#ifndef DIRECTOR64_GL_HEADLESS
   ANativeWindow *attached_window;
   unsigned attached_generation;
+#endif
   int surface_w, surface_h;
   unsigned stage_w, stage_h;
   bool context_ready;
@@ -59,6 +70,7 @@ struct d64_gl {
   GLint loc_src_size;
   GLint loc_src_origin;
   GLint loc_tex_size;
+  GLint loc_dst_rect;
   GLint loc_flip;
   GLint loc_ink;
   GLint loc_opacity;
@@ -125,6 +137,8 @@ static const char SPRITE_FS[] =
     "uniform ivec2 u_src_size;\n"
     "uniform ivec2 u_src_origin;\n"
     "uniform ivec2 u_tex_size;\n"
+    "uniform ivec4 u_dst_rect;\n"
+    "uniform vec2 u_quad[4];\n"
     "uniform ivec2 u_flip;\n"
     "uniform uint u_ink;\n"
     "uniform uint u_opacity;\n"
@@ -136,11 +150,35 @@ static const char SPRITE_FS[] =
     "uniform uvec3 u_ink36_fore;\n"
     "out vec4 frag_color;\n"
     "void main() {\n"
-    "  vec2 uv = v_uv;\n"
-    "  if (u_flip.x != 0) uv.x = 1.0 - uv.x;\n"
-    "  if (u_flip.y != 0) uv.y = 1.0 - uv.y;\n"
-    "  int sx = clamp(int(floor(uv.x * float(u_src_size.x))), 0, u_src_size.x - 1) - u_src_origin.x;\n"
-    "  int sy = clamp(int(floor(uv.y * float(u_src_size.y))), 0, u_src_size.y - 1) - u_src_origin.y;\n"
+    "  int sx;\n"
+    "  int sy;\n"
+    "  if ((u_flags & 16u) == 0u && u_dst_rect.z > 0 && u_dst_rect.w > 0) {\n"
+    "    int dx = int(floor(gl_FragCoord.x)) - u_dst_rect.x;\n"
+    "    int dy = int(floor(gl_FragCoord.y)) - u_dst_rect.y;\n"
+    "    sx = clamp(((dx * 2 + 1) * u_src_size.x) / (u_dst_rect.z * 2), 0, u_src_size.x - 1);\n"
+    "    sy = clamp(((dy * 2 + 1) * u_src_size.y) / (u_dst_rect.w * 2), 0, u_src_size.y - 1);\n"
+    "    if (u_flip.x != 0) sx = u_src_size.x - 1 - sx;\n"
+    "    if (u_flip.y != 0) sy = u_src_size.y - 1 - sy;\n"
+    "    sx -= u_src_origin.x;\n"
+    "    sy -= u_src_origin.y;\n"
+    "  } else {\n"
+    "    vec2 b = u_quad[1] - u_quad[0];\n"
+    "    vec2 c = u_quad[3] - u_quad[0];\n"
+    "    float det = b.x * c.y - b.y * c.x;\n"
+    "    vec2 uv;\n"
+    "    if (abs(det) >= 0.0001) {\n"
+    "      vec2 rel = gl_FragCoord.xy - u_quad[0];\n"
+    "      uv = vec2((rel.x * c.y - rel.y * c.x) / det,\n"
+    "                (b.x * rel.y - b.y * rel.x) / det);\n"
+    "    } else {\n"
+    "      uv = v_uv;\n"
+    "    }\n"
+    "    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;\n"
+    "    if (u_flip.x != 0) uv.x = 1.0 - uv.x;\n"
+    "    if (u_flip.y != 0) uv.y = 1.0 - uv.y;\n"
+    "    sx = clamp(int(floor(uv.x * float(u_src_size.x))), 0, u_src_size.x - 1) - u_src_origin.x;\n"
+    "    sy = clamp(int(floor(uv.y * float(u_src_size.y))), 0, u_src_size.y - 1) - u_src_origin.y;\n"
+    "  }\n"
     "  if (sx < 0 || sy < 0 || sx >= u_tex_size.x || sy >= u_tex_size.y) discard;\n"
     "  uvec4 s = uvec4(round(texelFetch(u_tex, ivec2(sx, sy), 0) * 255.0));\n"
     "  uint cov = ((u_flags & 2u) != 0u) ? 255u : s.a;\n"
@@ -566,6 +604,7 @@ static bool init_gl_programs(d64_gl_t *gl) {
   gl->loc_src_size = glGetUniformLocation(gl->sprite_prog, "u_src_size");
   gl->loc_src_origin = glGetUniformLocation(gl->sprite_prog, "u_src_origin");
   gl->loc_tex_size = glGetUniformLocation(gl->sprite_prog, "u_tex_size");
+  gl->loc_dst_rect = glGetUniformLocation(gl->sprite_prog, "u_dst_rect");
   gl->loc_flip = glGetUniformLocation(gl->sprite_prog, "u_flip");
   gl->loc_ink = glGetUniformLocation(gl->sprite_prog, "u_ink");
   gl->loc_opacity = glGetUniformLocation(gl->sprite_prog, "u_opacity");
@@ -669,11 +708,13 @@ static void teardown_egl(d64_gl_t *gl) {
   gl->context = EGL_NO_CONTEXT;
   gl->surface = EGL_NO_SURFACE;
   gl->pbuffer = EGL_NO_SURFACE;
+#ifndef DIRECTOR64_GL_HEADLESS
   if (gl->attached_window) {
     ANativeWindow_release(gl->attached_window);
     gl->attached_window = NULL;
   }
   gl->attached_generation = 0;
+#endif
   gl->context_ready = false;
   gl->surface_ready = false;
   gl->scene_bound = false;
@@ -684,6 +725,7 @@ static void teardown_egl(d64_gl_t *gl) {
   gl->tex_bytes = 0;
 }
 
+#ifndef DIRECTOR64_GL_HEADLESS
 static bool init_egl_context(d64_gl_t *gl) {
   if (gl->context_ready)
     return true;
@@ -737,6 +779,7 @@ static bool init_egl_context(d64_gl_t *gl) {
   gl->context_ready = true;
   return true;
 }
+#endif
 
 // ---- wc_gpu_t callbacks ----
 
@@ -791,12 +834,15 @@ static bool gl_draw_bitmap(void *ctx, const wc_gpu_bitmap_t *cmd) {
   glUniform2i(gl->loc_src_size, (GLint)cmd->source_width, (GLint)cmd->source_height);
   glUniform2i(gl->loc_src_origin, cmd->source_x, cmd->source_y);
   glUniform2i(gl->loc_tex_size, (GLint)cmd->width, (GLint)cmd->height);
+  glUniform4i(gl->loc_dst_rect, cmd->dst_l, cmd->dst_t, cmd->dst_r - cmd->dst_l,
+              cmd->dst_b - cmd->dst_t);
   glUniform2i(gl->loc_flip, cmd->flip_h ? 1 : 0, cmd->flip_v ? 1 : 0);
   glUniform1ui(gl->loc_ink, cmd->ink);
   glUniform1ui(gl->loc_opacity, cmd->opacity);
   glUniform1ui(gl->loc_depth, cmd->depth);
   GLuint flags = (cmd->d85 ? 1u : 0u) | (cmd->force_opaque ? 2u : 0u) |
-                 (cmd->is_ink36 ? 4u : 0u) | (cmd->colorize ? 8u : 0u);
+                 (cmd->is_ink36 ? 4u : 0u) | (cmd->colorize ? 8u : 0u) |
+                 (cmd->has_quad ? 16u : 0u);
   glUniform1ui(gl->loc_flags, flags);
   glUniform3ui(gl->loc_fore, cmd->fore_rgb & 255u, (cmd->fore_rgb >> 8) & 255u,
                (cmd->fore_rgb >> 16) & 255u);
@@ -1014,11 +1060,13 @@ void d64_gl_detach(d64_gl_t *gl) {
     eglDestroySurface(gl->display, gl->surface);
     gl->surface = EGL_NO_SURFACE;
   }
+#ifndef DIRECTOR64_GL_HEADLESS
   if (gl->attached_window) {
     ANativeWindow_release(gl->attached_window);
     gl->attached_window = NULL;
   }
   gl->attached_generation = 0;
+#endif
   gl->surface_ready = false;
   gl->surface_w = gl->surface_h = 0;
   gl->scene_bound = false;
@@ -1028,6 +1076,87 @@ bool d64_gl_ready(const d64_gl_t *gl) {
   return gl && gl->context_ready && gl->surface_ready;
 }
 
+#ifdef DIRECTOR64_GL_HEADLESS
+bool d64_gl_prepare_headless(d64_gl_t *gl, unsigned stage_w, unsigned stage_h) {
+  if (!gl || !stage_w || !stage_h || gl->failed)
+    return false;
+  if (!gl->context_ready) {
+#ifdef EGL_PLATFORM_SURFACELESS_MESA
+    gl->display =
+        eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
+#endif
+    if (gl->display == EGL_NO_DISPLAY)
+      gl->display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    if (gl->display == EGL_NO_DISPLAY ||
+        eglInitialize(gl->display, NULL, NULL) != EGL_TRUE) {
+      GL_LOG("headless EGL display init failed (0x%x)", eglGetError());
+      gl->failed = true;
+      teardown_egl(gl);
+      return false;
+    }
+    static const EGLint attribs[] = {
+        EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+        EGL_NONE,
+    };
+    EGLint count = 0;
+    if (eglChooseConfig(gl->display, attribs, &gl->config, 1, &count) != EGL_TRUE ||
+        count < 1) {
+      GL_LOG("headless EGL ES3 pbuffer config unavailable");
+      gl->failed = true;
+      teardown_egl(gl);
+      return false;
+    }
+    static const EGLint ctx_attribs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+    gl->context = eglCreateContext(gl->display, gl->config, EGL_NO_CONTEXT, ctx_attribs);
+    if (gl->context == EGL_NO_CONTEXT) {
+      GL_LOG("headless EGL ES3 context creation failed (0x%x)", eglGetError());
+      gl->failed = true;
+      teardown_egl(gl);
+      return false;
+    }
+    gl->context_ready = true;
+  }
+  if (!gl->surface_ready || gl->surface_w != (int)stage_w ||
+      gl->surface_h != (int)stage_h) {
+    if (gl->surface != EGL_NO_SURFACE) {
+      eglMakeCurrent(gl->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+      eglDestroySurface(gl->display, gl->surface);
+      gl->surface = EGL_NO_SURFACE;
+    }
+    EGLint pb_attribs[] = {
+        EGL_WIDTH, (EGLint)stage_w,
+        EGL_HEIGHT, (EGLint)stage_h,
+        EGL_NONE,
+    };
+    gl->surface = eglCreatePbufferSurface(gl->display, gl->config, pb_attribs);
+    if (gl->surface == EGL_NO_SURFACE) {
+      GL_LOG("headless EGL pbuffer creation failed (0x%x)", eglGetError());
+      gl->failed = true;
+      teardown_egl(gl);
+      return false;
+    }
+    if (eglMakeCurrent(gl->display, gl->surface, gl->surface, gl->context) != EGL_TRUE) {
+      GL_LOG("headless eglMakeCurrent failed (0x%x)", eglGetError());
+      gl->failed = true;
+      teardown_egl(gl);
+      return false;
+    }
+    if (!gl->sprite_prog && !init_gl_programs(gl)) {
+      GL_LOG("headless GLES program init failed");
+      gl->failed = true;
+      teardown_egl(gl);
+      return false;
+    }
+    gl->surface_w = (int)stage_w;
+    gl->surface_h = (int)stage_h;
+    gl->surface_ready = true;
+    gl->cpu_stage_valid = false;
+  }
+  return ensure_stage_resources(gl, stage_w, stage_h);
+}
+#else
 bool d64_gl_prepare(d64_gl_t *gl, ANativeWindow *window, unsigned generation,
                     unsigned stage_w, unsigned stage_h) {
   if (!gl || !window || gl->failed)
@@ -1081,6 +1210,7 @@ bool d64_gl_prepare(d64_gl_t *gl, ANativeWindow *window, unsigned generation,
     return false;
   return true;
 }
+#endif
 
 static void draw_cursor_overlay(d64_gl_t *gl, const wc_gpu_cursor_t *cursor) {
   if (!cursor || !cursor->active || !cursor->width || !cursor->height)
@@ -1128,8 +1258,10 @@ static void draw_cursor_overlay(d64_gl_t *gl, const wc_gpu_cursor_t *cursor) {
   glActiveTexture(GL_TEXTURE0);
 }
 
-bool d64_gl_present(d64_gl_t *gl, bool gpu_rendered, const uint32_t *cpu_pixels,
-                    const int *dirty_rect, const wc_gpu_cursor_t *cursor) {
+static bool present_to_default_fb(d64_gl_t *gl, bool gpu_rendered,
+                                  const uint32_t *cpu_pixels,
+                                  const int *dirty_rect,
+                                  const wc_gpu_cursor_t *cursor) {
   if (!gl || !gl->surface_ready || !gl->context_ready || !gl->stage_w || !gl->stage_h)
     return false;
   flush_pending_deletes(gl);
@@ -1180,7 +1312,13 @@ bool d64_gl_present(d64_gl_t *gl, bool gpu_rendered, const uint32_t *cpu_pixels,
 
   if (gpu_rendered && cursor && cursor->active)
     draw_cursor_overlay(gl, cursor);
+  return true;
+}
 
+bool d64_gl_present(d64_gl_t *gl, bool gpu_rendered, const uint32_t *cpu_pixels,
+                    const int *dirty_rect, const wc_gpu_cursor_t *cursor) {
+  if (!present_to_default_fb(gl, gpu_rendered, cpu_pixels, dirty_rect, cursor))
+    return false;
   if (eglSwapBuffers(gl->display, gl->surface) != EGL_TRUE) {
     EGLint err = eglGetError();
     GL_LOG("eglSwapBuffers failed (0x%x)", err);
@@ -1192,3 +1330,26 @@ bool d64_gl_present(d64_gl_t *gl, bool gpu_rendered, const uint32_t *cpu_pixels,
   }
   return true;
 }
+
+#ifdef DIRECTOR64_GL_HEADLESS
+bool d64_gl_present_readback(d64_gl_t *gl, bool gpu_rendered,
+                             const uint32_t *cpu_pixels, const int *dirty_rect,
+                             const wc_gpu_cursor_t *cursor, uint32_t *out_rgba) {
+  if (!out_rgba ||
+      !present_to_default_fb(gl, gpu_rendered, cpu_pixels, dirty_rect, cursor))
+    return false;
+  unsigned w = (unsigned)gl->surface_w, h = (unsigned)gl->surface_h;
+  uint32_t *tmp = malloc((size_t)w * (size_t)h * sizeof(uint32_t));
+  if (!tmp)
+    return false;
+  glPixelStorei(GL_PACK_ALIGNMENT, 4);
+  glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+  glReadPixels(0, 0, (GLsizei)w, (GLsizei)h, GL_RGBA, GL_UNSIGNED_BYTE, tmp);
+  for (unsigned y = 0; y < h; y++) {
+    memcpy(out_rgba + (size_t)y * (size_t)w,
+           tmp + (size_t)(h - 1u - y) * (size_t)w, (size_t)w * sizeof(uint32_t));
+  }
+  free(tmp);
+  return true;
+}
+#endif

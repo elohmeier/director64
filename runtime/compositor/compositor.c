@@ -701,8 +701,7 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
   if (mapped) {
     int first = cr, last = cl;
     for (int x = cl; x < cr; x++) {
-      float u = (float)(x - l + 0.5f) / span_x;
-      unsigned sx = (unsigned)(u * w);
+      unsigned sx = (unsigned)(((int64_t)(x - l) * 2 + 1) * w / (span_x * 2));
       if (sx >= w) sx = w - 1;
       columns[x] = sx;
       if ((int64_t)sx >= (int64_t)source_x + image->cover_l &&
@@ -800,8 +799,7 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
   for (int y = ct; y < cb; y++) {
     unsigned row_source = 0;
     if (mapped) {
-      float v = (float)(y - t + 0.5f) / span_y;
-      row_source = (unsigned)(v * h);
+      row_source = (unsigned)(((int64_t)(y - t) * 2 + 1) * h / (span_y * 2));
       if (row_source >= h) row_source = h - 1;
       if ((int64_t)row_source < (int64_t)source_y + image->cover_t ||
           (int64_t)row_source >= (int64_t)source_y + image->cover_b) continue;

@@ -144,6 +144,8 @@ def main(argv=None):
         "--start SECONDS --fps N --window SECONDS --tolerance N --persist FRACTION --output DIR",
         "scan": "Options: --window-ticks N --no-explore --max-rooms N --strict --output DIR "
         "(automated glitch, flicker, transition-flash, script-error, and leak scan)",
+        "gpu-parity": "Options: --tol N --sample-frames N --sample-stride N --no-explore "
+        "--max-rooms N --strict --output DIR (headless Mesa GLES3 vs CPU compositor parity)",
         "convert": "Options: --force --output DIR (default build/<slug>/<source>/converted)",
         "web": "Options: --reconvert --serve --port N (default 18064) --no-build (docs/web.md)",
     }
@@ -176,6 +178,7 @@ def main(argv=None):
         "android-validate",
         "compare",
         "scan",
+        "gpu-parity",
     ):
         p = sub.add_parser(name, epilog=help_text.get(name))
         p.add_argument("--game", required=True)
@@ -285,6 +288,10 @@ def main(argv=None):
             from .validate.scan import main as scan
 
             return scan(game, remaining)
+        if args.command == "gpu-parity":
+            from .validate.gpu_parity import main as gpu_parity
+
+            return gpu_parity(game, remaining)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"director64: {error}\n")
     return 0

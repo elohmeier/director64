@@ -216,6 +216,7 @@ void glUniform1ui(GLint l, GLuint v) { (void)l; (void)v; }
 void glUniform2f(GLint l, GLfloat x, GLfloat y) { (void)l; (void)x; (void)y; }
 void glUniform2fv(GLint l, GLsizei c, const GLfloat *v) { (void)l; (void)c; (void)v; }
 void glUniform2i(GLint l, GLint x, GLint y) { (void)l; (void)x; (void)y; }
+void glUniform4i(GLint l, GLint x, GLint y, GLint z, GLint w) { (void)l; (void)x; (void)y; (void)z; (void)w; }
 void glUniform3ui(GLint l, GLuint a, GLuint b, GLuint c) { (void)l; (void)a; (void)b; (void)c; }
 void glUseProgram(GLuint p) { (void)p; }
 void glVertexAttribPointer(GLuint i, GLint s, GLenum t, GLboolean n, GLsizei st, const void *p) {
