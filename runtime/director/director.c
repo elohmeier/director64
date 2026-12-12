@@ -364,8 +364,10 @@ static inline dg_runtime_t *sound_host(dg_runtime_t *d) { return dg_sound_host(d
 void dg_play_member(dg_runtime_t *d, unsigned channel,
                     const dg_member_t *m) {
   d->sound_paused[channel] = false;
-  if (dg_p_d10(&d->profile) && m && m->type == 6 && !m->source_xtra &&
-      (!m->asset || !*m->asset)) {
+  // Director 10 (not D8.5) streams linked external sound cast members through
+  // the packaged streams namespace (e.g. lernerfolg-deutsch-1-2 game music).
+  if (dg_p_d10(&d->profile) && !dg_p_d85(&d->profile) && m && m->type == 6 &&
+      !m->source_xtra && (!m->asset || !*m->asset)) {
     const char *path = dg_sound_member_file(d, m);
     if (path && *path) {
       dg_play_stream_path(d, channel, path);

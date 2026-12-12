@@ -124,11 +124,14 @@ fn identical_font_family_names_resolve_in_the_owning_movie_scope() {
 #[test]
 fn linked_sound_duplicates_bind_by_authored_folder_and_keep_cues() {
     let mut model = json!({"problems":[],"movies":[{"members":[
-        {"type":6,"empty":true,"name":"voice","linkedDirectory":"Disk:B"}]}]});
+        {"type":6,"empty":true,"name":"voice","linkedDirectory":"Disk:B"},
+        {"type":6,"empty":true,"name":"titel_abspann","linkedDirectory":"Disk:globSound"}]}]});
     let records = vec![
         json!({"source":"A/voice.aif","audio":"a.wav64","rate":1000,"frames":10}),
         json!({"source":"B/voice.aif","audio":"b.wav64","rate":1000,"frames":20,
             "cuePoints":[{"milliseconds":10,"name":"talk"}]}),
+        json!({"source":"TITELABS.AIF","longSource":"data/Global/globSound/titel_abspann.aif",
+            "audio":"titel.wav64","rate":22050,"frames":500}),
     ];
     ports::postprocess_model(
         &mut model,
@@ -146,6 +149,8 @@ fn linked_sound_duplicates_bind_by_authored_folder_and_keep_cues() {
     let member = &model["movies"][0]["members"][0];
     assert_eq!(member["asset"], "b.wav64");
     assert_eq!(member["cuePoints"][0]["name"], "talk");
+    let titel = &model["movies"][0]["members"][1];
+    assert_eq!(titel["asset"], "titel.wav64");
 }
 
 #[test]

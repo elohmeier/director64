@@ -38,6 +38,9 @@ folders = [["score", "pfScore.dat"]]
 "pfgame.ini" = "[Pettersson]\r\ninstpfad=C:\\Findus\\Score\r\n"
 
 [convert]
+# Linked global AIFF sounds (title/credits theme + 25 menu voiceovers); Joliet
+# source_path_aliases resolve 8.3 ISO names like TITELABS.AIF -> titel_abspann.
+external_media = { root = "DATA/GLOBAL/GLOBSOUN", extensions = ["AIF"], bind = "linked-sounds" }
 # Each scene streams its speech from its own SOUNDS folder, which Lingo
 # addresses as "@/sounds/NAME": one "sounds" namespace.
 streams = [

@@ -310,12 +310,30 @@ class Converter:
         self.video_sources = []
         wavs = director / "wav"
         wavs.mkdir(exist_ok=True)
+        policy_file = self.work / "source-policy.json"
+        short_to_long = {}
+        if policy_file.exists():
+            aliases = json.loads(policy_file.read_text()).get("source_path_aliases", {})
+            short_to_long = {short.upper(): long for long, short in aliases.items()}
+        media_root = self.game.data["port"]["media_root"].strip("/.")
         records = []
         for path in sources:
             source_path = base / path
             source = sha256(source_path)
             record = {"source": path, "source_sha256": source,
                       "source_bytes": source_path.stat().st_size, "video": "", "audio": ""}
+            full_short = f"{spec['root']}/{path}"
+            rel_short = (
+                full_short[len(media_root) + 1:]
+                if media_root and full_short.upper().startswith(media_root.upper() + "/")
+                else full_short
+            )
+            long_source = (
+                short_to_long.get(rel_short.upper(), "")
+                or short_to_long.get(full_short.upper(), "")
+            )
+            if long_source:
+                record["longSource"] = long_source
             wav = None
             scratch = self.work / "port/sound.wav"
             if path.endswith(".MPG"):

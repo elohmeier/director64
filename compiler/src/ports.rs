@@ -644,7 +644,13 @@ fn linked_sounds(model: &mut Value, fonts: &PortFonts, aliases: &Value) -> R<()>
     for record in &fonts.external_media {
         let file = base_name(text(&record["source"])).to_lowercase();
         let stem = file.strip_suffix(".aif").ok_or("external sound is not AIFF")?.to_string();
-        by_name.entry(stem).or_default().push(record);
+        by_name.entry(stem.clone()).or_default().push(record);
+        let long_file = base_name(text(&record["longSource"])).to_lowercase();
+        if let Some(long_stem) = long_file.strip_suffix(".aif")
+            && long_stem != stem
+        {
+            by_name.entry(long_stem.to_string()).or_default().push(record);
+        }
     }
     let mut bound = 0;
     for member in model["movies"]

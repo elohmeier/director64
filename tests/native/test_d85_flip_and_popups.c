@@ -153,6 +153,9 @@ static dg_member_t members[] = {
      .width = 20, .height = 20, .reg_x = 10, .reg_y = 10},
     {.id = DG_ID(1, 1, 11), .number = 11, .cast = 1, .type = 1, .name = "turtle_right_small",
      .width = 20, .height = 20, .reg_x = 10, .reg_y = 10},
+    // 12: Unbound D8.5 linked sound stub (authoring path, no packaged asset).
+    {.id = DG_ID(1, 1, 12), .number = 12, .cast = 1, .type = 6, .name = "titel_abspann",
+     .text = "F:\\Burn\\data\\Global\\globSound:titel_abspann.aif"},
 };
 
 static const dg_behavior_t click_beh = {DG_ID(1, 1, 3), ""};
@@ -190,7 +193,7 @@ static const dg_delta_t deltas[] = {
 static const dg_frame_t frames[] = {{0, 3}, {3, 0}, {3, 1}, {4, 2}};
 static const dg_movie_t movie = {
     .id = 1, .code = &code, .casts = &cast, .cast_count = 1,
-    .members = members, .member_count = 11,
+    .members = members, .member_count = 12,
     .frames = frames, .frame_count = 4, .deltas = deltas,
     .palette = palette, .stage_color = 0x102030, .tempo = 30};
 
@@ -227,9 +230,13 @@ static unsigned pixel(unsigned x, unsigned y) {
   return compositor.pixels[y * WC_WIDTH + x] & 0xffffffu;
 }
 
+static const char *missing_stream(void *ctx, const char *name) {
+  (void)ctx; (void)name; return NULL;
+}
+
 int main(void) {
   wc_init(&compositor, (wc_host_t){.read = read_asset}, 4096);
-  dg_init(&director, &values, (dg_platform_t){0}, NULL, NULL, 0, 42);
+  dg_init(&director, &values, (dg_platform_t){.stream_name = missing_stream}, NULL, NULL, 0, 42);
   assert(dg_enter(&director, &movie, 1, NULL, 0));
 
   // 1. Score-authored DG_FLIP_H on stage sprite 1 + exact Director 8.5.1r104 quad/bounds.
@@ -355,6 +362,12 @@ int main(void) {
   lv_t sp5_inst = lv_at(&values, sp5_list, 1);
   lv_t saved_prop = lv_get(&values, NULL, "pmymem", sp5_inst);
   assert(!strcmp(lv_cstr(&values, saved_prop), "turtle_right_small"));
+
+  // 7. D8.5 unbound linked sound cast member (m->asset == NULL, m->text != NULL)
+  // must NOT route into D10's stream_name/play_file lookup and fail.
+  lv_call(&values, &frame, "puppetsound", 2,
+          (lv_t[]){lv_num(1), lv_text(&values, "titel_abspann", false)});
+  assert(!values.failed);
 
   wc_release(&compositor);
   dg_films_dispose(&director);
