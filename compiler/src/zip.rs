@@ -1,8 +1,7 @@
 //! ZIP game sources (src/director64/media.py extract_zip): the central
 //! directory's entries under the same safety rules, and each file's bytes,
 //! stored or deflated, checked against its CRC-32. Reads go through the same
-//! bounded `Source` as the ISO reader, so the browser importer reads a ZIP
-//! from the page's File as it reads a disc image.
+//! bounded `Source` as the ISO reader.
 
 use std::collections::HashSet;
 

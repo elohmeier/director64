@@ -1,12 +1,11 @@
 //! QuickTime movies (Löwenzahn's linked digital video) and external AIFF
-//! sounds, read without ffmpeg so the browser importer converts them the way
-//! the host pipeline does. The demuxer reads the atoms a 1990s QuickTime 2
-//! movie has (moov/mvhd, trak/tkhd/mdia/mdhd/hdlr/minf/stbl: stsd, stts,
-//! stsc, stsz, stco/co64, stss) and lists every sample. Sound tracks decode
-//! to 16-bit PCM WAV with ffmpeg's own conversion rules (`-acodec pcm_s16le`
-//! at the source rate and channel count), so both pipelines produce the same
-//! sample data: `raw ` unsigned 8-bit, `twos` signed 8/16-bit big-endian,
-//! `sowt` signed 16-bit little-endian and `ima4` QuickTime IMA ADPCM.
+//! sounds. The demuxer reads the atoms a 1990s QuickTime 2 movie has
+//! (moov/mvhd, trak/tkhd/mdia/mdhd/hdlr/minf/stbl: stsd, stts, stsc, stsz,
+//! stco/co64, stss) and lists every sample. Sound tracks decode to 16-bit PCM
+//! WAV with ffmpeg's own conversion rules (`-acodec pcm_s16le` at the source
+//! rate and channel count): `raw ` unsigned 8-bit, `twos` signed 8/16-bit
+//! big-endian, `sowt` signed 16-bit little-endian and `ima4` QuickTime IMA
+//! ADPCM.
 
 type R<T> = Result<T, String>;
 

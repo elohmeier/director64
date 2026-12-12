@@ -1,9 +1,9 @@
 """Strict source AST for ahead-of-time compilation of recovered Lingo scripts.
 
-The parser is the Rust converter's (compiler/src/lingo.rs), the one the
-browser importer runs too; this module is its host-side interface for the
-pipeline, the recovery report and the tests. Unsupported syntax is an error
-with movie/member/line identity, not an ignored statement.
+The parser is the Rust converter's (compiler/src/lingo.rs); this module is its
+host-side interface for the pipeline, the recovery report and the tests.
+Unsupported syntax is an error with movie/member/line identity, not an ignored
+statement.
 """
 
 from __future__ import annotations

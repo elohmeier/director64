@@ -1,6 +1,5 @@
-//! The converter's compiler stage as a library: lowering to bytecode, the
-//! generated C units the console links, and the game package the browser
-//! runtime loads. The `director64-aot` binary and the Wasm build share it.
+//! The converter's compiler stage as a library: lowering recovered Lingo to
+//! bytecode and writing the game package the runtime loads.
 
 pub mod ast;
 pub mod bytecode;

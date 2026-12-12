@@ -24,8 +24,7 @@ symphonia = { version = "=0.5.5", default-features = false, features = ["mp3"] }
 # Original system-font installers use Microsoft's MSZIP cabinet format.
 cab = "=0.6.0"
 
-# Embedded SWF VP6 video, shared by native and browser import. MIT-relicensed
-# decoder maintained by Ruffle; exact revision is part of both Cargo locks.
+# Embedded SWF VP6 video. MIT-relicensed decoder maintained by Ruffle.
 nihav_core = { git = "https://github.com/ruffle-rs/nihav-vp6", rev = "12d0bdf10a85641dc2de3d6900c747894431ed77" }
 nihav_duck = { git = "https://github.com/ruffle-rs/nihav-vp6", rev = "12d0bdf10a85641dc2de3d6900c747894431ed77" }
 

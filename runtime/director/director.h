@@ -91,7 +91,7 @@
 // Set on a score delta that rewrites its channel's whole record, which is how
 // Director separates a new sprite span from a change inside the current one.
 // It rides above the property bits rather than in its own field because a
-// corpus movie holds tens of thousands of deltas. src/director64/director.py
+// corpus movie holds tens of thousands of deltas. compiler/src/scene.rs
 // mirrors the value.
 #define DG_SPAN 0x8000u
 // Set in seek_now's change masks for every channel a delta wrote, whatever
@@ -424,8 +424,7 @@ typedef struct {
   uint32_t hash;
   uint16_t member; // index into dg_movie_t.members
 } dg_member_index_t;
-// The order member_index is built in. src/director64/director.py mirrors this
-// exactly; tests/test_director.py compares the two implementations.
+// The order member_index is built in; compiler/src/scene.rs mirrors this.
 uint32_t dg_member_name_hash(const char *);
 #if DG_D10
 // A text member's colour runs (first character, 0xRRGGBB) and hyperlinks

@@ -8,7 +8,7 @@
 //! fixture qualifies all nine probe cases: zero-strength/endpoints exact,
 //! the authored inner-blur parameters within3/channel, outer/knockout within15
 //! at low alpha. Its integer premultiplication is not yet bit-identical; this
-//! comparison does not claim selected Director Xtra or N64 hardware parity.
+//! comparison does not claim selected Director Xtra parity.
 
 type R<T> = Result<T, String>;
 #[derive(Clone, Debug)]

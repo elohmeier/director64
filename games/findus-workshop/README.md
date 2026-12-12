@@ -14,6 +14,6 @@ seven player profiles (`vakt1.txt`–`vakt7.txt`) and the construction and
 music files the game writes.
 
 Journeys (`routes`, `hubs`, `treasure`, `exit`, `garden`, `profiles`) live in
-`tests/full_probe.py`. `host/reference_runner.py` captures the original
-projector under Wine (`director64 reference`, see
+`tests/full_probe.py`. Original-projector capture under Wine runs through
+`director64 reference` (see
 [architecture](../../docs/architecture.md#original-projector-reference)).

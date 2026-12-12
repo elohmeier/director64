@@ -13,7 +13,6 @@ __pycache__/
 /AGENTS.local.md
 /CLAUDE.local.md
 /compiler/target/
-/compiler/wasm/target/
 /games/*/host/*.local.toml
 # Box art for the Android launcher (docs/android.md): the publishers' artwork,
 # kept local like the discs.

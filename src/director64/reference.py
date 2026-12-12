@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import itertools
 import json
 import os
@@ -223,12 +222,11 @@ def layout_for(game, source: Path, *, iso: Path | None = None,
     return result
 
 
-def runner(root: Path):
-    spec = importlib.util.spec_from_file_location(
-        "director64_reference_runner", root / "games/findus-workshop/host/reference_runner.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+def runner(root: Path | None = None):
+    del root
+    from . import reference_runner
+
+    return reference_runner
 
 
 def parse_precision(text: str) -> list[list[int]]:

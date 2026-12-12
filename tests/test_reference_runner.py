@@ -1,18 +1,11 @@
 """Reject ambiguous input before the original projector or any capture starts."""
 
 import copy
-import importlib.util
 import json
-from pathlib import Path
 
 import pytest
 
-SPEC = importlib.util.spec_from_file_location(
-    "reference_runner",
-    Path(__file__).parents[1] / "games/findus-workshop/host" / "reference_runner.py",
-)
-runner = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(runner)
+from director64 import reference_runner as runner
 
 REPLAY = {
     "schema_version": 1,

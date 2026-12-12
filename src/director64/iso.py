@@ -71,8 +71,7 @@ def verify_iso(path: Path, expected_sha256: str) -> str:
 
 def inventory(handle: BinaryIO) -> list[Entry]:
     """Bounded, single-extent ISO 9660 files (no HFS or Rock Ridge writes),
-    read by the Rust converter's reader (compiler/src/iso.rs), which the
-    browser importer runs as well."""
+    read by the Rust converter's reader (compiler/src/iso.rs)."""
     return layout_inventory(handle)[1]
 
 

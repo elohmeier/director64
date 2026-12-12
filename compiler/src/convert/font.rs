@@ -1,7 +1,6 @@
 //! Embedded font recovery: an original PFR1 font cast member into lossless
 //! cubic OpenType plus provenance (the source PFR, its decoded outlines and
-//! a report the model records). The same code runs natively and in the
-//! browser importer.
+//! a report the model records).
 
 use serde_json::{json, Value};
 
