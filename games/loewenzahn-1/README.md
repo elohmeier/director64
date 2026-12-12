@@ -13,10 +13,9 @@ uv run --locked director64 journey --game loewenzahn-1 [full_regressions|cursor_
 `[convert]` binds the 66 linked QuickTime movies and the external AIFF
 sounds, substitutes Droid Sans for Geneva and Monaco, removes FIL frame 33's
 30 fps tempo so the film activity's slider controls speed, and routes the
-print stamp to `director64_print`. With switch `PRINTING`
-(`runtime/printing.c`) the web app opens the browser's print dialog with the
-chapter's recovered text and artwork on A4; Android uses its system print
-dialog with that document content.
+print stamp to `director64_print`. Through `runtime/session/printing.c`, the
+web app opens the browser's print dialog with the chapter's recovered text and
+artwork on A4; Android uses its system print dialog with that document content.
 
 Authored transitions now run through the shared transition renderer.
 OUTRO frame 10's palette change still needs a qualified original-projector

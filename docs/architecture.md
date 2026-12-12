@@ -21,7 +21,7 @@ standalone per-game web app ([web.md](web.md)).
 | `runtime/session/` | Platform-neutral engine session, audio/video/keyboard adapters, and JSON probe protocol |
 | `platforms/web/` | Thin Emscripten glue (`web_main.c`, `library.js`), the web page (`site/`), and the Node probe (`node/`) |
 | `platforms/android/` | Android host (`jni/`), activity and controllers (`java/`) |
-| `games/<slug>/` | `game.toml`, source policy, optional runtime code, probe hooks, journeys, tests |
+| `games/<slug>/` | `game.toml`, source policy, journeys, tests |
 
 ## Conversion
 
@@ -72,9 +72,10 @@ automatically. Reconstructed content is not original content.
 ## Runtime
 
 Android and the web compile the same unified C runtime: the engine,
-`runtime/session/web_runtime.c`, the software compositor (`runtime/compositor/`), and any optional
-per-game `games/<slug>/runtime/*.c`. The runtime only loads game packages; no
-game-specific code is generated. The score runs on a 60 Hz service clock (at
+`runtime/session/` (`web_runtime.c`, `session_input.c`, `printing.c`), and the
+software compositor (`runtime/compositor/`). The runtime only loads game
+packages and per-game declarative `game_profile.h` settings; no game-specific C
+code is compiled or generated. The score runs on a 60 Hz service clock (at
 most four ticks per pass, twelve ticks of backlog) and presents a 640×480 stage,
 or an 800×600 stage unscaled.
 
@@ -135,8 +136,9 @@ game's `host/` journeys).
 | `long_date` | Fixed `the long date` |
 | `movie_path` | What `the moviePath` answers (D10) |
 | `data_folder` | Shipped read-only folder FileIO reads (D10) |
-| `key_field` | `{movie, member, frames}`: a field that takes typed keys instead of a text dialog |
-| `switches` | `DIRECTOR64_<SWITCH>` defines enabling the game's code in `games/<slug>/runtime/` |
+| `key_field` | `{movie, member, frames}` or `{movie, sprite, global, value}`: a field that takes typed keys instead of a text dialog |
+| `right_mouse_movie` | Movie name where `INPUT_B` drives `rightMouseDown` |
+| `pad_arrows_movie` | Movie name where controller C-buttons drive Macintosh arrow keys |
 
 `[convert]` (applied by `compiler/src/ports.rs`; every patch and fix is
 pinned to the reviewed source and fails on anything else):
@@ -165,9 +167,8 @@ original installers in `src/director64/system_fonts.py`.
 ## Adding a port
 
 Write `game.toml` and the source policy, run `director64 convert` until it
-reports no problems, add `[player]` entries for the files the scripts touch
-and `[convert]` corrections for source defects, and add runtime code only
-where a game needs its own input or output (`switches`). Check it with a
+reports no problems, add `[player]` entries for the files and declarative input
+settings the scripts touch, and `[convert]` corrections for source defects. Check it with a
 journey, the fuzzer ([fuzzing.md](fuzzing.md)) and a device run. Use
 [ScummVM](https://github.com/scummvm/scummvm) as a behavioral reference
 only; never copy its code.

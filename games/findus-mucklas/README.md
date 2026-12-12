@@ -12,8 +12,8 @@ uv run --locked director64 journey --game findus-mucklas full_regressions
 ```
 
 Clicking the player-name field opens the keyboard and sends every key to the
-game's own handlers. KR's single human driver uses the pointer or the
-controller's arrow-key steering (`runtime/controls.c`, switch `MUCKLAS`).
+game's own handlers (`[player.key_field]`). KR's single human driver uses the
+pointer or the controller's arrow-key steering (`[player] pad_arrows_movie`).
 The ball game retains its mouse-controlled player and computer opponents.
 `[player]` lists the six player files and settings, and installs
 `pettson3.ini` with the VI attic activity (absent from this disc) disabled.

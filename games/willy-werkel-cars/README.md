@@ -10,9 +10,9 @@ uv run --locked director64 web --game willy-werkel-cars --serve
 uv run --locked director64 journey --game willy-werkel-cars
 ```
 
-While driving, A accelerates, the pointer steers and B brakes or reverses;
-notices are dismissed with A, B or Start (`runtime/willy_input.c`, switch
-`WILLY`). Names are typed through the TV keyboard or the web app's text box.
+While driving, A accelerates, the pointer steers and B brakes or reverses
+(`[player] right_mouse_movie`); notices are dismissed with A, B or Start
+(`runtime/session/session_input.c`). Names are typed through the TV keyboard or the web app's text box.
 The player and car database saves as `data.cxt`.
 
 The external car chooser uses the player's browser file dialog or Android
