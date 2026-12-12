@@ -26,12 +26,12 @@ javac --release 11 -h "$out/jni" -d "$out/abi" "${stubs[@]}" platforms/android/j
 jdk=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")
 "${CC:-cc}" -std=c17 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -pedantic \
     -I"$jdk/include" -I"$jdk/include/linux" -Itests/native/android_stubs \
-    -Iruntime/director -Iruntime/lingo -Iruntime/storage -Iruntime/interaction -Iruntime/compositor -Iruntime/session \
+    -Iruntime/director -Iruntime/flash -Iruntime/lingo -Iruntime/storage -Iruntime/interaction -Iruntime/compositor -Iruntime/session \
     -include "$out/jni/org_director64_tv_Native.h" -fsyntax-only platforms/android/jni/main.c
 
 "${CC:-cc}" -std=c17 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -pedantic \
     -I"$jdk/include" -I"$jdk/include/linux" -Itests/native/android_stubs \
-    -Iruntime/director -Iruntime/lingo -Iruntime/storage -Iruntime/interaction -Iruntime/compositor -Iruntime/session \
+    -Iruntime/director -Iruntime/flash -Iruntime/lingo -Iruntime/storage -Iruntime/interaction -Iruntime/compositor -Iruntime/session \
     -ffunction-sections -fdata-sections -Wl,--gc-sections -pthread \
     tests/native/test_android_main.c -o "$out/main"
 "$out/main"

@@ -317,7 +317,7 @@ static bool d6_save_cast(dg_runtime_t *d, const dg_cast_t *cast) {
   unsigned char *data = malloc(capacity);
   if (!data) return false;
   memcpy(data, "D6TF\1\0", 6);
-  if (dg_p_d85(&d->profile) && cast_images_count(d,cast)) data[4]=2;
+  if (dg_p_d85(&d->profile) && dg_cast_images_count(d,cast)) data[4]=2;
   unsigned at = 8, count = 0;
   for (unsigned i = 0; i < d->field_count; i++) {
     const dg_member_t *m = dg_member(d, d->field_members[i]);
@@ -331,7 +331,7 @@ static bool d6_save_cast(dg_runtime_t *d, const dg_cast_t *cast) {
     memcpy(data + at, text, length); at += length; count++;
   }
   d6_put16(data + 6, count);
-  if (dg_p_d85(&d->profile) && !cast_images_write(d,cast,data,capacity,&at)) { free(data); return false; }
+  if (dg_p_d85(&d->profile) && !dg_cast_images_write(d,cast,data,capacity,&at)) { free(data); return false; }
   const char *store_name = movie->code->name;
   if (dg_p_d10_family(&d->profile)) {
     const char *store = d10_cast_store(d, cast->file);
@@ -386,7 +386,7 @@ static void d6_restore_cast_file(dg_runtime_t *d, const dg_cast_t *cast,
         at+=n+size;
       }
       if(images) {
-        valid &= cast_images_restore(d,cast,data,length,at,new_members,pass!=0);
+        valid &= dg_cast_images_restore(d,cast,data,length,at,new_members,pass!=0);
       } else valid &= at == length;
       if (!pass) valid &= new_members + d->dynamic_count <= 32 && new_fields + d->field_count <= DG_FIELDS;
     }
@@ -481,7 +481,7 @@ static bool d6_call(dg_runtime_t *d, const char *name, unsigned argc, const lv_t
     for (unsigned i = 0; i < d->dynamic_count; i++)
       if (d->dynamic_members[i].member.id == (uint32_t)lv_id(a[0])) {
         if (dg_p_d85(&d->profile))
-          cast_images_erase(d,(uint32_t)lv_id(a[0]));
+          dg_cast_images_erase(d,(uint32_t)lv_id(a[0]));
         d6_erase_field(d, (uint32_t)lv_id(a[0]));
         d->dynamic_members[i].member = (dg_member_t){0};
         d->dynamic_members[i].name[0] = 0;

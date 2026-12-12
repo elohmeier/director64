@@ -6,22 +6,32 @@ mkdir -p build/tests
 python3 tools/reference/generate_avm1_fixtures.py build/tests/avm1_original.h
 cc="${CC:-cc}"
 cflags=(-std=c17 -Wall -Wextra -Werror -pedantic)
-includes=(-Iruntime/director -Iruntime/lingo -Iruntime/interaction -Iruntime/storage -Iruntime/package -Iruntime/compositor -idirafter runtime/session)
+includes=(-Iruntime/director -Iruntime/flash -Iruntime/lingo -Iruntime/interaction -Iruntime/storage -Iruntime/package -Iruntime/compositor -idirafter runtime/session)
 
 # Compile the unified C runtime once into a static archive and link every test against it.
 core_sources=(
     runtime/lingo/lingo_runtime.c
     runtime/director/director.c
+    runtime/director/imaging.c
+    runtime/director/user_files.c
     runtime/director/shape.c
+    runtime/flash/avm1.c
+    runtime/flash/avm1_native.c
+    runtime/flash/flash_runtime.c
+    runtime/flash/flash_bridge.c
     runtime/interaction/input.c
     runtime/package/package.c
     runtime/compositor/compositor.c
 )
 core_objs=()
+core_no_comp_objs=()
 for src in "${core_sources[@]}"; do
     obj="build/tests/$(basename "$src" .c).o"
     "$cc" "${cflags[@]}" "${includes[@]}" -c "$src" -o "$obj"
     core_objs+=("$obj")
+    if [ "$src" != "runtime/compositor/compositor.c" ]; then
+        core_no_comp_objs+=("$obj")
+    fi
 done
 rm -f build/tests/libdirector64.a
 ar rcs build/tests/libdirector64.a "${core_objs[@]}"
@@ -302,8 +312,7 @@ omp() {
     local name=$1
     shift
     "$cc" "${cflags[@]}" -fopenmp "${includes[@]}" "$@" "tests/native/test_${name%_d*}.c" \
-        build/tests/compositor_omp.o build/tests/director.o build/tests/shape.o \
-        build/tests/lingo_runtime.o -lm -o "build/tests/${name}_omp"
+        build/tests/compositor_omp.o "${core_no_comp_objs[@]}" -lm -o "build/tests/${name}_omp"
     OMP_NUM_THREADS=4 "build/tests/${name}_omp"
 }
 omp web_compositor_fixes_d6 -DDIRECTOR64_DIRECTOR_VERSION=6 -DDIRECTOR64_EXTENDED_D6=1

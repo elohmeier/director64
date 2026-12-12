@@ -1,6 +1,7 @@
 #include "palette.h"
 #include <time.h>
 #include "director.h"
+#include "director_internal.h"
 #include "buttons.h"
 #include "user_files.h"
 #include <ctype.h>
@@ -15,10 +16,6 @@ static void apply(dg_sprite_t *, const dg_spec_t *, unsigned);
 static const char *basename_(const char *);
 static lv_t reference(lv_runtime_t *, const char *, lv_t, lv_t);
 static const dg_movie_t *d10_cast_target(dg_runtime_t *, const char *);
-static unsigned cast_images_count(dg_runtime_t *,const dg_cast_t *);
-static bool cast_images_write(dg_runtime_t *,const dg_cast_t *,uint8_t *,unsigned,unsigned *);
-static bool cast_images_restore(dg_runtime_t *,const dg_cast_t *,const uint8_t *,unsigned,unsigned,unsigned,bool);
-static void cast_images_erase(dg_runtime_t *,uint32_t);
 static int d10_window_member(dg_runtime_t *, const char *, lv_t, uint32_t *);
 static const char *d10_cast_store(dg_runtime_t *, uint32_t);
 static const dg_cast_t *d10_castlib(dg_runtime_t *, int32_t);
@@ -95,7 +92,6 @@ const char *dg_film_asset(const dg_member_t *m, const dg_sprite_t *s) {
   if (!m || !m->film_count || !m->film_assets) return NULL;
   return m->film_assets[dg_film_storage_pose(m,s)];
 }
-static bool flash_initial_paused(dg_runtime_t *,const dg_member_t *);
 static void film_stop_action(const dg_member_t *m, dg_sprite_t *s) {
   if (!m) return;
   for (unsigned i = 0; i < m->flash_stop_count; i++)
@@ -113,24 +109,7 @@ static void set_member(dg_sprite_t *s, uint32_t id) {
   s->value.member = id;
 }
 
-static bool eq_full(const char *a, const char *b) {
-  while (*a && *b && tolower((unsigned char)*a) == tolower((unsigned char)*b)) {
-    a++;
-    b++;
-  }
-  return *a == *b;
-}
-// Name lookups compare one name against literal after literal with
-// eq(name, "literal"). Rejecting on the first folded character inline turns almost all of them into
-// a single compare. ASCII folds exactly as tolower does; anything else still
-// goes to the full walk.
-static inline bool eq(const char *a, const char *b) {
-  unsigned char x = (unsigned char)a[0], y = (unsigned char)b[0];
-  if (x < 128 && y < 128 &&
-      (x >= 'A' && x <= 'Z' ? x + 32 : x) != (y >= 'A' && y <= 'Z' ? y + 32 : y))
-    return false;
-  return eq_full(a, b);
-}
+static inline bool eq(const char *a, const char *b) { return dg_eq(a, b); }
 const dg_flash_field_t *dg_flash_field_find(const dg_member_t *m,
                                             const char *name) {
   if (!m || !name || !*name)
@@ -139,22 +118,6 @@ const dg_flash_field_t *dg_flash_field_find(const dg_member_t *m,
     if (eq(m->flash_fields[i].name, name))
       return &m->flash_fields[i];
   return NULL;
-}
-// Decode one UTF-8 sequence. An ill-formed byte passes through as its own
-// codepoint so converted windows-1252 text can never wedge the walk.
-static unsigned dg_utf8_next(const char **text) {
-  const unsigned char *s = (const unsigned char *)*text;
-  unsigned cp = s[0], extra = 0;
-  if (cp >= 0xf0) { cp &= 7; extra = 3; }
-  else if (cp >= 0xe0) { cp &= 15; extra = 2; }
-  else if (cp >= 0xc0) { cp &= 31; extra = 1; }
-  unsigned used = 1;
-  for (; used <= extra; used++) {
-    if ((s[used] & 0xc0) != 0x80) { cp = s[0]; used = 1; break; }
-    cp = cp << 6 | (s[used] & 63u);
-  }
-  *text += used;
-  return cp;
 }
 // A measured advance where the table covers the codepoint; half an em per
 // character is the recorded metrics fallback everywhere else.
@@ -213,10 +176,13 @@ unsigned dg_flash_field_wrap(const dg_flash_field_t *f, unsigned size,
   unsigned line_height = size + (unsigned)(f->leading < 0 ? 0 : f->leading);
   return lines * line_height;
 }
-static void error(dg_runtime_t *d, const char *operation, const char *name) {
+void dg_error(dg_runtime_t *d, const char *operation, const char *name) {
   char text[100];
   snprintf(text, sizeof(text), "%.40s: %.56s", operation, name);
   lv_fail(d->values, text);
+}
+static inline void error(dg_runtime_t *d, const char *operation, const char *name) {
+  dg_error(d, operation, name);
 }
 // Failures the original raises as a script alert before playing on.
 static void script_error(dg_runtime_t *d, const char *operation,
@@ -338,13 +304,16 @@ const dg_member_t *dg_member(dg_runtime_t *d, uint32_t id) {
   }
   return NULL;
 }
-static bool member_looping(dg_runtime_t *d, const dg_member_t *m) {
+bool dg_member_looping(dg_runtime_t *d, const dg_member_t *m) {
   for (unsigned i = 0; i < d->loop_count; i++)
     if (d->loop_members[i] == m->id)
       return d->loop_values[i];
   if ((dg_p_d5(&d->profile) || dg_p_d10(&d->profile)) && dg_is_video(m))
     return (m->video_flags & 16) != 0;
   return m->type == 2 ? m->film_loop : m->looping;
+}
+static inline bool member_looping(dg_runtime_t *d, const dg_member_t *m) {
+  return dg_member_looping(d, m);
 }
 static dg_runtime_t *sound_host(dg_runtime_t *d) {
   while (d->linked_parent || d->window_parent)
@@ -997,7 +966,7 @@ static void film_channel_changed(dg_runtime_t *d, unsigned i) {
   uint32_t bit = UINT32_C(1) << (i & 31);
   if (dg_p_d10(&d->profile)) {
     if (m && m->source_xtra == 1 && m->flash_rate)
-      s->film_paused = flash_initial_paused(d,m);
+      s->film_paused = dg_flash_initial_paused(d,m);
     film_stop_action(m, s);
     if (m && m->type == 9) d->linked_channels[i >> 5] |= bit;
     else d->linked_channels[i >> 5] &= ~bit;
@@ -1342,7 +1311,7 @@ static lv_t cursor_get(dg_runtime_t *d, dg_cursor_t value) {
   }
   return lv_list(d->values, 2, pair, false);
 }
-static dg_sprite_t *sprite(dg_runtime_t *d, lv_t owner) {
+dg_sprite_t *dg_sprite(dg_runtime_t *d, lv_t owner) {
   if (lv_type(owner) != LV_SPRITE || lv_id(owner) < 0 ||
       (unsigned)lv_id(owner) >= dg_p_sprite_limit(&d->profile)) {
     // Rollover helpers probe offset channels beyond the score; an absent
@@ -1352,6 +1321,9 @@ static dg_sprite_t *sprite(dg_runtime_t *d, lv_t owner) {
     return NULL;
   }
   return &d->sprites[lv_id(owner)];
+}
+static inline dg_sprite_t *sprite(dg_runtime_t *d, lv_t owner) {
+  return dg_sprite(d, owner);
 }
 static int field(dg_runtime_t *d, uint32_t member) {
   for (unsigned i = 0; i < d->field_count; i++)
@@ -1394,16 +1366,9 @@ static void format_clear(dg_runtime_t *,uint32_t);
 #include "d6.inc"
 static unsigned frame_number(dg_runtime_t *d, lv_t value);
 #include "d5.inc"
-#include "imaging.inc"
-#include "flash_playback.inc"
-#include "avm1.inc"
-#include "avm1_native.inc"
-#include "flash_runtime.inc"
 #include "d10.inc"
 #include "swa.inc"
 #include "text_format.inc"
-#include "user_files.inc"
-#include "cast_images.inc"
 static lv_t behavior_property(dg_runtime_t *d, unsigned channel, const char *name) {
   lv_runtime_t *r = d->values;
   lv_t list = r->roots[DG_BEHAVIOR_ROOT + channel];
@@ -2922,7 +2887,7 @@ static bool call_value(lv_runtime_t *r, const char *name, unsigned argc,
     if(argc!=1){error(d,"hilite argument count","expected one member or text range");return true;}
     return format_hilite(d,a[0]);
   }
-  if (user_files_call(d, name, argc, a, out, yield)) return true;
+  if (dg_user_files_call(d, name, argc, a, out, yield)) return true;
   // Window services take precedence over the D6 file-chooser guard.
   if (d10 && (swa_call(d,name,argc,a,out) || d10_call(d,name,argc,a,out))) return true;
   if (extended && d6_call(d, name, argc, a, out)) return true;
@@ -3730,7 +3695,7 @@ static bool native_property_set(lv_runtime_t *r,lv_t owner,const char *name,lv_t
   if (dg_p_d10(&base->profile)) {
     dg_runtime_t *target = window_native_begin(base, owner);
     r->context = window_access_target(base, owner);
-    bool result = dg_text_format_property_set(r, owner, name, value) || d10_avm_property_set(r, owner, name, value);
+    bool result = dg_text_format_property_set(r, owner, name, value) || dg_d10_avm_property_set(r, owner, name, value);
     r->context = base;
     window_native_end(base, target);
     return result;
@@ -5023,8 +4988,8 @@ static bool advance_frame(dg_runtime_t *d, unsigned next, bool timed) {
         const dg_member_t *m = d->film_loop_member[i];
         if (d10) {
           if (m->source_xtra == 1) {
-            if (m->flash_direct_to_stage && flash_rate(d,m,s,NULL)) continue;
-            if (flash_advance(d,s,m)) dg_sprite_changed(d,i);
+            if (m->flash_direct_to_stage && dg_flash_rate(d,m,s,NULL)) continue;
+            if (dg_flash_step_sprite(d,s,m)) dg_sprite_changed(d,i);
             continue;
           }
           if (m->flash_variant_count > 1) {

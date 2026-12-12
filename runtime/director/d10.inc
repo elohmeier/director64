@@ -194,7 +194,7 @@ static void d10_cast_store_bind(dg_runtime_t *d, const dg_cast_t *lib,
       dg_member_t *m = &d->dynamic_members[i].member;
       if (m->type && DG_ID_FILE(m->id) == lib->file) {
         if (dg_p_d85(&d->profile))
-          cast_images_erase(d,m->id);
+          dg_cast_images_erase(d,m->id);
         d6_erase_field(d, m->id);
         *m = (dg_member_t){0};
         d->dynamic_members[i].name[0] = 0;
@@ -388,7 +388,6 @@ static const dg_film_layer_t *d10_flash_layer(const dg_member_t *m,
       return &frame->layers[i];
   return NULL;
 }
-#include "flash_bridge.inc"
 static bool d10_flash_get(dg_runtime_t *d, const char *name, lv_t owner,
                           lv_t *out) {
   if (lv_type(owner) != LV_SPRITE || lv_id(owner) < 1 || lv_id(owner) >= DG_SPRITES)
@@ -396,8 +395,8 @@ static bool d10_flash_get(dg_runtime_t *d, const char *name, lv_t owner,
   unsigned sprite = (unsigned)lv_id(owner);
   const dg_member_t *m = dg_member(d, d->sprites[sprite].value.member);
   if(m && m->source_xtra==1 && m->flash_clip_count) {
-    lv_t object=0;dg_avm1_t *vm=d10_avm_receiver(d,owner,&object);
-    if(vm){*out=d10_avm_to_lingo(d10_avm_property(d,vm,object,name));return true;}
+    lv_t object=0;dg_avm1_t *vm=dg_d10_avm_receiver(d,owner,&object);
+    if(vm){*out=dg_d10_avm_to_lingo(dg_d10_avm_property(d,vm,object,name));return true;}
   }
   if (!m || m->source_xtra != 1 || !*name || *name == '_')
     return false;
@@ -498,7 +497,7 @@ static unsigned d10_flash_property_bit(const char *name) {
 }
 static bool d10_flash_property_get(lv_runtime_t *r, lv_t object,
     const char *name, lv_t *out) {
-  if(d10_avm_property_get(r,object,name,out))return true;
+  if(dg_d10_avm_property_get(r,object,name,out))return true;
   dg_runtime_t *d = r->context;
   unsigned slot = d10_flash_slot(d, object), bit = d10_flash_property_bit(name);
   if (!slot || !bit) return false;
@@ -720,8 +719,8 @@ static void d10_video_tick(dg_runtime_t *d) {
     d10_video_init(d, s);
     const dg_member_t *m = s->value.type ? dg_member(d, s->value.member) : NULL;
     if (m && m->source_xtra == 1 && m->film_count) {
-      flash_tick(d,s,m);
-      if (m->flash_direct_to_stage && flash_rate(d,m,s,NULL) && flash_advance(d,s,m))
+      dg_flash_tick(d,s,m);
+      if (m->flash_direct_to_stage && dg_flash_rate(d,m,s,NULL) && dg_flash_step_sprite(d,s,m))
         dg_sprite_changed(d,i);
       continue;
     }
@@ -851,7 +850,7 @@ static void d85_sound_service(dg_runtime_t *d) {
   }
 }
 static bool d10_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
-  if (flash_playback_property(d,name,owner,out,false)) return true;
+  if (dg_flash_playback_property(d,name,owner,out,false)) return true;
   if (linked_get(d, name, owner, out)) return true;
   unsigned ln = lv_name_id(d->values, name);
   lv_runtime_t *r = d->values;
@@ -1245,7 +1244,7 @@ static bool d10_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
         (d->platform.member_resident && d->platform.member_resident(d->context,m->id,false)));
     *out=lv_num(loaded);return true;
   }
-  if (imaging_get(d, name, owner, out)) return true;
+  if (dg_imaging_get(d, name, owner, out)) return true;
   if (lv_type(owner) != LV_WINDOW) return false;
   while (d->window_parent) d = d->window_parent;
   if (ln == LN_VISIBLE) { *out = lv_num(d->window_visible); return true; }
@@ -1276,7 +1275,7 @@ static bool d10_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
   return false;
 }
 static bool d10_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value) {
-  if (flash_playback_property(d,name,owner,&value,true)) return true;
+  if (dg_flash_playback_property(d,name,owner,&value,true)) return true;
   unsigned ln = lv_name_id(d->values, name);
   lv_runtime_t *r = d->values;
   if (dg_p_d85(&d->profile) && lv_type(owner) == LV_XTRA && lv_id(owner) == 5 &&
@@ -1369,7 +1368,7 @@ static bool d10_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value) {
     }
     return true;
   }
-  if (imaging_set(d, name, owner, value)) return true;
+  if (dg_imaging_set(d, name, owner, value)) return true;
   // Removing an alert hook restores the default diagnostic path. This is
   // also used by D8's common movie cleanup, before any hook was installed.
   if (lv_type(owner) == LV_VOID && ln == LN_ALERTHOOK &&
@@ -1456,7 +1455,7 @@ static bool d10_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value) {
 }
 static bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
                      const lv_t *a, lv_t *out) {
-  if(d10_avm_call(d,name,argc,a,out))return true;
+  if(dg_d10_avm_call(d,name,argc,a,out))return true;
   if (linked_call(d, name, argc, a, out)) return true;
   unsigned ln = lv_name_id(d->values, name);
   lv_runtime_t *r = d->values;
@@ -1796,7 +1795,7 @@ static bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
     if (n < DG_SPRITES && frame >= 1)
       film_stop_action(dg_member(d, d->sprites[n].value.member), &d->sprites[n]);
     if (n < DG_SPRITES && frame >= 1)
-      flash_seek(d,&d->sprites[n],dg_member(d,d->sprites[n].value.member));
+      dg_flash_seek_sprite(d,&d->sprites[n],dg_member(d,d->sprites[n].value.member));
     return true;
   }
   // findLabel answers the authored frame number of a Flash timeline label,
@@ -1993,7 +1992,7 @@ static bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
     }
     return true;
   }
-  if (imaging_call(d, name, argc, a, out)) return true;
+  if (dg_imaging_call(d, name, argc, a, out)) return true;
   // Flash playback holds the current pose until explicitly resumed.
   if ((ln == LN_GOTOFRAME) && argc == 2 && lv_type(a[0]) == LV_SPRITE)
     return d10_call(d, "sprite_go", 2, a, out);
@@ -2530,7 +2529,7 @@ static bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
     unsigned n = (unsigned)lv_id(a[0]);
     if ((ln == LN_REWIND) && n < DG_SPRITES) {
       d->sprites[n].film_frame = 0;
-      flash_seek(d,&d->sprites[n],dg_member(d,d->sprites[n].value.member));
+      dg_flash_seek_sprite(d,&d->sprites[n],dg_member(d,d->sprites[n].value.member));
       dg_sprite_changed(d, n);
     }
     if (n < DG_SPRITES && ln == LN_PLAY) {

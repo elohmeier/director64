@@ -1,3 +1,11 @@
+#include "director_internal.h"
+#include "user_files.h"
+#include <ctype.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
 // Modal file services use an interpreter continuation, so native dialogs do
 // not return invented cancellation while the actual player is choosing a file.
 #define USER_FILE_SLOTS 8
@@ -237,13 +245,13 @@ static bool user_file_io(dg_runtime_t *d, const char *name, unsigned argc,
   dg_file_t *f = &d->files[lv_id(a[0])];
   if (!f->used)
     return false;
-  if (eq_full(name, "setfiltermask")) {
+  if (dg_eq_full(name, "setfiltermask")) {
     snprintf(user_filter, sizeof(user_filter), "%s",
              argc > 1 ? lv_cstr(r, a[1]) : "");
     return true;
   }
-  if (eq_full(name, "displayopen") || eq_full(name, "displaysave")) {
-    bool save = eq_full(name, "displaysave");
+  if (dg_eq_full(name, "displayopen") || dg_eq_full(name, "displaysave")) {
+    bool save = dg_eq_full(name, "displaysave");
     if (user_new(d, save ? DG_USER_SAVE : DG_USER_OPEN,
                  save && argc > 1 ? lv_cstr(r, a[1]) : "Open file",
                  save && argc > 2 ? lv_cstr(r, a[2]) : "", user_filter) &&
@@ -251,7 +259,7 @@ static bool user_file_io(dg_runtime_t *d, const char *name, unsigned argc,
       *yield = true;
     return true;
   }
-  bool create = eq_full(name, "createfile"), open = eq_full(name, "openfile");
+  bool create = dg_eq_full(name, "createfile"), open = dg_eq_full(name, "openfile");
   user_file_t *file = NULL;
   if ((create || open) && argc > 1)
     file = user_file_path(lv_cstr(r, a[1]));
@@ -294,13 +302,13 @@ static bool user_file_io(dg_runtime_t *d, const char *name, unsigned argc,
     lv_fail(r, "expired player file handle");
     return true;
   }
-  if (eq_full(name, "closefile") || eq_full(name, "dispose")) {
+  if (dg_eq_full(name, "closefile") || dg_eq_full(name, "dispose")) {
     bool dirty = f->dirty;
     f->dirty = f->opened = false;
     if (file->refs)
       file->refs--;
     f->external = false;
-    if (eq_full(name, "dispose"))
+    if (dg_eq_full(name, "dispose"))
       f->used = false;
     *out = lv_num(f->status);
     if (dirty && file->writable) {
@@ -312,19 +320,19 @@ static bool user_file_io(dg_runtime_t *d, const char *name, unsigned argc,
     }
     return true;
   }
-  if (eq_full(name, "status")) {
+  if (dg_eq_full(name, "status")) {
     *out = lv_num(f->status);
     return true;
   }
-  if (eq_full(name, "getlength")) {
+  if (dg_eq_full(name, "getlength")) {
     *out = lv_num(file->size);
     return true;
   }
-  if (eq_full(name, "getposition")) {
+  if (dg_eq_full(name, "getposition")) {
     *out = lv_num(f->position);
     return true;
   }
-  if (eq_full(name, "setposition")) {
+  if (dg_eq_full(name, "setposition")) {
     long pos = argc > 1 ? lv_integer(r, a[1]) : -1;
     if (pos < 0 || (unsigned long)pos > file->size)
       f->status = -37;
@@ -333,7 +341,7 @@ static bool user_file_io(dg_runtime_t *d, const char *name, unsigned argc,
     *out = lv_num(f->status);
     return true;
   }
-  if (eq_full(name, "writestring")) {
+  if (dg_eq_full(name, "writestring")) {
     const char *s = argc > 1 ? lv_cstr(r, a[1]) : "";
     size_t n = argc > 1 ? lv_byte_count(r, a[1]) : 0;
     if (!file->writable || !f->opened || !f->write ||
@@ -369,18 +377,18 @@ static bool user_file_io(dg_runtime_t *d, const char *name, unsigned argc,
     *out = lv_num(0);
     return true;
   }
-  if (eq_full(name, "readfile") || eq_full(name, "readline") ||
-      eq_full(name, "readword") || eq_full(name, "readchar")) {
+  if (dg_eq_full(name, "readfile") || dg_eq_full(name, "readline") ||
+      dg_eq_full(name, "readword") || dg_eq_full(name, "readchar")) {
     unsigned begin = f->position, end = begin;
     if (f->opened)
       while (end < file->size) {
         unsigned char c = file->data[end];
-        if (eq_full(name, "readchar")) {
+        if (dg_eq_full(name, "readchar")) {
           end++;
           break;
         }
-        if (!eq_full(name, "readfile") &&
-            (c == '\r' || c == '\n' || (eq_full(name, "readword") && c == ' ')))
+        if (!dg_eq_full(name, "readfile") &&
+            (c == '\r' || c == '\n' || (dg_eq_full(name, "readword") && c == ' ')))
           break;
         end++;
       }
@@ -393,7 +401,7 @@ static bool user_file_io(dg_runtime_t *d, const char *name, unsigned argc,
       memcpy(f->data, file->data + begin, n);
     f->data[n] = 0;
     f->position = end;
-    if (!eq_full(name, "readchar") && !eq_full(name, "readfile") &&
+    if (!dg_eq_full(name, "readchar") && !dg_eq_full(name, "readfile") &&
         f->position < file->size) {
       if (file->data[f->position] == '\r')
         f->position++;
@@ -405,8 +413,8 @@ static bool user_file_io(dg_runtime_t *d, const char *name, unsigned argc,
     // and raster data retain exact bytes, including embedded zeroes.
     size_t name_length = strlen(file->name);
     bool car =
-        name_length >= 4 && eq_full(file->name + name_length - 4, ".car");
-    *out = car && !file->width && !file->height && !eq_full(name, "readchar") &&
+        name_length >= 4 && dg_eq_full(file->name + name_length - 4, ".car");
+    *out = car && !file->width && !file->height && !dg_eq_full(name, "readchar") &&
                    !memchr(f->data, 0, n)
                ? lv_text(r, f->data, false)
                : lv_bytes(r, f->data, n);
@@ -530,15 +538,15 @@ static void user_print_blit(const dg_pixel_image_t *image, const int src[4],
 static bool user_print_call(dg_runtime_t *d, const char *name, unsigned argc,
                             const lv_t *a, lv_t *out, bool *yield) {
   lv_runtime_t *r = d->values;
-  if (eq_full(name, "xtra") && argc == 1 &&
+  if (dg_eq_full(name, "xtra") && argc == 1 &&
       (lv_type(a[0]) == LV_STRING || lv_type(a[0]) == LV_SYMBOL) &&
-      eq_full(lv_cstr(r, a[0]), "printomatic")) {
+      dg_eq_full(lv_cstr(r, a[0]), "printomatic")) {
     *out = lv_make(LV_XTRA, 6);
     return true;
   }
   if (!argc || lv_type(a[0]) != LV_XTRA || lv_id(a[0]) != 6)
     return false;
-  if (eq_full(name, "new")) {
+  if (dg_eq_full(name, "new")) {
     if (user_request.kind || user_owner) {
       lv_script_fail(r, "a document operation is already active");
       return true;
@@ -560,11 +568,11 @@ static bool user_print_call(dg_runtime_t *d, const char *name, unsigned argc,
     *out = a[0];
     return true;
   }
-  if (eq_full(name, "register")) {
+  if (dg_eq_full(name, "register")) {
     *out = lv_num(0);
     return true;
   }
-  if (eq_full(name, "getversion")) {
+  if (dg_eq_full(name, "getversion")) {
     *out = lv_text(r, "Director64 portable printing", false);
     return true;
   }
@@ -572,7 +580,7 @@ static bool user_print_call(dg_runtime_t *d, const char *name, unsigned argc,
     lv_script_fail(r, "print document is not open");
     return true;
   }
-  if (eq_full(name, "reset")) {
+  if (dg_eq_full(name, "reset")) {
     user_print_width = 595;
     user_print_height = 842;
     memset(user_print_margin, 0, sizeof(user_print_margin));
@@ -581,7 +589,7 @@ static bool user_print_call(dg_runtime_t *d, const char *name, unsigned argc,
       user_print_pixels[i] = UINT32_MAX;
     return true;
   }
-  if (eq_full(name, "setlandscapemode") && argc == 2) {
+  if (dg_eq_full(name, "setlandscapemode") && argc == 2) {
     bool landscape = lv_truth(r, a[1]);
     user_print_width = landscape ? 842 : 595;
     user_print_height = landscape ? 595 : 842;
@@ -589,63 +597,63 @@ static bool user_print_call(dg_runtime_t *d, const char *name, unsigned argc,
            sizeof(user_print_frame));
     return true;
   }
-  if (eq_full(name, "setdocumentname") && argc == 2) {
+  if (dg_eq_full(name, "setdocumentname") && argc == 2) {
     snprintf(user_print_name, sizeof(user_print_name), "%.120s.bmp",
              lv_cstr(r, lv_text_utf8(r, a[1])));
     return true;
   }
-  if (eq_full(name, "setprogressloc"))
+  if (dg_eq_full(name, "setprogressloc"))
     return true; // The host owns its dialog placement.
-  if (eq_full(name, "dojobsetup")) {
+  if (dg_eq_full(name, "dojobsetup")) {
     *out = lv_num(1);
     return true;
   } // The actual print request opens native setup.
-  if (eq_full(name, "setprintablemargins")) {
+  if (dg_eq_full(name, "setprintablemargins")) {
     memcpy(user_print_margin, (int[]){20, 20, 20, 20},
            sizeof(user_print_margin));
     return true;
   }
-  if (eq_full(name, "setmargins") && argc == 2)
+  if (dg_eq_full(name, "setmargins") && argc == 2)
     return user_rect(d, a[1], user_print_margin);
-  if (eq_full(name, "newpage")) {
+  if (dg_eq_full(name, "newpage")) {
     for (unsigned i = 0; i < 595u * 842u; i++)
       user_print_pixels[i] = UINT32_MAX;
     return true;
   }
-  if (eq_full(name, "getpagewidth")) {
+  if (dg_eq_full(name, "getpagewidth")) {
     *out =
         lv_num(user_print_width - user_print_margin[0] - user_print_margin[2]);
     return true;
   }
-  if (eq_full(name, "getpageheight")) {
+  if (dg_eq_full(name, "getpageheight")) {
     *out =
         lv_num(user_print_height - user_print_margin[1] - user_print_margin[3]);
     return true;
   }
-  if (eq_full(name, "newframe") && argc >= 2)
+  if (dg_eq_full(name, "newframe") && argc >= 2)
     return user_rect(d, a[1], user_print_frame);
-  if (eq_full(name, "drawstagepicture") && argc == 3) {
+  if (dg_eq_full(name, "drawstagepicture") && argc == 3) {
     int dst[4], src[4];
     if (!user_rect(d, a[1], dst) || !user_rect(d, a[2], src))
       return true;
-    dg_image_entry_t *im = imaging_read(d, 0);
+    dg_image_entry_t *im = dg_imaging_read(d, 0);
     if (im)
       user_print_blit(&im->image, src, dst);
     return true;
   }
-  if (eq_full(name, "drawpicture") && argc == 3 && lv_type(a[1]) == LV_MEMBER) {
+  if (dg_eq_full(name, "drawpicture") && argc == 3 && lv_type(a[1]) == LV_MEMBER) {
     int dst[4];
     if (!user_rect(d, a[2], dst))
       return true;
-    dg_image_entry_t *im = imaging_read(d, (uint32_t)lv_id(a[1]));
+    dg_image_entry_t *im = dg_imaging_read(d, (uint32_t)lv_id(a[1]));
     if (im)
       user_print_blit(
           &im->image,
           (int[]){0, 0, (int)im->image.width, (int)im->image.height}, dst);
     return true;
   }
-  if (eq_full(name, "append") && argc >= 2 && lv_type(a[1]) == LV_MEMBER) {
-    dg_image_entry_t *im = imaging_read(d, (uint32_t)lv_id(a[1]));
+  if (dg_eq_full(name, "append") && argc >= 2 && lv_type(a[1]) == LV_MEMBER) {
+    dg_image_entry_t *im = dg_imaging_read(d, (uint32_t)lv_id(a[1]));
     if (im) {
       int dst[4];
       memcpy(dst, user_print_frame, sizeof(dst));
@@ -661,7 +669,7 @@ static bool user_print_call(dg_runtime_t *d, const char *name, unsigned argc,
     }
     return true;
   }
-  if (eq_full(name, "drawline") && argc == 3) {
+  if (dg_eq_full(name, "drawline") && argc == 3) {
     if (lv_count(r, a[1]) != 2 || lv_count(r, a[2]) != 2) {
       lv_script_fail(r, "print line points required");
       return true;
@@ -695,7 +703,7 @@ static bool user_print_call(dg_runtime_t *d, const char *name, unsigned argc,
     }
     return true;
   }
-  if (eq_full(name, "print") || eq_full(name, "printpreview")) {
+  if (dg_eq_full(name, "print") || dg_eq_full(name, "printpreview")) {
     user_file_t *file =
         user_new(d, DG_USER_PRINT, "Print document", user_print_name, "");
     if(file && !user_name(file->name,user_print_name)) {
@@ -704,7 +712,7 @@ static bool user_print_call(dg_runtime_t *d, const char *name, unsigned argc,
     if (file && user_bitmap(file, user_print_pixels, (unsigned)user_print_width,
                             (unsigned)user_print_height)) {
       user_export(d, file, DG_USER_PRINT,
-                  eq_full(name, "printpreview") ? "Print preview"
+                  dg_eq_full(name, "printpreview") ? "Print preview"
                                                 : "Print document");
       if (user_wait(d, true, false))
         *yield = true;
@@ -717,7 +725,7 @@ static bool user_print_call(dg_runtime_t *d, const char *name, unsigned argc,
 static bool user_imaging_call(dg_runtime_t *d, const char *name, unsigned argc,
                               const lv_t *a, lv_t *out, bool *yield) {
   lv_runtime_t *r = d->values;
-  if (eq_full(name, "importfileinto") && argc >= 2 &&
+  if (dg_eq_full(name, "importfileinto") && argc >= 2 &&
       lv_type(a[0]) == LV_MEMBER) {
     user_file_t *file = user_file_path(lv_cstr(r, a[1]));
     if (!file || !file->pixels) {
@@ -746,17 +754,17 @@ static bool user_imaging_call(dg_runtime_t *d, const char *name, unsigned argc,
                                     .asset = ""};
     }
     dg_image_entry_t *im =
-        imaging_new(d, (int)file->width, (int)file->height, 32);
+        dg_imaging_new(d, (int)file->width, (int)file->height, 32);
     if (!im)
       return true;
     memcpy(im->image.pixels, file->pixels,
            (size_t)file->width * file->height * 4u);
-    dg_image_entry_t *old = imaging_member(d, id);
+    dg_image_entry_t *old = dg_imaging_member(d, id);
     if (old)
       old->member = 0;
     im->member = id;
     im->image.use_alpha = true;
-    imaging_changed(d, im);
+    dg_imaging_changed(d, im);
     m->type = 1;
     m->width = (uint16_t)file->width;
     m->height = (uint16_t)file->height;
@@ -765,7 +773,7 @@ static bool user_imaging_call(dg_runtime_t *d, const char *name, unsigned argc,
     *out = a[0];
     return true;
   }
-  if (eq_full(name, "stagetofile") && argc >= 5) {
+  if (dg_eq_full(name, "stagetofile") && argc >= 5) {
     user_file_t *file = user_file_path(lv_cstr(r, a[4]));
     if (!file || !file->writable) {
       lv_script_fail(r, "picture export requires a selected destination");
@@ -774,11 +782,11 @@ static bool user_imaging_call(dg_runtime_t *d, const char *name, unsigned argc,
     int rect[4];
     for (unsigned i = 0; i < 4; i++)
       rect[i] = (int)lv_integer(r, a[i]);
-    dg_image_entry_t *stage = imaging_read(d, 0);
+    dg_image_entry_t *stage = dg_imaging_read(d, 0);
     if (!stage)
       return true;
     dg_image_entry_t *im =
-        imaging_copy(d, stage, rect[0], rect[1], rect[2], rect[3]);
+        dg_imaging_copy(d, stage, rect[0], rect[1], rect[2], rect[3]);
     if (!im)
       return true;
     if (!user_bitmap(file, im->image.pixels, im->image.width,
@@ -791,7 +799,7 @@ static bool user_imaging_call(dg_runtime_t *d, const char *name, unsigned argc,
       *yield = true;
     return true;
   }
-  if ((eq_full(name, "deletefile") || eq_full(name, "fx_deletefile")) && argc &&
+  if ((dg_eq_full(name, "deletefile") || dg_eq_full(name, "fx_deletefile")) && argc &&
       user_file_path(lv_cstr(r, a[0]))) {
     *out = lv_num(0);
     return true;
@@ -799,18 +807,18 @@ static bool user_imaging_call(dg_runtime_t *d, const char *name, unsigned argc,
   return false;
 }
 
-static bool user_files_call(dg_runtime_t *d, const char *name, unsigned argc,
+bool dg_user_files_call(dg_runtime_t *d, const char *name, unsigned argc,
                             const lv_t *a, lv_t *out, bool *yield) {
   if (dg_p_modern(&d->profile) && user_file_io(d, name, argc, a, out, yield))
     return true;
   if (dg_p_d10(&d->profile)) {
-    if ((eq_full(name, "fileexists") || eq_full(name, "fx_fileexists")) &&
+    if ((dg_eq_full(name, "fileexists") || dg_eq_full(name, "fx_fileexists")) &&
         argc) {
       unsigned base = lv_type(a[0]) == LV_XTRA ? 1 : 0;
       user_file_t *file =
           argc > base ? user_file_path(lv_cstr(d->values, a[base])) : NULL;
       if (file) {
-        *out = lv_num(eq_full(name, "fileexists") ? (file->exists ? 0 : -1)
+        *out = lv_num(dg_eq_full(name, "fileexists") ? (file->exists ? 0 : -1)
                                                   : file->exists);
         return true;
       }
@@ -818,11 +826,11 @@ static bool user_files_call(dg_runtime_t *d, const char *name, unsigned argc,
     if (user_print_call(d, name, argc, a, out, yield) ||
         user_imaging_call(d, name, argc, a, out, yield))
       return true;
-    if (eq_full(name, "deletefile") || eq_full(name, "fx_deletefile") ||
-        eq_full(name, "renamefile") || eq_full(name, "fx_renamefile")) {
+    if (dg_eq_full(name, "deletefile") || dg_eq_full(name, "fx_deletefile") ||
+        dg_eq_full(name, "renamefile") || dg_eq_full(name, "fx_renamefile")) {
       unsigned base = argc && lv_type(a[0]) == LV_XTRA ? 1 : 0;
       bool rename =
-          eq_full(name, "renamefile") || eq_full(name, "fx_renamefile");
+          dg_eq_full(name, "renamefile") || dg_eq_full(name, "fx_renamefile");
       bool ok = false;
       if (argc >= base + (rename ? 2u : 1u)) {
         const char *path = lv_cstr(d->values, a[base]);
@@ -837,12 +845,12 @@ static bool user_files_call(dg_runtime_t *d, const char *name, unsigned argc,
     }
   }
   (void)out;
-  if (eq_full(name, "filesaveasdialog") ||
-      eq_full(name, "fx_filesaveasdialog") ||
-      eq_full(name, "fx_fileopendialog") || eq_full(name, "bagetfilename")) {
+  if (dg_eq_full(name, "filesaveasdialog") ||
+      dg_eq_full(name, "fx_filesaveasdialog") ||
+      dg_eq_full(name, "fx_fileopendialog") || dg_eq_full(name, "bagetfilename")) {
     unsigned base = argc && lv_type(a[0]) == LV_XTRA ? 1 : 0;
     bool save =
-        !eq_full(name, "fx_fileopendialog") && !eq_full(name, "bagetfilename");
+        !dg_eq_full(name, "fx_fileopendialog") && !dg_eq_full(name, "bagetfilename");
     const char *title = save && argc > base + 2
                             ? lv_cstr(d->values, a[base + 2])
                         : save ? "Save file"

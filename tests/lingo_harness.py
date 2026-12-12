@@ -82,10 +82,17 @@ def run_lingo(tmp_path: Path, source: str, body: str, *, version: int = 600,
         defines.append("-DDIRECTOR64_D85=1")
     executable = tmp_path / "harness"
     subprocess.run([cc, "-std=c17", "-Wall", "-Wextra", "-Werror", "-pedantic", *defines,
-                    *(f"-I{root / d}" for d in ("runtime/director", "runtime/lingo",
-                                                "runtime/interaction", "runtime/package")),
+                    *(f"-I{root / d}" for d in ("runtime/director", "runtime/flash",
+                                                "runtime/lingo", "runtime/interaction",
+                                                "runtime/package")),
                     harness, root / "runtime/package/package.c",
-                    *([root / "runtime/director/director.c"] if director else []),
+                    *([root / "runtime/director/director.c",
+                       root / "runtime/director/imaging.c",
+                       root / "runtime/director/user_files.c",
+                       root / "runtime/flash/avm1.c",
+                       root / "runtime/flash/avm1_native.c",
+                       root / "runtime/flash/flash_runtime.c",
+                       root / "runtime/flash/flash_bridge.c"] if director else []),
                     root / "runtime/lingo/lingo_runtime.c", "-lm", "-o", executable],
                    check=True)
     subprocess.run([executable, package], check=True)

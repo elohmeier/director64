@@ -2,6 +2,11 @@
 // the Lingo heap, while object lookup and coercion follow ActionScript rules.
 #include "avm1.h"
 #include <ctype.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
 #include <errno.h>
 #include <float.h>
 #include <limits.h>

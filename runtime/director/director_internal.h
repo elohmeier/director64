@@ -1,0 +1,120 @@
+#ifndef DIRECTOR64_DIRECTOR_INTERNAL_H
+#define DIRECTOR64_DIRECTOR_INTERNAL_H
+
+#include "director.h"
+#include "avm1.h"
+#include <ctype.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+// Case-insensitive string compare helpers shared by Director and Flash units.
+static inline bool dg_eq_full(const char *a, const char *b) {
+  while (*a && *b && tolower((unsigned char)*a) == tolower((unsigned char)*b)) {
+    a++;
+    b++;
+  }
+  return *a == *b;
+}
+
+static inline bool dg_eq(const char *a, const char *b) {
+  unsigned char x = (unsigned char)a[0], y = (unsigned char)b[0];
+  if (x < 128 && y < 128 &&
+      (x >= 'A' && x <= 'Z' ? x + 32 : x) !=
+          (y >= 'A' && y <= 'Z' ? y + 32 : y))
+    return false;
+  return dg_eq_full(a, b);
+}
+
+// Decode one UTF-8 sequence. An ill-formed byte passes through as its own
+// codepoint so converted windows-1252 text can never wedge the walk.
+static inline unsigned dg_utf8_next(const char **text) {
+  const unsigned char *s = (const unsigned char *)*text;
+  unsigned cp = s[0], extra = 0;
+  if (cp >= 0xf0) {
+    cp &= 7;
+    extra = 3;
+  } else if (cp >= 0xe0) {
+    cp &= 15;
+    extra = 2;
+  } else if (cp >= 0xc0) {
+    cp &= 31;
+    extra = 1;
+  }
+  unsigned used = 1;
+  for (; used <= extra; used++) {
+    if ((s[used] & 0xc0) != 0x80) {
+      cp = s[0];
+      used = 1;
+      break;
+    }
+    cp = cp << 6 | (s[used] & 63u);
+  }
+  *text += used;
+  return cp;
+}
+
+// Core Director helpers implemented in director.c.
+void dg_error(dg_runtime_t *d, const char *operation, const char *name);
+dg_sprite_t *dg_sprite(dg_runtime_t *d, lv_t owner);
+bool dg_member_looping(dg_runtime_t *d, const dg_member_t *m);
+
+// Owned Imaging Lingo surfaces implemented in imaging.c.
+typedef struct dg_image_entry {
+  struct dg_image_entry *next;
+  dg_pixel_image_t image;
+  uint8_t *matte;
+  double *vertices;
+  unsigned vertex_count;
+  uint32_t vector_stroke, vector_fill;
+  uint32_t id, member, step, revision;
+  dg_runtime_t *owner;
+  bool changed, stage, vector_colored;
+} dg_image_entry_t;
+
+dg_image_entry_t *dg_imaging_new(dg_runtime_t *d, int w, int h, unsigned depth);
+dg_image_entry_t *dg_imaging_member(const dg_runtime_t *d, uint32_t member);
+dg_image_entry_t *dg_imaging_read(dg_runtime_t *d, uint32_t member);
+dg_image_entry_t *dg_imaging_copy(dg_runtime_t *d, dg_image_entry_t *source,
+                                  int l, int t, int r, int b);
+void dg_imaging_changed(dg_runtime_t *d, dg_image_entry_t *p);
+bool dg_imaging_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out);
+bool dg_imaging_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value);
+bool dg_imaging_call(dg_runtime_t *d, const char *name, unsigned argc,
+                     const lv_t *a, lv_t *out);
+unsigned dg_cast_images_count(dg_runtime_t *d, const dg_cast_t *cast);
+void dg_cast_images_erase(dg_runtime_t *d, uint32_t member);
+bool dg_cast_images_write(dg_runtime_t *d, const dg_cast_t *cast, uint8_t *data,
+                          unsigned capacity, unsigned *offset);
+bool dg_cast_images_restore(dg_runtime_t *d, const dg_cast_t *cast,
+                            const uint8_t *data, unsigned length, unsigned at,
+                            unsigned reserved, bool apply);
+
+// Player-selected user file capabilities implemented in user_files.c.
+bool dg_user_files_call(dg_runtime_t *d, const char *name, unsigned argc,
+                        const lv_t *a, lv_t *out, bool *yield);
+
+// Flash sprite playback & Lingo<->AVM1 bridge implemented in runtime/flash/.
+bool dg_flash_initial_paused(dg_runtime_t *d, const dg_member_t *m);
+uint32_t dg_flash_rate(dg_runtime_t *d, const dg_member_t *m,
+                       const dg_sprite_t *s, unsigned *mode_out);
+bool dg_flash_playback_property(dg_runtime_t *d, const char *name, lv_t owner,
+                                lv_t *value, bool write);
+void dg_flash_tick(dg_runtime_t *d, dg_sprite_t *s, const dg_member_t *m);
+void dg_flash_seek_sprite(dg_runtime_t *d, dg_sprite_t *s,
+                          const dg_member_t *m);
+bool dg_flash_step_sprite(dg_runtime_t *d, dg_sprite_t *s,
+                          const dg_member_t *m);
+
+lv_t dg_d10_avm_to_lingo(lv_t value);
+dg_avm1_t *dg_d10_avm_receiver(dg_runtime_t *d, lv_t receiver, lv_t *object);
+lv_t dg_d10_avm_property(dg_runtime_t *d, dg_avm1_t *vm, lv_t object,
+                         const char *name);
+bool dg_d10_avm_property_get(lv_runtime_t *r, lv_t object, const char *name,
+                             lv_t *out);
+bool dg_d10_avm_property_set(lv_runtime_t *r, lv_t object, const char *name,
+                             lv_t value);
+bool dg_d10_avm_call(dg_runtime_t *d, const char *name, unsigned argc,
+                     const lv_t *a, lv_t *out);
+
+#endif

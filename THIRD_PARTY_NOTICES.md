@@ -110,7 +110,7 @@ freely, subject to the following restrictions:
 
 ## Unicode case data
 
-`runtime/director/avm1_case.h` contains generated Unicode 3.2 case mappings,
+`runtime/flash/avm1_case.h` contains generated Unicode 3.2 case mappings,
 used by the ActionScript string library. The generator records SHA-256 hashes
 of UnicodeData-3.2.0.txt from Unicode.org.
 Copyright Unicode, Inc.; distributed under the [Unicode License V3](licenses/unicode.txt).

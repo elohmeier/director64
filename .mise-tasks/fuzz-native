@@ -5,7 +5,7 @@ cd "$(git rev-parse --show-toplevel)"
 mkdir -p build/validation/native-fuzz/corpus
 cc=${CC:-clang}
 flags=(-std=c17 -O1 -g -fno-omit-frame-pointer
-       -Iruntime/director -Iruntime/lingo -Iruntime/package -Iruntime/compositor -Iruntime/session)
+       -Iruntime/director -Iruntime/flash -Iruntime/lingo -Iruntime/package -Iruntime/compositor -Iruntime/session)
 python3 - <<'PY'
 from pathlib import Path
 import struct
@@ -51,7 +51,9 @@ for profile in d6 d85; do
     binary="build/validation/native-fuzz/fuzz-runtime-$profile"
     "$cc" "${flags[@]}" "${options[@]}" -fsanitize=fuzzer,address,undefined \
         tools/validation/fuzz-runtime.c runtime/compositor/compositor.c runtime/director/director.c \
-        runtime/director/shape.c runtime/lingo/lingo_runtime.c runtime/package/package.c \
+        runtime/director/imaging.c runtime/director/user_files.c runtime/director/shape.c \
+        runtime/flash/avm1.c runtime/flash/avm1_native.c runtime/flash/flash_runtime.c \
+        runtime/flash/flash_bridge.c runtime/lingo/lingo_runtime.c runtime/package/package.c \
         -lm -o "$binary"
     "$binary" "$corpus" -max_total_time="${FUZZ_SECONDS:-15}" -timeout=5 -rss_limit_mb=1024 \
         -max_len=65536 -artifact_prefix="build/validation/native-fuzz/$profile-" "$@"

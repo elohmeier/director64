@@ -2,7 +2,13 @@
 // names explicitly supplied in getVariable/setVariable strings retain
 // ActionScript's versioned spelling rules. MX2004 Scripting Reference,
 // getVariable: the default result is a string; FALSE preserves its type.
+#include "director_internal.h"
 #include "flash_bridge.h"
+#include "flash_runtime.h"
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 static lv_t d10_avm_from_lingo(dg_avm1_t *vm, lv_t value, unsigned depth) {
   lv_runtime_t *r = dg_avm1_values(vm);
   if (depth >= 32) {
@@ -53,14 +59,14 @@ static lv_t d10_avm_from_lingo(dg_avm1_t *vm, lv_t value, unsigned depth) {
   r->external_roots = span.next;
   return object;
 }
-static lv_t d10_avm_to_lingo(lv_t value) {
+lv_t dg_d10_avm_to_lingo(lv_t value) {
   if (lv_type(value) == LV_AVM_BOOLEAN)
     return lv_num(lv_id(value) != 0);
   if (lv_type(value) == LV_AVM_NULL)
     return 0;
   return value;
 }
-static dg_avm1_t *d10_avm_receiver(dg_runtime_t *d, lv_t receiver,
+dg_avm1_t *dg_d10_avm_receiver(dg_runtime_t *d, lv_t receiver,
                                    lv_t *object) {
   if (lv_type(receiver) == LV_PROPLIST) {
     dg_avm1_t *vm = dg_flash_vm_for_object(d, receiver);
@@ -84,7 +90,7 @@ static dg_avm1_t *d10_avm_receiver(dg_runtime_t *d, lv_t receiver,
   }
   return NULL;
 }
-static lv_t d10_avm_property(dg_runtime_t *d, dg_avm1_t *vm, lv_t object,
+lv_t dg_d10_avm_property(dg_runtime_t *d, dg_avm1_t *vm, lv_t object,
                              const char *name) {
   dg_flash_instance_t *instance = dg_flash_object_instance(d, object);
   dg_flash_instance_t *child = dg_flash_named(instance, name, true);
@@ -97,22 +103,22 @@ static lv_t d10_avm_property(dg_runtime_t *d, dg_avm1_t *vm, lv_t object,
       "wordWrap",    "autoSize",   "multiline", "backgroundColor",
       "borderColor", "embedFonts", "selectable"};
   for (unsigned i = 0; i < sizeof(aliases) / sizeof(*aliases); i++)
-    if (eq(name, aliases[i])) {
+    if (dg_eq(name, aliases[i])) {
       snprintf(key, sizeof(key), "%s", aliases[i]);
       break;
     }
   return dg_avm1_get(vm, object, key);
 }
-static bool d10_avm_property_get(lv_runtime_t *r, lv_t object, const char *name,
+bool dg_d10_avm_property_get(lv_runtime_t *r, lv_t object, const char *name,
                                  lv_t *out) {
   dg_runtime_t *d = r->context;
   dg_avm1_t *vm = dg_flash_vm_for_object(d, object);
   if (!vm)
     return false;
-  *out = d10_avm_to_lingo(d10_avm_property(d, vm, object, name));
+  *out = dg_d10_avm_to_lingo(dg_d10_avm_property(d, vm, object, name));
   return true;
 }
-static bool d10_avm_property_set(lv_runtime_t *r, lv_t object, const char *name,
+bool dg_d10_avm_property_set(lv_runtime_t *r, lv_t object, const char *name,
                                  lv_t value) {
   dg_runtime_t *d = r->context;
   dg_avm1_t *vm = dg_flash_vm_for_object(d, object);
@@ -120,7 +126,7 @@ static bool d10_avm_property_set(lv_runtime_t *r, lv_t object, const char *name,
     return false;
   char key[1024];
   dg_avm1_external_key(vm, object, name, key, sizeof(key));
-  if (eq(name, "htmlText"))
+  if (dg_eq(name, "htmlText"))
     strcpy(key, "htmlText");
   dg_avm1_set(vm, object, key, d10_avm_from_lingo(vm, value, 0));
   return true;
@@ -159,23 +165,23 @@ static bool d10_avm_path(dg_runtime_t *d, dg_avm1_t *vm, lv_t root,
     p = end + 1;
   }
 }
-static bool d10_avm_call(dg_runtime_t *d, const char *name, unsigned argc,
+bool dg_d10_avm_call(dg_runtime_t *d, const char *name, unsigned argc,
                          const lv_t *a, lv_t *out) {
   if (!argc)
     return false;
   lv_t object = 0;
-  dg_avm1_t *vm = d10_avm_receiver(d, a[0], &object);
+  dg_avm1_t *vm = dg_d10_avm_receiver(d, a[0], &object);
   if (!vm)
     return false;
   lv_runtime_t *r = d->values;
-  if ((eq(name, "getVariable") || eq(name, "setVariable")) && argc >= 2) {
+  if ((dg_eq(name, "getVariable") || dg_eq(name, "setVariable")) && argc >= 2) {
     lv_t owner = 0;
     char key[1024];
     if (!d10_avm_path(d, vm, object, lv_cstr(r, a[1]), &owner, key)) {
       *out = 0;
       return true;
     }
-    if (eq(name, "setVariable")) {
+    if (dg_eq(name, "setVariable")) {
       if (argc < 3) {
         lv_fail(r, "Flash setVariable requires a value");
         return true;
@@ -185,11 +191,11 @@ static bool d10_avm_call(dg_runtime_t *d, const char *name, unsigned argc,
     } else {
       lv_t value = dg_avm1_get(vm, owner, key);
       *out = argc < 3 || lv_truth(r, a[2]) ? dg_avm1_string(vm, value)
-                                           : d10_avm_to_lingo(value);
+                                           : dg_d10_avm_to_lingo(value);
     }
     return true;
   }
-  if ((eq(name, "setFlashProperty") || eq(name, "getFlashProperty")) &&
+  if ((dg_eq(name, "setFlashProperty") || dg_eq(name, "getFlashProperty")) &&
       argc >= 3) {
     dg_flash_instance_t *instance = dg_flash_object_instance(d, object);
     lv_t target = dg_flash_target(instance, lv_cstr(r, a[1]));
@@ -206,7 +212,7 @@ static bool d10_avm_call(dg_runtime_t *d, const char *name, unsigned argc,
       strcpy(key, "_x");
     else if (!strcmp(key, "_posy"))
       strcpy(key, "_y");
-    if (eq(name, "setFlashProperty")) {
+    if (dg_eq(name, "setFlashProperty")) {
       if (argc < 4) {
         lv_fail(r, "Flash setFlashProperty requires a value");
         return true;
@@ -214,10 +220,10 @@ static bool d10_avm_call(dg_runtime_t *d, const char *name, unsigned argc,
       dg_avm1_set(vm, target, key, d10_avm_from_lingo(vm, a[3], 0));
       *out = 0;
     } else
-      *out = d10_avm_to_lingo(dg_avm1_get(vm, target, key));
+      *out = dg_d10_avm_to_lingo(dg_avm1_get(vm, target, key));
     return true;
   }
-  lv_t function = d10_avm_property(d, vm, object, name);
+  lv_t function = dg_d10_avm_property(d, vm, object, name);
   if (!dg_avm1_callable(vm, function))
     return false;
   if (argc > 65) {
@@ -233,7 +239,7 @@ static bool d10_avm_call(dg_runtime_t *d, const char *name, unsigned argc,
   if (!r->failed)
     dg_avm1_invoke(vm, function, object, argc - 1, converted, 65536, &result);
   r->external_roots = span.next;
-  *out = d10_avm_to_lingo(result);
+  *out = dg_d10_avm_to_lingo(result);
   return true;
 }
 static const char *flash_lingo_space(const char *p) {
@@ -281,7 +287,7 @@ static bool flash_lingo_literal(lv_runtime_t *r, const char **source,
   memcpy(text, start, (size_t)(p - start));
   text[p - start] = 0;
   *value = lv_literal(r, text);
-  if (!*value && !eq(text, "void"))
+  if (!*value && !dg_eq(text, "void"))
     return false;
   *source = flash_lingo_space(p);
   return true;
@@ -343,6 +349,6 @@ bool dg_flash_lingo_url(dg_runtime_t *d, const char *url) {
 unsupported:
   if (d->platform.trace)
     d->platform.trace(d->context, url);
-  error(d, "unsupported Flash Lingo expression", url + 6);
+  dg_error(d, "unsupported Flash Lingo expression", url + 6);
   return true;
 }

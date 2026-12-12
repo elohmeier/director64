@@ -25,7 +25,7 @@ def main() -> int:
              "-DDIRECTOR64_DIRECTOR_VERSION=10", "-DDIRECTOR64_EXTENDED_D6=1",
              "-DDIRECTOR64_NATIVE_STAGE=1", "-DDIRECTOR64_D85=1"]
     flags += [f"-I{root / path}" for path in (
-        "runtime/director", "runtime/lingo", "runtime/interaction",
+        "runtime/director", "runtime/flash", "runtime/lingo", "runtime/interaction",
         "runtime/storage", "runtime/compositor", "runtime/session")]
     cases = [
         {"id": "old-stage-bounds", "test": "tests/native/test_probe_state.c",
@@ -80,6 +80,9 @@ def main() -> int:
             binary = tree / "contract"
             director = (tree if case["source"] == "runtime/director/director.c" else root)
             sources = [tree / case["test"], director / "runtime/director/director.c",
+                       root / "runtime/director/imaging.c", root / "runtime/director/user_files.c",
+                       root / "runtime/flash/avm1.c", root / "runtime/flash/avm1_native.c",
+                       root / "runtime/flash/flash_runtime.c", root / "runtime/flash/flash_bridge.c",
                        root / "runtime/lingo/lingo_runtime.c"]
             if case["compositor"]:
                 sources += [tree / case["source"], root / "runtime/director/shape.c"]

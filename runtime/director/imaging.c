@@ -3,18 +3,12 @@
 // list these services but it does not implement them. API contracts follow the
 // Macromedia Director MX 2004 Scripting Reference, Image methods/properties.
 // All raster algorithms here are original implementations.
+#include "director_internal.h"
 #include "ink.h"
-typedef struct dg_image_entry {
-  struct dg_image_entry *next;
-  dg_pixel_image_t image;
-  uint8_t *matte;
-  double *vertices;
-  unsigned vertex_count;
-  uint32_t vector_stroke,vector_fill;
-  uint32_t id, member, step, revision;
-  dg_runtime_t *owner;
-  bool changed, stage,vector_colored;
-} dg_image_entry_t;
+#include "palette.h"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
 struct dg_imaging { dg_image_entry_t *head; uint32_t serial; };
 static dg_runtime_t *imaging_host(const dg_runtime_t *d) {
   while (d->linked_parent || d->window_parent)
@@ -46,13 +40,13 @@ void dg_images_dispose(dg_runtime_t *d) {
   free(d->imaging);
   d->imaging = NULL;
 }
-static dg_image_entry_t *imaging_member(const dg_runtime_t *d, uint32_t member) {
+dg_image_entry_t *dg_imaging_member(const dg_runtime_t *d, uint32_t member) {
   for (dg_image_entry_t *p = imaging_store(d) ? imaging_store(d)->head : NULL; p; p = p->next)
     if (p->owner == d && p->member == member && member) return p;
   return NULL;
 }
 const dg_pixel_image_t *dg_member_image(const dg_runtime_t *d, uint32_t member) {
-  dg_image_entry_t *p = imaging_member(d, member);
+  dg_image_entry_t *p = dg_imaging_member(d, member);
   return p && p->changed ? &p->image : NULL;
 }
 // The projector derives a matte from white pixels connected to the outer
@@ -112,7 +106,7 @@ static void imaging_collect(dg_runtime_t *d) {
     } else link = &p->next;
   }
 }
-static dg_image_entry_t *imaging_new(dg_runtime_t *d, int w, int h, unsigned depth) {
+dg_image_entry_t *dg_imaging_new(dg_runtime_t *d, int w, int h, unsigned depth) {
   if (w < 0 || h < 0 || w > 65535 || h > 65535 ||
       (uint64_t)(unsigned)w * (unsigned)h > 16u * 1024u * 1024u) {
     lv_fail(d->values, "invalid image dimensions"); return NULL;
@@ -149,8 +143,8 @@ static dg_image_entry_t *imaging_new(dg_runtime_t *d, int w, int h, unsigned dep
 static lv_t imaging_value(const dg_image_entry_t *p) {
   return p ? lv_make(LV_IMAGE, (int32_t)p->id) : (lv_t)0;
 }
-static dg_image_entry_t *imaging_read(dg_runtime_t *d, uint32_t member) {
-  dg_image_entry_t *p = imaging_member(d, member);
+dg_image_entry_t *dg_imaging_read(dg_runtime_t *d, uint32_t member) {
+  dg_image_entry_t *p = dg_imaging_member(d, member);
   if (!member) {
     for (dg_image_entry_t *stage = imaging_store(d) ? imaging_store(d)->head : NULL; stage; stage = stage->next)
       if (stage->owner == d && stage->stage && stage->revision == d->visual_revision) { stage->step = d->values->steps; return stage; }
@@ -172,7 +166,7 @@ static dg_image_entry_t *imaging_read(dg_runtime_t *d, uint32_t member) {
   if ((uint64_t)image.width * image.height * 4 + imaging_bytes(d) - previous > 64u * 1024u * 1024u) {
     free(image.pixels); lv_fail(d->values, "image memory budget exhausted"); return NULL;
   }
-  if (!p) p = imaging_new(d, 0, 0, image.depth ? image.depth : 32);
+  if (!p) p = dg_imaging_new(d, 0, 0, image.depth ? image.depth : 32);
   if (!p) { free(image.pixels); return NULL; }
   free(p->image.pixels); free(p->matte); p->matte = NULL; p->image = image;
   p->image.reg_x = m ? m->reg_x : (int)image.width / 2;
@@ -182,19 +176,19 @@ static dg_image_entry_t *imaging_read(dg_runtime_t *d, uint32_t member) {
   return p;
 }
 static dg_image_entry_t *imaging_resolve(dg_runtime_t *d, lv_t value) {
-  if (lv_type(value) == LV_MEMBER) return imaging_read(d, (uint32_t)lv_id(value));
+  if (lv_type(value) == LV_MEMBER) return dg_imaging_read(d, (uint32_t)lv_id(value));
   if (lv_type(value) != LV_IMAGE) { lv_fail(d->values, "expected image object"); return NULL; }
   uint32_t id = (uint32_t)lv_id(value);
   for (dg_image_entry_t *p = imaging_store(d) ? imaging_store(d)->head : NULL; p; p = p->next)
     if (p->id == id) { p->step = d->values->steps; return p; }
   // Compatibility with image references created by hand-written native clients.
-  if (!(id & 0x80000000u)) return imaging_read(d, id);
+  if (!(id & 0x80000000u)) return dg_imaging_read(d, id);
   lv_fail(d->values, "expired image object"); return NULL;
 }
-static dg_image_entry_t *imaging_copy(dg_runtime_t *d, dg_image_entry_t *source,
+dg_image_entry_t *dg_imaging_copy(dg_runtime_t *d, dg_image_entry_t *source,
                                      int l, int t, int r, int b) {
   if (!source) return NULL;
-  dg_image_entry_t *copy = imaging_new(d, r > l ? r - l : 0, b > t ? b - t : 0,
+  dg_image_entry_t *copy = dg_imaging_new(d, r > l ? r - l : 0, b > t ? b - t : 0,
                                       source->image.depth);
   if (!copy) return NULL;
   copy->image.use_alpha = source->image.use_alpha;
@@ -208,7 +202,7 @@ static dg_image_entry_t *imaging_copy(dg_runtime_t *d, dg_image_entry_t *source,
     }
   return copy;
 }
-static void imaging_changed(dg_runtime_t *d, dg_image_entry_t *p) {
+void dg_imaging_changed(dg_runtime_t *d, dg_image_entry_t *p) {
   free(p->matte); p->matte = NULL;
   p->changed = true;
   if (p->owner) d = p->owner;
@@ -274,19 +268,167 @@ static void imaging_put(dg_image_entry_t *p, int x, int y, uint32_t pixel) {
   if (x >= 0 && y >= 0 && (unsigned)x < p->image.width && (unsigned)y < p->image.height)
     p->image.pixels[(size_t)y * p->image.width + (unsigned)x] = imaging_quantize(&p->image, pixel);
 }
-#include "vector.inc"
-static bool imaging_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
+// Live straight vector polygons use retained source style, not recolored or
+// stretched raster artwork. Bezier/gradient descriptors remain explicit errors
+// when an authored script attempts to edit them.
+static bool imaging_vector_get(dg_runtime_t *d, uint32_t member, lv_t *out) {
+  const dg_member_t *m = dg_member(d, member);
+  if (!m || m->source_xtra != 2) return false;
+  dg_image_entry_t *live = dg_imaging_member(d, member);
+  const dg_vector_shape_t *v = m->vector_shape;
+  const double *points = live && live->vertices ? live->vertices : v ? v->vertices : NULL;
+  unsigned count = live && live->vertices ? live->vertex_count : v ? v->vertex_count : 0;
+  if (!points) { lv_fail(d->values, "vector vertexList requires retained straight-polygon metadata"); return true; }
+  lv_t vertices[1024];
+  for (unsigned i = 0; i < count; i++) {
+    lv_t pair[] = {lv_symbol(d->values, "vertex"), lv_point(d->values, points[i*2], points[i*2+1])};
+    vertices[i] = lv_list(d->values, 2, pair, true);
+  }
+  *out = lv_list(d->values, count, vertices, false);
+  return true;
+}
+static bool imaging_polygon_inside(const double *points, unsigned count, double x, double y) {
+  bool inside = false;
+  for (unsigned i = 0, j = count - 1; i < count; j = i++) {
+    double xi = points[i*2], yi = points[i*2+1], xj = points[j*2], yj = points[j*2+1];
+    if ((yi > y) != (yj > y) && x < xi + (y-yi) * (xj-xi) / (yj-yi)) inside = !inside;
+  }
+  return inside;
+}
+static bool imaging_polygon_stroke(const double *points, unsigned count, bool closed,
+                                    double radius, double x, double y) {
+  if (radius <= 0) return false;
+  for (unsigned i = 0; i < count - (closed ? 0 : 1); i++) {
+    unsigned j = (i + 1) % count;
+    double ax = points[i*2], ay = points[i*2+1], dx = points[j*2]-ax, dy = points[j*2+1]-ay;
+    double length = dx*dx + dy*dy;
+    double along = length ? ((x-ax)*dx + (y-ay)*dy) / length : 0;
+    if (along < 0) along = 0;
+    if (along > 1) along = 1;
+    double ex = x-ax-along*dx, ey = y-ay-along*dy;
+    if (ex*ex + ey*ey <= radius*radius) return true;
+  }
+  return false;
+}
+static bool imaging_vector_render(dg_runtime_t *d,uint32_t member,double *points,
+ unsigned count,uint32_t stroke_rgb,uint32_t fill_rgb) {
+  const dg_vector_shape_t *v=dg_member(d,member)->vector_shape;
+  double l=points[0],r=l,t=points[1],b=t;
+  for(unsigned i=1;i<count;i++){l=fmin(l,points[i*2]);r=fmax(r,points[i*2]);t=fmin(t,points[i*2+1]);b=fmax(b,points[i*2+1]);}
+  // Original8.5.1r104 reserves a full stroke width of exterior padding,
+  // although the centered stroke itself extends by half that width.
+  double pad = v->stroke_width;
+  int left = (int)floor(l-pad), top = (int)floor(t-pad);
+  int right = (int)ceil(r+pad), bottom = (int)ceil(b+pad);
+  if ((uint64_t)(right-left) * (unsigned)(bottom-top) * 4 +
+      imaging_bytes(d) + (size_t)count * 2 * sizeof(*points) > 64u * 1024u * 1024u) {
+    free(points); lv_fail(d->values, "vector image memory budget exhausted"); return true;
+  }
+  dg_image_entry_t *p = dg_imaging_new(d, right-left, bottom-top, 32);
+  if (!p) { free(points); return true; }
+  p->image.use_alpha = true;
+  p->image.reg_x = (right-left)/2; p->image.reg_y = (bottom-top)/2;
+  p->vertices = points; p->vertex_count = count;
+  p->vector_stroke=stroke_rgb;p->vector_fill=fill_rgb;p->vector_colored=true;
+  uint32_t fill = imaging_rgb(d, lv_make(LV_COLOR, fill_rgb));
+  uint32_t stroke = imaging_rgb(d, lv_make(LV_COLOR, stroke_rgb));
+  // Four subpixels in each dimension preserve edge coverage for extractAlpha
+  // and the subsequent copyPixels/setAlpha chain used by imaging puzzles.
+  for (unsigned y = 0; y < p->image.height; y++) for (unsigned x = 0; x < p->image.width; x++) {
+    unsigned sums[4] = {0};
+    for (unsigned sy = 0; sy < 4; sy++) for (unsigned sx = 0; sx < 4; sx++) {
+      double px = (double)left+x+(sx+.5)/4, py = (double)top+y+(sy+.5)/4;
+      bool edge = imaging_polygon_stroke(points,count,v->closed,v->stroke_width/2,px,py);
+      bool inside = v->filled && imaging_polygon_inside(points,count,px,py);
+      if (!edge && !inside) continue;
+      uint32_t pixel = edge ? stroke : fill;
+      sums[3]++;
+      for (unsigned k = 0; k < 3; k++) sums[k] += (pixel >> (k*8)) & 255u;
+    }
+    uint32_t pixel = 0xffffffu;
+    if (sums[3]) {
+      pixel = ((sums[3]*255+8)/16) << 24;
+      for (unsigned k = 0; k < 3; k++) pixel |= ((sums[k]+sums[3]/2)/sums[3]) << (k*8);
+    }
+    p->image.pixels[(size_t)y*p->image.width+x] = pixel;
+  }
+  dg_image_entry_t *old = dg_imaging_member(d, member);
+  if (old) old->member = 0;
+  p->member = member;
+  dg_imaging_changed(d,p);
+  return true;
+}
+static bool imaging_vector_set(dg_runtime_t *d, uint32_t member, lv_t value) {
+  const dg_member_t *m = dg_member(d, member);
+  if (!m || m->source_xtra != 2) { lv_fail(d->values, "vertexList requires a vector shape member"); return true; }
+  const dg_vector_shape_t *v = m->vector_shape;
+  if (!v) { lv_fail(d->values, "vector vertexList edit requires retained straight-polygon metadata"); return true; }
+  unsigned count = lv_count(d->values, value);
+  if (lv_type(value) != LV_LIST || count < 2 || count > 1024) {
+    lv_fail(d->values, "invalid vector vertexList"); return true;
+  }
+  double *points = malloc((size_t)count * 2 * sizeof(*points));
+  if (!points) { lv_fail(d->values, "vector vertex allocation failed"); return true; }
+  for (unsigned i = 0; i < count; i++) {
+    lv_t vertex = lv_at(d->values, value, i+1);
+    lv_t point = imaging_option(d, vertex, "vertex");
+    if (lv_type(vertex) != LV_PROPLIST || lv_count(d->values, vertex) != 1 ||
+        lv_type(point) != LV_LIST || lv_count(d->values, point) != 2) {
+      free(points); lv_fail(d->values, "vector vertexList supports straight vertex points without curve handles"); return true;
+    }
+    double x = lv_number(d->values, lv_at(d->values, point, 1));
+    double y = lv_number(d->values, lv_at(d->values, point, 2));
+    if (!isfinite(x) || !isfinite(y) || fabs(x) > 65535 || fabs(y) > 65535) {
+      free(points); lv_fail(d->values, "invalid vector vertex coordinate"); return true;
+    }
+    points[i*2] = x; points[i*2+1] = y;
+  }
+  dg_image_entry_t *old=dg_imaging_member(d,member);
+  return imaging_vector_render(d,member,points,count,
+    old&&old->vector_colored?old->vector_stroke:v->stroke,
+    old&&old->vector_colored?old->vector_fill:v->fill);
+}
+
+static bool imaging_vector_color_get(dg_runtime_t *d,uint32_t member,unsigned property,lv_t *out) {
+  if(property!=LN_STROKECOLOR&&property!=LN_FILLCOLOR)return false;
+  const dg_member_t *m=dg_member(d,member);if(!m||m->source_xtra!=2)return false;
+  if(!m->vector_shape){lv_fail(d->values,"vector color query requires retained editable descriptor");return true;}
+  dg_image_entry_t *old=dg_imaging_member(d,member);
+  uint32_t rgb=property==LN_STROKECOLOR?
+    (old&&old->vector_colored?old->vector_stroke:m->vector_shape->stroke):
+    (old&&old->vector_colored?old->vector_fill:m->vector_shape->fill);
+  *out=lv_make(LV_COLOR,rgb);return true;
+}
+static bool imaging_vector_color_set(dg_runtime_t *d,uint32_t member,unsigned property,lv_t value) {
+  lv_t previous;if(!imaging_vector_color_get(d,member,property,&previous))return false;
+  if(d->values->failed)return true;
+  uint32_t pixel=imaging_rgb(d,value);
+  uint32_t rgb=((pixel&255)<<16)|(pixel&0xff00)|((pixel>>16)&255);
+  if(rgb==(uint32_t)lv_integer(d->values,previous))return true;
+  const dg_vector_shape_t *v=dg_member(d,member)->vector_shape;
+  dg_image_entry_t *old=dg_imaging_member(d,member);
+  unsigned count=old&&old->vertices?old->vertex_count:v->vertex_count;
+  const double *source=old&&old->vertices?old->vertices:v->vertices;
+  double *points=malloc((size_t)count*2*sizeof(*points));
+  if(!points){lv_fail(d->values,"vector color geometry allocation failed");return true;}
+  memcpy(points,source,(size_t)count*2*sizeof(*points));
+  uint32_t stroke=old&&old->vector_colored?old->vector_stroke:v->stroke;
+  uint32_t fill=old&&old->vector_colored?old->vector_fill:v->fill;
+  if(property==LN_STROKECOLOR)stroke=rgb;else fill=rgb;
+  return imaging_vector_render(d,member,points,count,stroke,fill);
+}
+bool dg_imaging_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
   unsigned ln = lv_name_id(d->values, name);
   if(lv_type(owner)==LV_MEMBER&&imaging_vector_color_get(d,(uint32_t)lv_id(owner),ln,out))return true;
   if (lv_type(owner) == LV_MEMBER && ln == LN_VERTEXLIST)
     return imaging_vector_get(d, (uint32_t)lv_id(owner), out);
   if (lv_type(owner) == LV_MEMBER && (ln == LN_IMAGE || ln == LN_PICTURE)) {
-    *out = imaging_value(imaging_read(d, (uint32_t)lv_id(owner))); return true;
+    *out = imaging_value(dg_imaging_read(d, (uint32_t)lv_id(owner))); return true;
   }
   dg_image_entry_t *p = NULL;
   if (lv_type(owner) == LV_IMAGE) p = imaging_resolve(d, owner);
   else if (lv_type(owner) == LV_MEMBER) {
-    p = imaging_member(d, (uint32_t)lv_id(owner));
+    p = dg_imaging_member(d, (uint32_t)lv_id(owner));
     if (!p || !p->changed) return false;
   } else return false;
   if (!p) return true;
@@ -295,41 +437,41 @@ static bool imaging_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out
   else if (ln == LN_HEIGHT) *out = lv_num((int32_t)p->image.height);
   else if (ln == LN_REGPOINT) *out = lv_point(d->values, p->image.reg_x, p->image.reg_y);
   else if (ln == LN_USEALPHA) *out = lv_num(p->image.use_alpha);
-  else if (eq(name, "depth") || eq(name, "bitdepth")) *out = lv_num((int32_t)p->image.depth);
-  else if (eq(name, "alphadepth")) *out = lv_num(p->image.use_alpha ? 8 : 0);
-  else if (eq(name, "palette")) *out = lv_symbol(d->values, p->image.grayscale ? "grayscale" : "systemwin");
+  else if (dg_eq(name, "depth") || dg_eq(name, "bitdepth")) *out = lv_num((int32_t)p->image.depth);
+  else if (dg_eq(name, "alphadepth")) *out = lv_num(p->image.use_alpha ? 8 : 0);
+  else if (dg_eq(name, "palette")) *out = lv_symbol(d->values, p->image.grayscale ? "grayscale" : "systemwin");
   else return false;
   return true;
 }
-static bool imaging_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value) {
+bool dg_imaging_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value) {
   unsigned ln = lv_name_id(d->values, name);
   if(lv_type(owner)==LV_MEMBER&&imaging_vector_color_set(d,(uint32_t)lv_id(owner),ln,value))return true;
   if (ln == LN_VERTEXLIST && lv_type(owner) == LV_MEMBER)
     return imaging_vector_set(d, (uint32_t)lv_id(owner), value);
   if (ln == LN_REGPOINT && lv_type(owner) == LV_MEMBER) {
-    dg_image_entry_t *p = imaging_read(d, (uint32_t)lv_id(owner));
+    dg_image_entry_t *p = dg_imaging_read(d, (uint32_t)lv_id(owner));
     if (p && lv_type(value) == LV_LIST && lv_count(d->values, value) == 2) {
       p->image.reg_x = lv_integer(d->values, lv_at(d->values, value, 1));
       p->image.reg_y = lv_integer(d->values, lv_at(d->values, value, 2));
-      imaging_changed(d, p);
+      dg_imaging_changed(d, p);
     } else if (p) lv_fail(d->values, "invalid member registration point");
     return true;
   }
   if (ln == LN_USEALPHA && (lv_type(owner) == LV_MEMBER || lv_type(owner) == LV_IMAGE)) {
     dg_image_entry_t *p = imaging_resolve(d, owner);
-    if (p) { p->image.use_alpha = lv_integer(d->values, value) != 0; imaging_changed(d, p); }
+    if (p) { p->image.use_alpha = lv_integer(d->values, value) != 0; dg_imaging_changed(d, p); }
     return true;
   }
   if (lv_type(owner) != LV_MEMBER || (ln != LN_IMAGE && ln != LN_PICTURE)) return false;
   dg_image_entry_t *source = imaging_resolve(d, value);
   if (!source) return true;
   uint32_t member = (uint32_t)lv_id(owner);
-  if (source->owner == d && source->member == member) { imaging_changed(d, source); return true; }
-  dg_image_entry_t *p = imaging_copy(d, source, 0, 0, (int)source->image.width, (int)source->image.height);
+  if (source->owner == d && source->member == member) { dg_imaging_changed(d, source); return true; }
+  dg_image_entry_t *p = dg_imaging_copy(d, source, 0, 0, (int)source->image.width, (int)source->image.height);
   if (!p) return true;
-  dg_image_entry_t *old = imaging_member(d, member);
+  dg_image_entry_t *old = dg_imaging_member(d, member);
   if (old) old->member = 0;
-  p->member = member; imaging_changed(d, p);
+  p->member = member; dg_imaging_changed(d, p);
   return true;
 }
 static bool imaging_shape(dg_runtime_t *d, dg_image_entry_t *p, bool filled,
@@ -356,8 +498,8 @@ static bool imaging_shape(dg_runtime_t *d, dg_image_entry_t *p, bool filled,
   if (!color) color = lv_make(LV_COLOR, 0);
   lv_t shape_value = imaging_option(d, options, "shapetype");
   const char *shape = shape_value ? lv_cstr(r, shape_value) : filled ? "rect" : "line";
-  bool line = eq(shape, "line"), oval = eq(shape, "oval"), rounded = eq(shape, "roundrect");
-  if (!line && !oval && !rounded && !eq(shape, "rect")) {
+  bool line = dg_eq(shape, "line"), oval = dg_eq(shape, "oval"), rounded = dg_eq(shape, "roundrect");
+  if (!line && !oval && !rounded && !dg_eq(shape, "rect")) {
     lv_fail(r, "unsupported image shape"); return true;
   }
   lv_t size_value = imaging_option(d, options, "linesize");
@@ -404,15 +546,15 @@ static bool imaging_shape(dg_runtime_t *d, dg_image_entry_t *p, bool filled,
     } else if (!filled) include = x < l + size || x >= rr - size || y < t + size || y >= bb - size;
     if (include) imaging_put(p, x, y, pixel);
   }
-  imaging_changed(d, p); return true;
+  dg_imaging_changed(d, p); return true;
 }
 static unsigned imaging_ink(dg_runtime_t *d, lv_t value) {
   if (!value || lv_type(value) == LV_NUMBER) return value ? (unsigned)lv_integer(d->values, value) : 0;
   static const char *const names[] = {"copy", "transparent", "reverse", "ghost", "notcopy", "nottransparent", "notreverse", "notghost", "matte", "mask"};
   const char *name = lv_cstr(d->values, value);
-  for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++) if (eq(name, names[i])) return i;
+  for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++) if (dg_eq(name, names[i])) return i;
   static const char *const modern[] = {"blend", "addpin", "add", "subtractpin", "backgroundtransparent", "light", "subtract", "dark", "lighten", "darken", "blendtransparent"};
-  for (unsigned i = 0; i < sizeof(modern) / sizeof(modern[0]); i++) if (eq(name, modern[i])) return i + 32;
+  for (unsigned i = 0; i < sizeof(modern) / sizeof(modern[0]); i++) if (dg_eq(name, modern[i])) return i + 32;
   lv_fail(d->values, "unsupported image ink"); return 255;
 }
 static uint32_t imaging_over(uint32_t source, uint32_t destination, unsigned alpha,
@@ -528,15 +670,15 @@ static bool imaging_pixels(dg_runtime_t *d, dg_image_entry_t *dest, unsigned arg
     dest->image.pixels[at] = imaging_quantize(&dest->image,
         imaging_over(pixel, old, coverage, dest->image.use_alpha ? old >> 24 : 255, operation));
   }
-  free(scratch); imaging_changed(d, dest); return true;
+  free(scratch); dg_imaging_changed(d, dest); return true;
 }
-static bool imaging_call(dg_runtime_t *d, const char *name, unsigned argc,
+bool dg_imaging_call(dg_runtime_t *d, const char *name, unsigned argc,
                           const lv_t *a, lv_t *out) {
   lv_runtime_t *r = d->values;
   unsigned ln = lv_name_id(r, name);
   if (ln == LN_IMAGE && argc >= 2 && argc <= 5 && lv_type(a[0]) != LV_IMAGE && lv_type(a[0]) != LV_MEMBER) {
     unsigned depth = argc >= 3 ? (unsigned)lv_integer(r, a[2]) : 32;
-    dg_image_entry_t *p = imaging_new(d, lv_integer(r, a[0]), lv_integer(r, a[1]), depth);
+    dg_image_entry_t *p = dg_imaging_new(d, lv_integer(r, a[0]), lv_integer(r, a[1]), depth);
     if (p) {
       if (argc >= 4 && lv_type(a[3]) == LV_NUMBER && depth == 32) {
         int alpha = lv_integer(r, a[3]);
@@ -544,12 +686,12 @@ static bool imaging_call(dg_runtime_t *d, const char *name, unsigned argc,
         p->image.use_alpha = alpha == 8;
       }
       lv_t palette = argc >= 5 ? a[4] : argc >= 4 ? a[3] : 0;
-      p->image.grayscale = lv_type(palette) == LV_SYMBOL && eq(lv_cstr(r, palette), "grayscale");
+      p->image.grayscale = lv_type(palette) == LV_SYMBOL && dg_eq(lv_cstr(r, palette), "grayscale");
     }
     *out = imaging_value(p); return true;
   }
   if (!argc || lv_type(a[0]) != LV_IMAGE) return false;
-  bool mask_op = eq(name, "createmask"), matte_op = eq(name, "creatematte");
+  bool mask_op = dg_eq(name, "createmask"), matte_op = dg_eq(name, "creatematte");
   if (ln != LN_DUPLICATE && ln != LN_CROP && ln != LN_GETPIXEL && ln != LN_SETPIXEL &&
       ln != LN_FILL && ln != LN_DRAW && ln != LN_COPYPIXELS && ln != LN_SETALPHA &&
       ln != LN_EXTRACTALPHA && !mask_op && !matte_op) return false;
@@ -568,7 +710,7 @@ static bool imaging_call(dg_runtime_t *d, const char *name, unsigned argc,
         }
       } else { lv_fail(r, "invalid image crop points"); return true; }
     }
-    *out = imaging_value(imaging_copy(d, p, box[0], box[1], box[2], box[3])); return true;
+    *out = imaging_value(dg_imaging_copy(d, p, box[0], box[1], box[2], box[3])); return true;
   }
   if (ln == LN_GETPIXEL || ln == LN_SETPIXEL) {
     bool set = ln == LN_SETPIXEL;
@@ -580,12 +722,12 @@ static bool imaging_call(dg_runtime_t *d, const char *name, unsigned argc,
     if ((set && argc != used + 1) || (!set && argc != used && argc != used + 1)) {
       lv_fail(r, "invalid image pixel arguments"); return true;
     }
-    if (set) { imaging_put(p, x, y, imaging_rgb(d, a[used])); imaging_changed(d, p); }
+    if (set) { imaging_put(p, x, y, imaging_rgb(d, a[used])); dg_imaging_changed(d, p); }
     else {
       if (x < 0 || y < 0 || (unsigned)x >= p->image.width || (unsigned)y >= p->image.height) { *out = 0; return true; }
       uint32_t pixel = p->image.pixels[(size_t)y * p->image.width + (unsigned)x];
       uint32_t rgb = (pixel & 255u) << 16 | (pixel & 0xff00u) | (pixel >> 16 & 255u);
-      if (argc > used && eq(lv_cstr(r, a[used]), "integer")) {
+      if (argc > used && dg_eq(lv_cstr(r, a[used]), "integer")) {
         if (p->image.depth <= 8 && p->image.grayscale) rgb = 255 - imaging_gray(pixel);
         else if (p->image.depth == 1) rgb = imaging_gray(pixel) < 128;
         else if (p->image.depth == 32) rgb |= (255 - (pixel >> 24)) << 24;
@@ -596,7 +738,7 @@ static bool imaging_call(dg_runtime_t *d, const char *name, unsigned argc,
   }
   if ((ln == LN_EXTRACTALPHA && argc == 1) || mask_op || matte_op) {
     if ((ln == LN_EXTRACTALPHA && p->image.depth != 32) || argc > 2) { *out = 0; return true; }
-    dg_image_entry_t *alpha = imaging_new(d, (int)p->image.width, (int)p->image.height, 8);
+    dg_image_entry_t *alpha = dg_imaging_new(d, (int)p->image.width, (int)p->image.height, 8);
     if (!alpha) return true;
     alpha->image.grayscale = true;
     unsigned threshold = argc == 2 ? (unsigned)lv_integer(r, a[1]) : 0;
@@ -627,9 +769,197 @@ static bool imaging_call(dg_runtime_t *d, const char *name, unsigned argc,
       unsigned coverage = alpha ? 255 - imaging_gray(alpha->image.pixels[i]) : (unsigned)scalar;
       p->image.pixels[i] = (p->image.pixels[i] & 0xffffffu) | coverage << 24;
     }
-    imaging_changed(d, p); return true;
+    dg_imaging_changed(d, p); return true;
   }
   if (ln == LN_FILL || ln == LN_DRAW) return imaging_shape(d, p, ln == LN_FILL, argc, a);
   if (ln == LN_COPYPIXELS) return imaging_pixels(d, p, argc, a);
   lv_fail(r, "invalid image operation arguments"); return true;
+}
+
+
+static unsigned img_u16(const unsigned char *p) { return (unsigned)p[0] << 8 | p[1]; }
+static void img_put16(unsigned char *p, unsigned n) { p[0] = (unsigned char)(n >> 8); p[1] = (unsigned char)n; }
+// Mutable bitmap casts use native, bounded records, never serialized pointers
+// or executable Director cast bytes. Text-only archives retain D6TF version1.
+unsigned dg_cast_images_count(dg_runtime_t *d, const dg_cast_t *cast) {
+  unsigned count = 0;
+  for (dg_image_entry_t *p = imaging_store(d) ? imaging_store(d)->head : NULL;
+       p; p = p->next)
+    if (p->owner == d && p->member && p->changed &&
+        DG_ID_FILE(p->member) == cast->file &&
+        DG_ID_CAST(p->member) == cast->cast) {
+      const dg_member_t *m = dg_member(d, p->member);
+      if (m && m->type == 1)
+        count++;
+    }
+  return count;
+}
+void dg_cast_images_erase(dg_runtime_t *d, uint32_t member) {
+  dg_image_entry_t *p = dg_imaging_member(d, member);
+  if (p)
+    p->member = 0;
+}
+bool dg_cast_images_write(dg_runtime_t *d, const dg_cast_t *cast,
+                              uint8_t *data, unsigned capacity,
+                              unsigned *offset) {
+  unsigned count = dg_cast_images_count(d, cast), at = *offset;
+  if (!count)
+    return true;
+  if (count > 32 || at > capacity || capacity - at < 8)
+    return false;
+  memcpy(data + at, "D8IM\1\0", 6);
+  img_put16(data + at + 6, count);
+  at += 8;
+  for (dg_image_entry_t *p = imaging_store(d)->head; p; p = p->next) {
+    if (p->owner != d || !p->member || !p->changed ||
+        DG_ID_FILE(p->member) != cast->file ||
+        DG_ID_CAST(p->member) != cast->cast)
+      continue;
+    const dg_member_t *m = dg_member(d, p->member);
+    if (!m || m->type != 1)
+      continue;
+    const dg_pixel_image_t *im = &p->image;
+    unsigned n = m ? (unsigned)strlen(m->name) : 0;
+    uint64_t bytes = (uint64_t)im->width * im->height * 4u;
+    if (!m || m->type != 1 || n > 63 || !im->width || !im->height ||
+        im->width > 4096 || im->height > 4096 || bytes > 32u * 1024u * 1024u ||
+        at > capacity || 16u + n + bytes > capacity - at)
+      return false;
+    img_put16(data + at, m->number);
+    img_put16(data + at + 2, im->width);
+    img_put16(data + at + 4, im->height);
+    img_put16(data + at + 6, n);
+    img_put16(data + at + 8, (uint16_t)im->reg_x);
+    img_put16(data + at + 10, (uint16_t)im->reg_y);
+    img_put16(data + at + 12,
+             (im->use_alpha ? 1u : 0u) | (im->grayscale ? 2u : 0u));
+    img_put16(data + at + 14, im->depth);
+    at += 16;
+    memcpy(data + at, m->name, n);
+    at += n;
+    for (uint64_t i = 0; i < bytes / 4; i++) {
+      uint32_t pixel = im->pixels[i];
+      for (unsigned c = 0; c < 4; c++)
+        data[at++] = (uint8_t)(pixel >> (24 - 8 * c));
+    }
+  }
+  *offset = at;
+  return true;
+}
+bool dg_cast_images_restore(dg_runtime_t *d, const dg_cast_t *cast,
+                                const uint8_t *data, unsigned length,
+                                unsigned at, unsigned reserved, bool apply) {
+  if (at > length || length - at < 8 || memcmp(data + at, "D8IM\1\0", 6))
+    return false;
+  unsigned count = img_u16(data + at + 6);
+  at += 8;
+  if (count > 32)
+    return false;
+  unsigned numbers[32], name_at[32], names[32], new_members = 0;
+  uint64_t bytes = 0;
+  for (unsigned i = 0; i < count; i++) {
+    if (at > length || length - at < 16)
+      return false;
+    unsigned number = img_u16(data + at), width = img_u16(data + at + 2),
+             height = img_u16(data + at + 4), n = img_u16(data + at + 6);
+    int reg_x = (int16_t)img_u16(data + at + 8),
+        reg_y = (int16_t)img_u16(data + at + 10);
+    unsigned flags = img_u16(data + at + 12), depth = img_u16(data + at + 14);
+    at += 16;
+    uint64_t pixels = (uint64_t)width * height, body = n + pixels * 4u;
+    if (!number || !width || !height || width > 4096 || height > 4096 ||
+        n > 63 || flags > 3 ||
+        (depth != 1 && depth != 2 && depth != 4 && depth != 8 && depth != 16 &&
+         depth != 32) ||
+        pixels * 4 > 32u * 1024u * 1024u || body > length - at ||
+        memchr(data + at, 0, n))
+      return false;
+    unsigned field_at = 8;
+    for (unsigned f = 0; f < img_u16(data + 6); f++) {
+      unsigned field_number = img_u16(data + field_at),
+               field_name = img_u16(data + field_at + 4),
+               field_size = img_u16(data + field_at + 6);
+      if (field_number == number ||
+          (n && field_name == n && !memcmp(data + field_at + 8, data + at, n)))
+        return false;
+      field_at += 8 + field_name + field_size;
+    }
+    for (unsigned j = 0; j < i; j++)
+      if (numbers[j] == number ||
+          (n && names[j] == n && !memcmp(data + name_at[j], data + at, n)))
+        return false;
+    numbers[i] = number;
+    name_at[i] = at;
+    names[i] = n;
+    uint32_t id = DG_ID(cast->file, cast->cast, number);
+    const dg_member_t *existing = dg_member(d, id);
+    if (existing && existing->type != 0 && existing->type != 1)
+      return false;
+    bool dynamic = false;
+    for (unsigned j = 0; j < d->dynamic_count; j++)
+      dynamic |= d->dynamic_members[j].member.id == id;
+    new_members += !dynamic;
+    bytes += pixels * 4;
+    if (bytes > 64u * 1024u * 1024u)
+      return false;
+    if (apply) {
+      dg_member_t *m = NULL;
+      unsigned slot = 32;
+      for (unsigned j = 0; j < d->dynamic_count; j++)
+        if (d->dynamic_members[j].member.id == id) {
+          slot = j;
+          break;
+        }
+      if (slot == 32) {
+        for (unsigned j = 0; j < d->dynamic_count; j++)
+          if (!d->dynamic_members[j].member.type) {
+            slot = j;
+            break;
+          }
+      }
+      if (slot == 32) {
+        if (d->dynamic_count == 32)
+          return false;
+        slot = d->dynamic_count++;
+      }
+      m = &d->dynamic_members[slot].member;
+      *m = (dg_member_t){.id = id,
+                         .number = number,
+                         .cast = cast->cast,
+                         .type = 1,
+                         .name = d->dynamic_members[slot].name,
+                         .text = "",
+                         .asset = "",
+                         .width = (uint16_t)width,
+                         .height = (uint16_t)height,
+                         .reg_x = (int16_t)reg_x,
+                         .reg_y = (int16_t)reg_y};
+      memcpy(d->dynamic_members[slot].name, data + at, n);
+      d->dynamic_members[slot].name[n] = 0;
+      dg_image_entry_t *old = dg_imaging_member(d, id);
+      if (old)
+        old->member = 0;
+      dg_image_entry_t *image = dg_imaging_new(d, (int)width, (int)height, depth);
+      if (!image)
+        return false;
+      unsigned pos = at + n;
+      for (uint64_t p = 0; p < pixels; p++) {
+        uint32_t pixel = 0;
+        for (unsigned c = 0; c < 4; c++)
+          pixel = pixel << 8 | data[pos++];
+        image->image.pixels[p] = pixel;
+      }
+      image->member = id;
+      image->image.reg_x = reg_x;
+      image->image.reg_y = reg_y;
+      image->image.use_alpha = flags & 1;
+      image->image.grayscale = flags & 2;
+      dg_imaging_changed(d, image);
+    }
+    at += (unsigned)body;
+  }
+  unsigned free_slots = 32 - d->dynamic_count;
+  for (unsigned i = 0; i < d->dynamic_count; i++)
+    free_slots += !d->dynamic_members[i].member.type;
+  return at == length && (apply || (new_members + reserved <= free_slots));
 }
