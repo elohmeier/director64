@@ -467,7 +467,7 @@ pub fn audit(model: &Value, target: Target, selected: Option<Profile>) -> Result
         }
     }
     Ok(
-        json!({"target":target.name(),"director_versions":versions,"runtime_family":profile.version / 100,
+        json!({"target":target.name(),"director_versions":versions,"runtime_family":if profile.version == 850 { 10 } else { profile.version / 100 },
         "movies":movies.len(),"problems":model.get("problems").cloned().unwrap_or(json!([])),
         "findings":findings,"unresolved_member_records":unresolved,"approximation_counts":approximations,
         "conversion_losses":losses,"ignored_palette_commands":ignored_palettes,"palette_transitions":palette_fades,"source_pattern_problems":pattern_problems,

@@ -6,12 +6,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define DG_PACKAGE_FORMAT 9
+#define DG_PACKAGE_FORMAT 10
 #define DG_PACKAGE_ABI_BYTES 16
 
 typedef struct {
   uint8_t *bytes; // the package's own copy; strings and code point into it
   size_t length;
+  dg_profile_t profile;
   const dg_movie_t **registry;
   unsigned movie_count;
   // Each movie's name and double pool lengths, two per registry entry: the

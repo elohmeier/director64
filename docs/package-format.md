@@ -1,10 +1,10 @@
-# Game package format (D64P, version 9)
+# Game package format (D64P, version 10)
 
 `game.d64p` holds everything a converted game needs besides the runtime:
 each movie's handler bytecode and name pools, the symbol table, global
 slots, and each movie's scene tables (casts, members, score, labels,
-palette). The web and Android players load the same file, so one runtime
-build serves every game of its Director family.
+palette). The web and Android players load the same file on one universal
+runtime build.
 
 `compiler/src/package.rs` writes it; `runtime/package/package.c` validates
 and loads it into the structures of `runtime/lingo/lingo_runtime.h` and
@@ -17,17 +17,18 @@ is a serialized C structure or pointer.
 | Offset | Size | Field |
 | --- | --- | --- |
 | 0 | 4 | Magic `D64P` |
-| 4 | 2 | Format version, 9 |
-| 6 | 2 | Director version the tables are laid out for: the port's (500, 600, 700, 800, 1000; a Director 8.5 port is laid out as 1000) |
+| 4 | 2 | Format version, 10 |
+| 6 | 2 | Director version: 500, 600, 700, 800, 850, or 1000 |
 | 8 | 2 | Profile flags; bit 0 is extended D6; bit 1 selects the full engine member layout |
 | 10 | 2 | Section count |
 | 12 | 16 | ABI digest: the first 16 bytes of SHA-256 over `runtime/lingo/names.txt` followed by `runtime/lingo/lingo_bytecode.h` |
 | 28 | 4 | Reserved, zero |
 | 32 | 12 × n | Section table: tag (four ASCII bytes), offset, length (u32 each) |
 
-A runtime is built for one family (`runtime/lingo/family.h`) and refuses a
-package laid out for another or with a different ABI digest: name ids and
-opcodes are positions in those two files.
+The loader accepts any supported Director version/flag combination and populates
+`dg_package_t.profile` so one runtime build executes every Director family.
+Packages with an unknown version, unknown flag bits, or a mismatched ABI digest
+are rejected.
 
 The full engine flag requires the extended flag. It enables rich member tails
 (video, live film channels and Flash tables) on Director 6–8 without changing

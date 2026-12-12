@@ -3995,31 +3995,26 @@ static bool native_property_set(lv_runtime_t *r,lv_t owner,const char *name,lv_t
 #endif
 }
 #endif
-void dg_init(dg_runtime_t *d, lv_runtime_t *r, dg_platform_t platform,
-             void *context, const char *const *names, unsigned count,
-             uint32_t seed) {
+void dg_init_profile(dg_runtime_t *d, lv_runtime_t *r, dg_profile_t profile,
+                     dg_platform_t platform, void *context,
+                     const char *const *names, unsigned count,
+                     uint32_t seed) {
   memset(d, 0, sizeof(*d));
   d->values = r;
+  d->profile = profile;
   d->platform = platform;
   d->context = context;
   d->mouse_x = 320;
   d->mouse_y = 240;
   d->sound_level = 7;
-#if DG_D10
-  d->idle_handler_period = DG_D7_UP ? 1 : 0;
-#endif
-#if DG_MODERN
-  d->color_depth = 32;
+  d->idle_handler_period = dg_p_d7_up(&profile) ? 1 : 0;
+  d->color_depth = dg_p_modern(&profile) ? 32 : 8;
   for (unsigned ch = 0; ch < DG_SOUND_CHANNELS; ch++)
     d->channel_volume[ch] = 255;
-#else
-  d->color_depth = 8;
-#endif
-#ifdef DIRECTOR64_COLOR_DEPTH
-  d->color_depth = DIRECTOR64_COLOR_DEPTH;
-#endif
+  if (profile.color_depth)
+    d->color_depth = profile.color_depth;
   d->float_precision = 4;
-  lv_init(r,
+  lv_init_profile(r, profile,
           (lv_services_t){
               .get = get,
               .set = set,
@@ -4045,6 +4040,14 @@ void dg_init(dg_runtime_t *d, lv_runtime_t *r, dg_platform_t platform,
 #if DG_D5
   r->roots[DG_BEHAVIOR_ROOT+DG_SPRITES] = lv_list(r, 0, NULL, false);
 #endif
+}
+void dg_set_profile(dg_runtime_t *d, dg_profile_t profile) {
+  d->profile = profile;
+  if (d->values)
+    lv_set_profile(d->values, profile);
+  d->idle_handler_period = dg_p_d7_up(&profile) ? 1 : 0;
+  d->color_depth = profile.color_depth ? profile.color_depth
+                                       : (dg_p_modern(&profile) ? 32 : 8);
 }
 static void reset_score(dg_runtime_t *d) {
   memset(d->score, 0, sizeof(d->score));

@@ -2,7 +2,6 @@
 #define DIRECTOR64_FLASH_AUDIO_H
 #include "flash_runtime.h"
 #include <math.h>
-#if DG_D10
 // SOUNDENVELOPE positions use 44,100-Hz samples even when the sound has a
 // different rate (Adobe SWF19, p181). Mono averages the two authored levels.
 static inline void dg_flash_envelope(const dg_flash_sound_event_t *event,
@@ -68,5 +67,4 @@ static inline bool dg_flash_audio_collect(dg_runtime_t *d,dg_flash_audio_t *out,
   }
   return true;
 }
-#endif
 #endif

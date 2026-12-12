@@ -301,9 +301,9 @@ static bool load_handlers(loader_t *l, lv_movie_t *code, unsigned globals, unsig
   return !r->failed;
 }
 
-#if DG_MODERN
 static bool load_styles(loader_t *l, dg_text_style_t **out, unsigned *count_out) {
   reader_t *r = l->reader;
+  const dg_profile_t *prof = &l->package->profile;
   unsigned n = u16(r);
   if (!need(r, (size_t)n * 17))
     return false;
@@ -319,27 +319,27 @@ static bool load_styles(loader_t *l, dg_text_style_t **out, unsigned *count_out)
     s->leading = (int16_t)u16(r);
     s->line_height = (int16_t)u16(r);
     s->color = u32(r);
-#if DG_EXTENDED
-    unsigned advances = u16(r);
-    if (advances != 0xFFFF) {
-      if (!need(r, advances))
-        return false;
-      uint8_t *a = allocate(l, advances, 1);
-      if (a && advances)
-        memcpy(a, r->data + r->at, advances);
-      r->at += advances;
-      s->advances = a;
-      s->advance_count = advances;
-      s->kerning_count = u32(r);
-      unsigned values = count(r, 2, UINT16_MAX * 3u, "kerning value");
-      if (!r->failed && values < (size_t)s->kerning_count * 3)
-        return fail(r, "kerning table shorter than its pair count");
-      int16_t *k = allocate(l, values, sizeof(*k));
-      for (unsigned v = 0; k && v < values; v++)
-        k[v] = (int16_t)u16(r);
-      s->kerning = k;
+    if (dg_p_extended(prof)) {
+      unsigned advances = u16(r);
+      if (advances != 0xFFFF) {
+        if (!need(r, advances))
+          return false;
+        uint8_t *a = allocate(l, advances, 1);
+        if (a && advances)
+          memcpy(a, r->data + r->at, advances);
+        r->at += advances;
+        s->advances = a;
+        s->advance_count = advances;
+        s->kerning_count = u32(r);
+        unsigned values = count(r, 2, UINT16_MAX * 3u, "kerning value");
+        if (!r->failed && values < (size_t)s->kerning_count * 3)
+          return fail(r, "kerning table shorter than its pair count");
+        int16_t *k = allocate(l, values, sizeof(*k));
+        for (unsigned v = 0; k && v < values; v++)
+          k[v] = (int16_t)u16(r);
+        s->kerning = k;
+      }
     }
-#endif
   }
   *out = styles;
   *count_out = n;
@@ -356,9 +356,7 @@ static const dg_text_style_t *style_ref(reader_t *r, const dg_text_style_t *styl
   }
   return &styles[index - 1];
 }
-#endif
 
-#if DG_EXTENDED
 // A movie's identical behavior blocks are one block, as the generated C
 // writes them: the director tells a continuing span from a new one by the
 // block's address (attach_behaviors, d6_queue_cleanup), so a copy per delta
@@ -382,8 +380,6 @@ static const dg_behavior_t *intern_behaviors(loader_t *l, uint32_t *owners, unsi
   owners[(*owner_count)++] = index;
   return b;
 }
-#endif
-#if DG_D10
 static bool read_flash_actions(loader_t *,const dg_flash_action_t **,uint16_t *,unsigned);
 static bool read_film_spec(loader_t *l, dg_spec_t *s, unsigned movies) {
   reader_t *r=l->reader;
@@ -396,9 +392,8 @@ static bool read_film_spec(loader_t *l, dg_spec_t *s, unsigned movies) {
   s->loc_z = (int16_t)u16(r); s->tempo = u16(r); s->delay = u16(r);
   s->fore_rgb = u32(r); s->back_rgb = u32(r);
   s->rotation = (int32_t)u32(r); s->skew = (int32_t)u32(r);
-#if DG_EXTENDED
-  if (u8(r)) return fail(r, "runtime film behavior dispatch is unsupported");
-#endif
+  if (dg_p_extended(&l->package->profile) && u8(r))
+    return fail(r, "runtime film behavior dispatch is unsupported");
   if (s->script || DG_ID_FILE(s->member)>movies || s->ink>63 || s->blend>100)
     return fail(r,"invalid runtime film key state");
   return !r->failed;
@@ -407,7 +402,7 @@ static bool read_film_layer(loader_t *l, dg_film_layer_t *layer, unsigned movies
   reader_t *r = l->reader;
   layer->channel = u16(r);
   layer->film_frame = u16(r);
-  if (!layer->channel || layer->channel >= DG_SPRITES)
+  if (!layer->channel || layer->channel >= dg_p_sprite_limit(&l->package->profile))
     return fail(r, "runtime film channel outside profile");
   dg_spec_t *s = &layer->value;
   if (!read_film_spec(l,s,movies)) return false;
@@ -437,18 +432,18 @@ static bool read_film_layer(loader_t *l, dg_film_layer_t *layer, unsigned movies
   return !r->failed;
 }
 #include "flash.inc"
-#endif
 static bool load_scene(loader_t *l, dg_movie_t *movie, unsigned movies) {
   reader_t *r = l->reader;
+  const dg_profile_t *prof = &l->package->profile;
   movie->id = u16(r);
   movie->tempo = u16(r);
-#if DG_MODERN
-  movie->stage_color = u32(r);
   dg_text_style_t *styles = NULL;
   unsigned style_count = 0;
-  if (!load_styles(l, &styles, &style_count))
-    return false;
-#endif
+  if (dg_p_modern(prof)) {
+    movie->stage_color = u32(r);
+    if (!load_styles(l, &styles, &style_count))
+      return false;
+  }
   unsigned casts = u16(r);
   if (!need(r, (size_t)casts * 8))
     return false;
@@ -457,18 +452,18 @@ static bool load_scene(loader_t *l, dg_movie_t *movie, unsigned movies) {
     cast[i].name = string(l);
     cast[i].file = u16(r);
     cast[i].cast = u16(r);
-#if DG_MODERN
-    unsigned patterns=u8(r);
-    if (patterns>1) return fail(r,"invalid shape pattern catalog marker");
-    if (patterns) {
-      const char **assets=allocate(l,8,sizeof(*assets));
-      cast[i].shape_patterns=assets;
-      for (unsigned p=0;assets && p<8;p++) {
-        assets[p]=string(l);
-        if (assets[p] && !*assets[p]) assets[p]=NULL;
+    if (dg_p_modern(prof)) {
+      unsigned patterns=u8(r);
+      if (patterns>1) return fail(r,"invalid shape pattern catalog marker");
+      if (patterns) {
+        const char **assets=allocate(l,8,sizeof(*assets));
+        cast[i].shape_patterns=assets;
+        for (unsigned p=0;assets && p<8;p++) {
+          assets[p]=string(l);
+          if (assets[p] && !*assets[p]) assets[p]=NULL;
+        }
       }
     }
-#endif
     if (!cast[i].file || cast[i].file > movies)
       return fail(r, "cast file %u outside the package", cast[i].file);
   }
@@ -476,11 +471,8 @@ static bool load_scene(loader_t *l, dg_movie_t *movie, unsigned movies) {
   movie->casts = cast;
   unsigned members = count(r, 56, UINT16_MAX, "member");
   dg_member_t *member = allocate(l, members, sizeof(*member));
-#if DG_D10 && defined(DIRECTOR64_D85) && DIRECTOR64_D85
-  // Held while the members load; the movie keeps an exact copy.
   static dg_text_extra_t extras[256];
   unsigned extra_count = 0;
-#endif
   for (unsigned i = 0; member && i < members && !r->failed; i++) {
     dg_member_t *m = &member[i];
     m->id = u32(r);
@@ -509,136 +501,128 @@ static bool load_scene(loader_t *l, dg_movie_t *movie, unsigned movies) {
     m->film_loop = u8(r);
     m->line_direction = u8(r);
     unsigned variants = 1;
-#if DG_D10
-    variants = m->flash_variant_count = u8(r);
-    if (!variants || (variants > 1 && (m->type != 2 || !m->film_count)))
-      return fail(r, "invalid Flash variant storage");
-#endif
+    if (dg_p_d10(prof)) {
+      variants = m->flash_variant_count = u8(r);
+      if (!variants || (variants > 1 && (m->type != 2 || !m->film_count)))
+        return fail(r, "invalid Flash variant storage");
+    }
     if (m->film_count)
       m->film_assets = string_list(l, m->film_count * variants);
-#if DG_EXTENDED
-    m->editable = u8(r) != 0;
-    uint32_t text_bytes = u32(r);
-    if (text_bytes) {
-      // Binary text sits inline, NUL-terminated, in the package's own copy.
-      if (!need(r, (size_t)text_bytes + 1) || r->data[r->at + text_bytes])
-        return fail(r, "binary member text is not terminated");
-      m->text = (const char *)r->data + r->at;
-      m->text_bytes = text_bytes;
-      r->at += (size_t)text_bytes + 1;
-    }
-    m->source_bytes = u32(r);
-    m->cue_count = u8(r);
-    if (m->cue_count) {
-      if (!need(r, (size_t)m->cue_count * 8))
-        return false;
-      dg_cue_t *cues = allocate(l, m->cue_count, sizeof(*cues));
-      for (unsigned c = 0; cues && c < m->cue_count; c++) {
-        cues[c].milliseconds = u32(r);
-        cues[c].name = string(l);
+    if (dg_p_extended(prof)) {
+      m->editable = u8(r) != 0;
+      uint32_t text_bytes = u32(r);
+      if (text_bytes) {
+        // Binary text sits inline, NUL-terminated, in the package's own copy.
+        if (!need(r, (size_t)text_bytes + 1) || r->data[r->at + text_bytes])
+          return fail(r, "binary member text is not terminated");
+        m->text = (const char *)r->data + r->at;
+        m->text_bytes = text_bytes;
+        r->at += (size_t)text_bytes + 1;
       }
-      m->cues = cues;
-    }
-#endif
-#if DG_MODERN
-    m->text_style = style_ref(r, styles, style_count);
-    m->text_insert_style = style_ref(r, styles, style_count);
-#endif
-#if DG_D5
-    m->video_audio = string(l);
-    m->video_flags = u32(r);
-    unsigned sounds = count(r, 4, UINT16_MAX, "film sound");
-    if (sounds) {
-      if (sounds != 2u * m->film_count)
-        return fail(r, "film sounds do not pair the film frames");
-      uint32_t *pairs = allocate(l, sounds, sizeof(*pairs));
-      for (unsigned s = 0; pairs && s < sounds; s++)
-        pairs[s] = u32(r);
-      m->film_sounds = pairs;
-    }
-#endif
-#if DG_D10
-    m->source_xtra = u8(r);
-    m->video_audio = string(l);
-    m->video_flags = u32(r);
-    unsigned sounds = count(r, 4, UINT16_MAX, "film sound");
-    if (sounds) {
-      if (sounds != 2u * m->film_count)
-        return fail(r, "film sounds do not pair the film frames");
-      uint32_t *pairs = allocate(l, sounds, sizeof(*pairs));
-      for (unsigned s = 0; pairs && s < sounds; s++)
-        pairs[s] = u32(r);
-      m->film_sounds = pairs;
-    }
-    m->flash_label_count = u8(r);
-    m->flash_field_count = u8(r);
-    if (m->flash_label_count) {
-      if (!need(r, (size_t)m->flash_label_count * 6))
-        return false;
-      dg_label_t *labels = allocate(l, m->flash_label_count, sizeof(*labels));
-      for (unsigned f = 0; labels && f < m->flash_label_count; f++) {
-        labels[f].name = string(l);
-        labels[f].frame = u16(r);
+      m->source_bytes = u32(r);
+      m->cue_count = u8(r);
+      if (m->cue_count) {
+        if (!need(r, (size_t)m->cue_count * 8))
+          return false;
+        dg_cue_t *cues = allocate(l, m->cue_count, sizeof(*cues));
+        for (unsigned c = 0; cues && c < m->cue_count; c++) {
+          cues[c].milliseconds = u32(r);
+          cues[c].name = string(l);
+        }
+        m->cues = cues;
       }
-      m->flash_labels = labels;
     }
-    if (m->flash_field_count) {
-      if (!need(r, (size_t)m->flash_field_count * 50))
-        return false;
-      dg_flash_field_t *fields = allocate(l, m->flash_field_count, sizeof(*fields));
-      for (unsigned f = 0; fields && f < m->flash_field_count; f++) {
-        dg_flash_field_t *x = &fields[f];
-        x->name = string(l);
-        x->variable = string(l);
-        x->text = string(l);
-        x->x = (int16_t)u16(r);
-        x->y = (int16_t)u16(r);
-        x->width = (int16_t)u16(r);
-        x->height = (int16_t)u16(r);
-        x->margin_left = (int16_t)u16(r);
-        x->margin_right = (int16_t)u16(r);
-        x->indent = (int16_t)u16(r);
-        x->align = u8(r);
-        x->word_wrap = u8(r);
-        x->multiline = u8(r);
-        x->leading = (int8_t)u8(r);
-        x->style = style_ref(r, styles, style_count);
-        for (unsigned i = 0; i < 4; i++) x->local_bounds[i] = (int32_t)u32(r);
-        unsigned embedded=u8(r);
-        if (embedded>1) return fail(r,"invalid Flash embedded font flag");
-        x->embed_fonts=embedded!=0;
-        x->id=u16(r);
+    if (dg_p_modern(prof)) {
+      m->text_style = style_ref(r, styles, style_count);
+      m->text_insert_style = style_ref(r, styles, style_count);
+    }
+    if (dg_p_d5(prof)) {
+      m->video_audio = string(l);
+      m->video_flags = u32(r);
+      unsigned sounds = count(r, 4, UINT16_MAX, "film sound");
+      if (sounds) {
+        if (sounds != 2u * m->film_count)
+          return fail(r, "film sounds do not pair the film frames");
+        uint32_t *pairs = allocate(l, sounds, sizeof(*pairs));
+        for (unsigned s = 0; pairs && s < sounds; s++)
+          pairs[s] = u32(r);
+        m->film_sounds = pairs;
       }
-      m->flash_fields = fields;
     }
-    // Text colour runs and hyperlinks: kept by the Director 8.5 runtime,
-    // which renders and hit-tests them; the Director 10 runtime skips them.
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-    bool keep = true;
-#else
-    bool keep = false;
-#endif
-    unsigned runs = u16(r);
-    if (!need(r, (size_t)runs * 8))
-      return false;
-    dg_text_run_t *run = keep && runs ? allocate(l, runs, sizeof(*run)) : NULL;
-    for (unsigned k = 0; k < runs; k++) {
-      uint32_t offset = u32(r), rgb = u32(r);
-      if (run) run[k] = (dg_text_run_t){offset, rgb};
-    }
-    unsigned links = u16(r);
-    if (!need(r, (size_t)links * 12))
-      return false;
-    dg_link_t *link = keep && links ? allocate(l, links, sizeof(*link)) : NULL;
-    for (unsigned k = 0; k < links; k++) {
-      uint32_t first = u32(r), last = u32(r);
-      const char *data = string(l);
-      if (link) link[k] = (dg_link_t){first, last, data};
-    }
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-    if ((runs || links) && extra_count < sizeof(extras) / sizeof(extras[0]))
-      extras[extra_count++] = (dg_text_extra_t){m->id, (uint16_t)runs, (uint16_t)links, run, link};
-#endif
+    if (dg_p_d10(prof)) {
+      m->source_xtra = u8(r);
+      m->video_audio = string(l);
+      m->video_flags = u32(r);
+      unsigned sounds = count(r, 4, UINT16_MAX, "film sound");
+      if (sounds) {
+        if (sounds != 2u * m->film_count)
+          return fail(r, "film sounds do not pair the film frames");
+        uint32_t *pairs = allocate(l, sounds, sizeof(*pairs));
+        for (unsigned s = 0; pairs && s < sounds; s++)
+          pairs[s] = u32(r);
+        m->film_sounds = pairs;
+      }
+      m->flash_label_count = u8(r);
+      m->flash_field_count = u8(r);
+      if (m->flash_label_count) {
+        if (!need(r, (size_t)m->flash_label_count * 6))
+          return false;
+        dg_label_t *labels = allocate(l, m->flash_label_count, sizeof(*labels));
+        for (unsigned f = 0; labels && f < m->flash_label_count; f++) {
+          labels[f].name = string(l);
+          labels[f].frame = u16(r);
+        }
+        m->flash_labels = labels;
+      }
+      if (m->flash_field_count) {
+        if (!need(r, (size_t)m->flash_field_count * 50))
+          return false;
+        dg_flash_field_t *fields = allocate(l, m->flash_field_count, sizeof(*fields));
+        for (unsigned f = 0; fields && f < m->flash_field_count; f++) {
+          dg_flash_field_t *x = &fields[f];
+          x->name = string(l);
+          x->variable = string(l);
+          x->text = string(l);
+          x->x = (int16_t)u16(r);
+          x->y = (int16_t)u16(r);
+          x->width = (int16_t)u16(r);
+          x->height = (int16_t)u16(r);
+          x->margin_left = (int16_t)u16(r);
+          x->margin_right = (int16_t)u16(r);
+          x->indent = (int16_t)u16(r);
+          x->align = u8(r);
+          x->word_wrap = u8(r);
+          x->multiline = u8(r);
+          x->leading = (int8_t)u8(r);
+          x->style = style_ref(r, styles, style_count);
+          for (unsigned j = 0; j < 4; j++) x->local_bounds[j] = (int32_t)u32(r);
+          unsigned embedded=u8(r);
+          if (embedded>1) return fail(r,"invalid Flash embedded font flag");
+          x->embed_fonts=embedded!=0;
+          x->id=u16(r);
+        }
+        m->flash_fields = fields;
+      }
+      bool keep = dg_p_d85(prof);
+      unsigned runs = u16(r);
+      if (!need(r, (size_t)runs * 8))
+        return false;
+      dg_text_run_t *run = keep && runs ? allocate(l, runs, sizeof(*run)) : NULL;
+      for (unsigned k = 0; k < runs; k++) {
+        uint32_t offset = u32(r), rgb = u32(r);
+        if (run) run[k] = (dg_text_run_t){offset, rgb};
+      }
+      unsigned links = u16(r);
+      if (!need(r, (size_t)links * 12))
+        return false;
+      dg_link_t *link = keep && links ? allocate(l, links, sizeof(*link)) : NULL;
+      for (unsigned k = 0; k < links; k++) {
+        uint32_t first = u32(r), last = u32(r);
+        const char *data = string(l);
+        if (link) link[k] = (dg_link_t){first, last, data};
+      }
+      if (keep && (runs || links) && extra_count < sizeof(extras) / sizeof(extras[0]))
+        extras[extra_count++] = (dg_text_extra_t){m->id, (uint16_t)runs, (uint16_t)links, run, link};
     m->linked_movie = u16(r);
     m->linked_flags = u32(r);
     m->linked_left = (int16_t)u16(r);
@@ -741,7 +725,7 @@ static bool load_scene(loader_t *l, dg_movie_t *movie, unsigned movies) {
       if(!fonts[n]||!fonts[n]->font_name||!fonts[n]->size||!fonts[n]->font_id||fonts[n]->font_id==255)
         return fail(r,"invalid Flash font catalog style");
     }
-#endif
+    }
     unsigned palette_count=u16(r);
     m->palette_count=(uint16_t)palette_count;
     if (palette_count>256 || (palette_count && m->type!=4))
@@ -758,14 +742,14 @@ static bool load_scene(loader_t *l, dg_movie_t *movie, unsigned movies) {
   }
   movie->member_count = (uint16_t)members;
   movie->members = member;
-#if DG_D10 && defined(DIRECTOR64_D85) && DIRECTOR64_D85
-  movie->text_extra_count = (uint16_t)extra_count;
-  if (extra_count) {
-    dg_text_extra_t *kept = allocate(l, extra_count, sizeof(*kept));
-    if (kept) memcpy(kept, extras, extra_count * sizeof(*kept));
-    movie->text_extras = kept;
+  if (dg_p_d10(prof) && dg_p_d85(prof)) {
+    movie->text_extra_count = (uint16_t)extra_count;
+    if (extra_count) {
+      dg_text_extra_t *kept = allocate(l, extra_count, sizeof(*kept));
+      if (kept) memcpy(kept, extras, extra_count * sizeof(*kept));
+      movie->text_extras = kept;
+    }
   }
-#endif
   if (!need(r, (size_t)members * 6))
     return false;
   dg_member_index_t *index = allocate(l, members, sizeof(*index));
@@ -793,18 +777,16 @@ static bool load_scene(loader_t *l, dg_movie_t *movie, unsigned movies) {
     if (frame[i].first > deltas || frame[i].count > deltas - frame[i].first)
       return fail(r, "frame %u outside the score", i + 1);
   dg_delta_t *delta = allocate(l, deltas, sizeof(*delta));
-#if DG_EXTENDED
-  // The deltas whose behavior block is the first of its content.
-  uint32_t *owners = allocate(l, deltas, sizeof(*owners));
+  uint32_t *owners = dg_p_extended(prof) ? allocate(l, deltas, sizeof(*owners)) : NULL;
   unsigned owner_count = 0;
-  if (!owners)
+  if (dg_p_extended(prof) && !owners)
     return false;
-#endif
+  unsigned max_score_channels = dg_p_sprite_limit(prof) + 5u;
   for (unsigned i = 0; delta && i < deltas && !r->failed; i++) {
     dg_delta_t *d = &delta[i];
     d->channel = u16(r);
     d->mask = u16(r);
-    if (d->channel >= DG_SCORE_CHANNELS)
+    if (d->channel >= max_score_channels)
       return fail(r, "score channel %u exceeds the profile", d->channel);
     dg_spec_t *s = &d->value;
     s->member = u32(r);
@@ -822,28 +804,28 @@ static bool load_scene(loader_t *l, dg_movie_t *movie, unsigned movies) {
     s->thickness = u8(r);
     s->stretch = u8(r);
     s->trails = u8(r);
-#if DG_MODERN
-    s->loc_z = (int16_t)u16(r);
-    s->tempo = u16(r);
-    s->delay = u16(r);
-    s->fore_rgb = u32(r);
-    s->back_rgb = u32(r);
-    s->rotation = (int32_t)u32(r);
-    s->skew = (int32_t)u32(r);
-#endif
-#if DG_EXTENDED
-    s->behavior_count = u8(r);
-    if (s->behavior_count) {
-      if (!need(r, (size_t)s->behavior_count * 8))
-        return false;
-      dg_behavior_t read[UINT8_MAX];
-      for (unsigned k = 0; k < s->behavior_count; k++) {
-        read[k].script = u32(r);
-        read[k].parameters = string(l);
-      }
-      s->behaviors = intern_behaviors(l, owners, &owner_count, delta, read, s->behavior_count, i);
+    if (dg_p_modern(prof)) {
+      s->loc_z = (int16_t)u16(r);
+      s->tempo = u16(r);
+      s->delay = u16(r);
+      s->fore_rgb = u32(r);
+      s->back_rgb = u32(r);
+      s->rotation = (int32_t)u32(r);
+      s->skew = (int32_t)u32(r);
     }
-#endif
+    if (dg_p_extended(prof)) {
+      s->behavior_count = u8(r);
+      if (s->behavior_count) {
+        if (!need(r, (size_t)s->behavior_count * 8))
+          return false;
+        dg_behavior_t read[UINT8_MAX];
+        for (unsigned k = 0; k < s->behavior_count; k++) {
+          read[k].script = u32(r);
+          read[k].parameters = string(l);
+        }
+        s->behaviors = intern_behaviors(l, owners, &owner_count, delta, read, s->behavior_count, i);
+      }
+    }
   }
   movie->frame_count = (uint16_t)frames;
   movie->frames = frame;
@@ -873,9 +855,7 @@ typedef struct {
   uint32_t offset, length;
   bool present;
 } section_t;
-#if DG_D10
 #include "vectors.inc"
-#endif
 #include "transitions.inc"
 #include "rich.inc"
 #include "spacing.inc"
@@ -898,10 +878,12 @@ bool dg_package_load(dg_package_t *p, const uint8_t *data, size_t length,
   if (format != DG_PACKAGE_FORMAT)
     return fail(&header, "package format %u; this runtime reads %u", format,
                 DG_PACKAGE_FORMAT);
-  if (version != DIRECTOR64_DIRECTOR_VERSION * 100 ||
-      flags != (DIRECTOR64_EXTENDED_D6 | (DIRECTOR64_FULL_ENGINE << 1)))
-    return fail(&header, "package profile D%u%s does not match this runtime",
-                version / 100, flags ? " extended" : "");
+  bool known_version = version == 500 || version == 600 || version == 700 ||
+                       version == 800 || version == 850 || version == 1000;
+  bool extended = (flags & 1u) != 0, full_engine = (flags & 2u) != 0;
+  if (!known_version || (flags & ~3u) || (full_engine && !extended))
+    return fail(&header, "unsupported package profile D%u flags %u", version, flags);
+  p->profile = dg_profile_make((uint16_t)version, extended, full_engine);
   if (memcmp(data + 12, abi, DG_PACKAGE_ABI_BYTES))
     return fail(&header, "package compiled for a different runtime ABI");
   header.at = 32;
@@ -987,13 +969,11 @@ bool dg_package_load(dg_package_t *p, const uint8_t *data, size_t length,
     if (!body.failed && body.at != body.length)
       fail(&body, "trailing bytes after the last movie");
   }
-#if DG_D10
-  if (!body.failed && table[VECT].present) {
+  if (!body.failed && table[VECT].present && dg_p_d10(&p->profile)) {
     body = (reader_t){bytes + table[VECT].offset, table[VECT].length, 0, false,
                       error, error_size};
     load_vectors(&l);
   }
-#endif
   if (!body.failed && table[TRAN].present) {
     body = (reader_t){bytes + table[TRAN].offset, table[TRAN].length, 0, false,
                       error, error_size};

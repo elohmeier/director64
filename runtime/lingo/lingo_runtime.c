@@ -86,9 +86,11 @@ unsigned lb_name_id(const char *name) {
   return LB_NAME_COUNT;
 }
 static void index_globals(lv_runtime_t *);
-void lv_init(lv_runtime_t *r, lv_services_t services, void *context,
-             const char *const *names, unsigned count, uint32_t seed) {
+void lv_init_profile(lv_runtime_t *r, dg_profile_t profile, lv_services_t services,
+                     void *context, const char *const *names, unsigned count,
+                     uint32_t seed) {
   memset(r, 0, sizeof(*r));
+  r->profile = profile;
   r->services = services;
   r->context = context;
   r->global_names = names;
@@ -96,11 +98,12 @@ void lv_init(lv_runtime_t *r, lv_services_t services, void *context,
   index_globals(r);
   r->random_state = seed ? seed : 1;
   r->item_delimiter = ',';
-#if LV_ALLOCATION_CHAIN
   r->allocation_first = r->allocation_last = LV_OBJECTS;
-#endif
   if (count > LV_GLOBALS)
     lv_fail(r, "too many globals");
+}
+void lv_set_profile(lv_runtime_t *r, dg_profile_t profile) {
+  r->profile = profile;
 }
 lv_t lv_num(double number) {
   // Integral values in the 32-bit range are integers, as Director's are;
@@ -134,7 +137,6 @@ static unsigned bytes_per(lv_object_t *obj) {
   return obj->type >= LV_LIST ? sizeof(lv_t) : 1;
 }
 static uint32_t aligned(uint32_t n) { return (n + 7u) & ~7u; }
-#if LV_ALLOCATION_CHAIN
 static void allocation_remove(lv_runtime_t *r, unsigned id) {
   lv_object_t *o = &r->objects[id];
   if (o->previous < LV_OBJECTS) r->objects[o->previous].next = o->next;
@@ -150,11 +152,8 @@ static void allocation_append(lv_runtime_t *r, unsigned id) {
   else r->allocation_first = id;
   r->allocation_last = id;
 }
-#endif
-#if DG_CAP_EMERGENCY_COLLECT
 // Insert into the allocation chain in heap-offset order, keeping the
-// linear-compaction invariant when an object lands in a freed hole. Only the
-// emergency collector frees one, so only Director 7 and later need this.
+// linear-compaction invariant when an object lands in a freed hole.
 static void allocation_insert(lv_runtime_t *r, unsigned id) {
   lv_object_t *o = &r->objects[id];
   unsigned after = LV_OBJECTS;
@@ -181,7 +180,6 @@ static void allocation_insert(lv_runtime_t *r, unsigned id) {
 }
 static bool emergency_collect(lv_runtime_t *r);
 static uint32_t emergency_room(lv_runtime_t *r, uint32_t bytes);
-#endif
 static lv_t allocate(lv_runtime_t *r, unsigned type, unsigned count) {
   unsigned unit = type >= LV_LIST ? sizeof(lv_t) : 1;
   if (count > LV_HEAP_BYTES / unit) {
@@ -192,7 +190,6 @@ static lv_t allocate(lv_runtime_t *r, unsigned type, unsigned count) {
   uint32_t offset = r->heap_used;
   bool tail = bytes <= LV_HEAP_BYTES - r->heap_used;
   if (!tail) {
-#if DG_CAP_EMERGENCY_COLLECT
     // Between-steps collection could not cover this step's need: free old
     // garbage in place (nothing moves) and retry the bump path, then
     // first-fit into a freed hole.
@@ -206,10 +203,6 @@ static lv_t allocate(lv_runtime_t *r, unsigned type, unsigned count) {
         return (lv_t){0};
       }
     }
-#else
-    lv_fail(r, "native value heap exhausted");
-    return (lv_t){0};
-#endif
   }
   // Collection is the only operation that frees handles. Between collections
   // the lowest free handle can only move forward, preserving allocation order
@@ -217,11 +210,9 @@ static lv_t allocate(lv_runtime_t *r, unsigned type, unsigned count) {
   unsigned handle = LV_OBJECTS;
   for (unsigned i = r->object_hint; i < LV_OBJECTS; i++)
     if (!r->objects[i].type) { handle = i; break; }
-#if DG_CAP_EMERGENCY_COLLECT
   if (handle == LV_OBJECTS && emergency_collect(r))
     for (unsigned i = r->object_hint; i < LV_OBJECTS; i++)
       if (!r->objects[i].type) { handle = i; break; }
-#endif
   if (handle == LV_OBJECTS) {
     lv_fail(r, "native object handles exhausted");
     return (lv_t){0};
@@ -233,14 +224,8 @@ static lv_t allocate(lv_runtime_t *r, unsigned type, unsigned count) {
                                      .count = count,
                                      .capacity = count};
   r->objects[handle].birth = ++r->allocation_serial;
-#if DG_CAP_EMERGENCY_COLLECT
   if (tail) allocation_append(r, handle);
   else allocation_insert(r, handle);
-#elif LV_ALLOCATION_CHAIN
-  // Below Director 7 a request that does not fit the bump top fails outright,
-  // so every object that exists was appended at the top.
-  allocation_append(r, handle);
-#endif
   r->object_count++;
   if (r->object_count > r->object_high_water)
     r->object_high_water = r->object_count;
@@ -416,7 +401,6 @@ bool lv_truth(lv_runtime_t *r, lv_t value) {
     return *lv_cstr(r, value) != 0;
   return true;
 }
-#if DG_D10
 lv_t lv_byte_list(lv_runtime_t *r, const unsigned char *data, unsigned size) {
   // Terminated like a string so text conversions stay in bounds; the count
   // excludes the terminator, which is the convention for byte storage.
@@ -428,7 +412,6 @@ lv_t lv_byte_list(lv_runtime_t *r, const unsigned char *data, unsigned size) {
   bytes[size] = 0;
   return value;
 }
-#endif
 lv_t lv_list(lv_runtime_t *r, unsigned count, const lv_t *items, bool props) {
   lv_t value = allocate(r, props ? LV_PROPLIST : LV_LIST, count);
   if (!r->failed && count)
@@ -448,9 +431,7 @@ lv_t lv_rect(lv_runtime_t *r, double left, double top, double right, double bott
   return result;
 }
 unsigned lv_count(lv_runtime_t *r, lv_t value) {
-#if DG_D10
   if (lv_type(value) == LV_GLOBALS_VIEW) return r->global_count;
-#endif
   if (lv_type(value) == LV_SYMBOL || lv_type(value) == LV_STRING)
     return text_char_count(r, value);
   lv_object_t *obj = object(r, value);
@@ -495,7 +476,6 @@ static bool resize(lv_runtime_t *r, lv_object_t *obj, unsigned size) {
       return false;
     }
     if (aligned(capacity * unit) > LV_HEAP_BYTES - r->heap_used) {
-#if DG_CAP_EMERGENCY_COLLECT
       // Free old garbage in place and retry; a first-fit hole serves when
       // the tail still cannot. The resized object itself always survives
       // the pass, whether or not a root can see it.
@@ -520,23 +500,17 @@ static bool resize(lv_runtime_t *r, lv_object_t *obj, unsigned size) {
           r->heap_used = hole + aligned(capacity * unit);
         return true;
       }
-#else
-      lv_fail(r, "list growth exceeds heap");
-      return false;
-#endif
     }
   }
   memcpy(r->heap + r->heap_used, r->heap + obj->offset, obj->count * unit);
   memset(r->heap + r->heap_used + obj->count * unit, 0,
          (capacity - obj->count) * unit);
   obj->offset = r->heap_used;
-#if LV_ALLOCATION_CHAIN
   {
     unsigned id = (unsigned)(obj - r->objects);
     allocation_remove(r, id);
     allocation_append(r, id);
   }
-#endif
   obj->count = size;
   obj->capacity = capacity;
   r->heap_used += aligned(capacity * unit);
@@ -619,8 +593,6 @@ bool lv_has_reference(lv_runtime_t *r, lv_type_t type, int32_t id) {
 #undef REFERENCED
   return false;
 }
-#if DG_EXTENDED && !DG_D7_UP
-#endif
 static void mark_roots(lv_runtime_t *r) {
   for (lv_root_span_t *span = r->external_roots; span; span = span->next)
     for (unsigned i = 0; i < span->count; i++) mark(r, span->values[i], 0);
@@ -641,7 +613,6 @@ static void mark_roots(lv_runtime_t *r) {
     for (unsigned j = 0; j < r->frames[i].temp_count; j++)
       mark(r, r->frames[i].temps[j], 0);
 }
-#if DG_CAP_EMERGENCY_COLLECT
 // Reclaim old garbage without moving anything, on allocation failure inside
 // a step. Ordinary collection runs between interpreter steps because native
 // helpers hold raw heap pointers and untabled values; here nothing moves and
@@ -688,7 +659,6 @@ static uint32_t emergency_room(lv_runtime_t *r, uint32_t bytes) {
   }
   return UINT32_MAX;
 }
-#endif
 void lv_collect(lv_runtime_t *r) {
   if (r->atomic_depth)
     return;
@@ -698,12 +668,9 @@ void lv_collect(lv_runtime_t *r) {
     r->objects[i].mark = 0;
   mark_roots(r);
   // Compact in old-offset order, so memmove never overwrites a not-yet-moved
-  // object.
-  unsigned live_limit = 0, free_hint = r->object_limit;
-#if LV_ALLOCATION_CHAIN
-  // Allocation and growth maintain physical heap order. Walking that chain
-  // makes compaction linear, with no sort or LV_OBJECTS-sized scratch array.
-  free_hint = r->object_hint;
+  // object. Allocation and growth maintain physical heap order. Walking that
+  // chain makes compaction linear, with no sort or scratch array.
+  unsigned live_limit = 0, free_hint = r->object_hint;
   uint32_t next = 0;
   for (unsigned i = r->allocation_first; i < LV_OBJECTS;) {
     lv_object_t *obj = &r->objects[i];
@@ -723,39 +690,6 @@ void lv_collect(lv_runtime_t *r) {
     }
     i = following;
   }
-#else
-  uint16_t order[LV_OBJECTS];
-  unsigned count = 0;
-  for (unsigned i = 0; i < r->object_limit; i++) {
-    lv_object_t *obj = &r->objects[i];
-    if (!obj->mark) {
-      obj->type = 0;
-      if (free_hint > i) free_hint = i;
-      continue;
-    }
-    live_limit = i + 1;
-    unsigned n = count++;
-    // Handles are allocated in increasing order and compaction rewrites
-    // offsets in the order this array already holds, so the scan hands back a
-    // list that is close to sorted and insertion costs about one move per
-    // object that fell behind.
-    while (n && r->objects[order[n - 1]].offset > obj->offset) {
-      order[n] = order[n - 1];
-      n--;
-    }
-    order[n] = (uint16_t)i;
-  }
-  r->object_count = count;
-  uint32_t next = 0;
-  for (unsigned i = 0; i < count; i++) {
-    lv_object_t *obj = &r->objects[order[i]];
-    uint32_t bytes = obj->count * bytes_per(obj);
-    memmove(r->heap + next, r->heap + obj->offset, bytes);
-    obj->offset = next;
-    obj->capacity = obj->count;
-    next += aligned(bytes);
-  }
-#endif
   r->heap_used = next;
   r->object_hint = free_hint;
   r->object_limit = live_limit;
@@ -778,13 +712,10 @@ static bool same_depth(lv_runtime_t *r, lv_t a, lv_t b, unsigned depth) {
   if ((lv_type(a) == LV_NUMBER || lv_type(a) == LV_VOID) &&
       (lv_type(b) == LV_NUMBER || lv_type(b) == LV_VOID))
     return lv_number(r, a) == lv_number(r, b);
-#if DG_D10
-  // Director coerces VOID to the empty string when compared with text:
-  // authored guards test `x = EMPTY` on optional parameters.
-  if ((lv_type(a) == LV_VOID && lv_type(b) == LV_STRING) ||
-      (lv_type(b) == LV_VOID && lv_type(a) == LV_STRING))
+  if (dg_p_d10(&r->profile) &&
+      ((lv_type(a) == LV_VOID && lv_type(b) == LV_STRING) ||
+       (lv_type(b) == LV_VOID && lv_type(a) == LV_STRING)))
     return !*lv_cstr(r, lv_type(a) == LV_STRING ? a : b);
-#endif
   if (lv_type(a) != lv_type(b))
     return false;
   if (lv_type(a) == LV_STRING || lv_type(a) == LV_SYMBOL)
@@ -956,7 +887,6 @@ static inline lv_t numeric_binary(lv_runtime_t *r, unsigned op, double x, double
   // A float result stays a float even when it is integral.
   return integral ? lv_num(result) : lv_float(result);
 }
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
 // Original 8.5.1r104, measured under Wine with the synthetic list-relations
 // probes: first unequal values decide, then list length. A scalar is reused
 // against every element of the other operand; an empty list has no unequal
@@ -983,7 +913,6 @@ static int list_order_d85(lv_runtime_t *r, lv_t a, lv_t b, unsigned depth) {
   }
   return a_list && b_list ? (na > nb) - (na < nb) : 0;
 }
-#endif
 static lv_t binary_op(lv_runtime_t *r, unsigned op, lv_t a, lv_t b) {
   if (op == LB_BIN_EQ)
     return lv_num(same(r, a, b));
@@ -1048,17 +977,16 @@ static lv_t binary_op(lv_runtime_t *r, unsigned op, lv_t a, lv_t b) {
   bool text_order = (lv_type(a) == LV_STRING || lv_type(a) == LV_SYMBOL) &&
                     (lv_type(b) == LV_STRING || lv_type(b) == LV_SYMBOL);
   char number_text[64];
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-  // Text that is no number orders against a number as text, as Director
-  // compares them (Löwenzahn 6's paint box tests "paint" & width > height).
+  // Text that is no number orders against a number as text in D8.5
+  // (Löwenzahn 6's paint box tests "paint" & width > height).
   double ignored;
-  if (!text_order && (op == LB_BIN_LT || op == LB_BIN_GT || op == LB_BIN_LE || op == LB_BIN_GE) &&
+  if (dg_p_d85(&r->profile) && !text_order &&
+      (op == LB_BIN_LT || op == LB_BIN_GT || op == LB_BIN_LE || op == LB_BIN_GE) &&
       ((lv_type(a) == LV_STRING && lv_type(b) == LV_NUMBER && !parse_number(lv_cstr(r, a), &ignored)) ||
        (lv_type(b) == LV_STRING && lv_type(a) == LV_NUMBER && !parse_number(lv_cstr(r, b), &ignored))) &&
       format_value(r, lv_type(a) == LV_NUMBER ? a : b, number_text, sizeof(number_text), 0))
     text_order = true;
   else
-#endif
     number_text[0] = 0;
   if (text_order) {
     lv_t left_value=lv_type(a)==LV_NUMBER?lv_text(r,number_text,false):a;
@@ -1076,20 +1004,18 @@ static lv_t binary_op(lv_runtime_t *r, unsigned op, lv_t a, lv_t b) {
   if ((lv_type(a) == LV_LIST || lv_type(b) == LV_LIST ||
        lv_type(a) == LV_PROPLIST || lv_type(b) == LV_PROPLIST) &&
       (op == LB_BIN_LT || op == LB_BIN_GT || op == LB_BIN_LE || op == LB_BIN_GE)) {
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-    int order = list_order_d85(r, a, b, 0);
-    return lv_num(op == LB_BIN_LT ? order < 0 : op == LB_BIN_GT ? order > 0
-                  : op == LB_BIN_LE ? order <= 0 : order >= 0);
-#else
+    if (dg_p_d85(&r->profile)) {
+      int order = list_order_d85(r, a, b, 0);
+      return lv_num(op == LB_BIN_LT ? order < 0 : op == LB_BIN_GT ? order > 0
+                    : op == LB_BIN_LE ? order <= 0 : order >= 0);
+    }
     // Two lists compare element by element over the shorter one and hold
     // only if every pair does (ScummVM compareArrays); a property list takes
     // part through its values. Director 6 stopped comparing a list with a
     // single value, which is then false; before it, every element had to hold.
     bool a_container = lv_type(a) == LV_LIST || lv_type(a) == LV_PROPLIST;
     bool b_container = lv_type(b) == LV_LIST || lv_type(b) == LV_PROPLIST;
-#if !DG_D5
-    if (!a_container || !b_container) return lv_num(0);
-#endif
+    if (!dg_p_d5(&r->profile) && (!a_container || !b_container)) return lv_num(0);
     unsigned na = a_container ? lv_count(r, a) : 0, nb = b_container ? lv_count(r, b) : 0;
     unsigned count = a_container && b_container ? (na < nb ? na : nb) : (na > nb ? na : nb);
     for (unsigned i = 1; i <= count && !r->failed; i++) {
@@ -1098,7 +1024,6 @@ static lv_t binary_op(lv_runtime_t *r, unsigned op, lv_t a, lv_t b) {
       if (!lv_truth(r, binary_op(r, op, left, right))) return lv_num(0);
     }
     return lv_num(1);
-#endif
   }
   if (op == LB_BIN_WITHIN || op == LB_BIN_INTERSECTS) {
     lv_t args[2] = {a, b}, result = {0};
@@ -1308,7 +1233,6 @@ lv_t lv_instance(lv_runtime_t *r, lv_t script) {
 lv_t lv_index_get(lv_runtime_t *r, lv_t owner, lv_t key) {
   if (lv_type(owner) == LV_SCRIPT)
     owner = singleton(r, owner);
-#if DG_D10
   if (lv_type(owner) == LV_GLOBALS_VIEW) {
     if (lv_type(key) == LV_NUMBER) {
       unsigned index = (unsigned)lv_integer(r, key);
@@ -1320,7 +1244,6 @@ lv_t lv_index_get(lv_runtime_t *r, lv_t owner, lv_t key) {
   }
   if(lv_type(owner)==LV_SPRITE && (lv_type(key)==LV_STRING || lv_type(key)==LV_SYMBOL))
     return lv_get(r,NULL,lv_cstr(r,key),owner);
-#endif
   if (lv_type(owner) == LV_PROPLIST && lv_type(key) == LV_NUMBER) {
     unsigned index = (unsigned)lv_integer(r, key);
     if (!index || index > lv_count(r, owner)) {
@@ -1343,7 +1266,6 @@ lv_t lv_index_get(lv_runtime_t *r, lv_t owner, lv_t key) {
 void lv_index_set(lv_runtime_t *r, lv_t owner, lv_t key, lv_t value) {
   if (lv_type(owner) == LV_SCRIPT)
     owner = singleton(r, owner);
-#if DG_D10
   if (lv_type(owner) == LV_GLOBALS_VIEW) {
     int id = lv_type(key) == LV_NUMBER ? (int)lv_integer(r, key) - 1
                                    : lv_global_id(r, lv_cstr(r, key));
@@ -1354,7 +1276,6 @@ void lv_index_set(lv_runtime_t *r, lv_t owner, lv_t key, lv_t value) {
   if(lv_type(owner)==LV_SPRITE && (lv_type(key)==LV_STRING || lv_type(key)==LV_SYMBOL)) {
     lv_set(r,NULL,lv_cstr(r,key),owner,value);return;
   }
-#endif
   if (lv_type(owner) == LV_PROPLIST && lv_type(key) == LV_NUMBER) {
     unsigned index = (unsigned)lv_integer(r, key);
     if (!index || index > lv_count(r, owner))
@@ -1495,14 +1416,12 @@ lv_t lv_get(lv_runtime_t *r, lv_frame_t *f, const char *property, lv_t owner) {
     }
     if (lv_type(owner) == LV_SCRIPT) owner = singleton(r, owner);
     unsigned index = inherited_property(r, &owner, property);
-#if DG_D10
     // Director objects answer the property-list protocol over their own
     // property pairs; a real property of the same name wins above.
-    if (!index && lv_type(owner) == LV_INSTANCE && (ln == LN_COUNT)) {
+    if (dg_p_d10(&r->profile) && !index && lv_type(owner) == LV_INSTANCE && (ln == LN_COUNT)) {
       lv_object_t *o = object(r, owner);
       return lv_num(o ? o->count / 2 : 0);
     }
-#endif
     return index ? lv_at(r, owner, index) : (lv_t){0};
   }
   if (lv_type(owner) == LV_LIST) {
@@ -1804,12 +1723,10 @@ static bool push_with(lv_runtime_t *r, const lv_movie_t *movie,
                       const lv_handler_t *handler, const lv_t *lead,
                       unsigned argc, const lv_t *args) {
   unsigned total = argc + (lead != NULL);
-#if DG_D10
   // param(n) reads arguments past the declared parameters (variadic helpers).
-  unsigned extra = total > handler->arguments ? total - handler->arguments : 0;
-#else
-  unsigned extra = 0;
-#endif
+  unsigned extra = dg_p_d10(&r->profile) && total > handler->arguments
+                       ? total - handler->arguments
+                       : 0;
   lv_t *base = r->stack;
   if (r->depth) {
     const lv_frame_t *caller = &r->frames[r->depth - 1];
@@ -1867,17 +1784,15 @@ bool lv_start_cast_args(lv_runtime_t *r, const lv_movie_t *movie,
     return false;
   const lv_handler_t *h = lv_scan(movie, name, member, cast);
   if (h) {
-#if DG_D10
-      // A frame behavior's event handlers receive the behavior as `me`;
-      // its state lives on the script's singleton across the span.
-      if (h->arguments) {
-        lv_t me = script_identity(r, movie, h);
-        if (!push_with(r, movie, h, &me, argc, args))
-          return false;
-        r->frames[r->depth - 1].self = me;
-        return true;
-      }
-#endif
+    // A frame behavior's event handlers receive the behavior as `me`;
+    // its state lives on the script's singleton across the span.
+    if (dg_p_d10(&r->profile) && h->arguments) {
+      lv_t me = script_identity(r, movie, h);
+      if (!push_with(r, movie, h, &me, argc, args))
+        return false;
+      r->frames[r->depth - 1].self = me;
+      return true;
+    }
     return push(r, movie, h, argc, args);
   }
   return false;
@@ -2053,9 +1968,7 @@ static bool builtin(lv_runtime_t *r, const char *name, unsigned argc,
   if (ln == LN_XTRA) goto service;
   if (ln == LN_DUPLICATE) {
     ARITY(1);
-#if DG_D10
     if (lv_type(args[0]) == LV_IMAGE) goto service;
-#endif
     if (lv_type(args[0]) != LV_LIST && lv_type(args[0]) != LV_PROPLIST) {
       *result = args[0];
       return true;
@@ -2238,22 +2151,15 @@ static bool builtin(lv_runtime_t *r, const char *name, unsigned argc,
   if (ln == LN_GETPROPAT) {
     ARITY(2);
     unsigned index = (unsigned)lv_integer(r, args[1]);
-#if DG_D10
     if (lv_type(args[0]) == LV_GLOBALS_VIEW) {
       if (!index || index > r->global_count) lv_fail(r, "invalid getPropAt");
       else *result = lv_text(r, r->global_names[index - 1], true);
       return true;
     }
-#endif
-#if DG_D10
-    // Instances expose their property pairs through the same protocol.
-    bool prop_like = lv_type(args[0]) == LV_PROPLIST || lv_type(args[0]) == LV_INSTANCE;
+    bool prop_like = lv_type(args[0]) == LV_PROPLIST ||
+                     (dg_p_d10(&r->profile) && lv_type(args[0]) == LV_INSTANCE);
     lv_object_t *o = object(r, args[0]);
-    unsigned pairs = o ? o->count / 2 : 0;
-#else
-    bool prop_like = lv_type(args[0]) == LV_PROPLIST;
-    unsigned pairs = lv_count(r, args[0]);
-#endif
+    unsigned pairs = dg_p_d10(&r->profile) ? (o ? o->count / 2 : 0) : lv_count(r, args[0]);
     // An index outside the list is the script's own error (Director's
     // "Index out of range" alert); the runtime goes on.
     if (!prop_like) lv_fail(r, "invalid getPropAt");
@@ -2290,11 +2196,9 @@ static bool builtin(lv_runtime_t *r, const char *name, unsigned argc,
     bool key = stride == 2 && ((ln == LN_FINDPOS) ||
                                (ln == LN_DELETEPROP));
     *result = lv_num(0);
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-    // findPos answers VOID for a property a list lacks (Löwenzahn 6's
+    // findPos answers VOID for a property a list lacks in D8.5 (Löwenzahn 6's
     // lexicon tests voidp(findPos(the markerList, the frame))).
-    if (key && (ln == LN_FINDPOS)) *result = (lv_t){0};
-#endif
+    if (dg_p_d85(&r->profile) && key && (ln == LN_FINDPOS)) *result = (lv_t){0};
     for (unsigned i = 1; i <= o->count / stride; i++) {
       lv_t value = lv_at(r, args[0], i * stride - (key ? 1u : 0u));
       if (!property_key(r, value, args[1])) continue;
@@ -2324,15 +2228,13 @@ static bool builtin(lv_runtime_t *r, const char *name, unsigned argc,
     else lv_fail(r, "clearProps requires property object");
     return true;
   }
-#if DG_D10
   // list.deleteAll() empties a list or property list.
-  if ((ln == LN_DELETEALL) && argc == 1 &&
+  if (dg_p_d10(&r->profile) && (ln == LN_DELETEALL) && argc == 1 &&
       (lv_type(args[0]) == LV_LIST || lv_type(args[0]) == LV_PROPLIST)) {
     lv_object_t *o = object(r, args[0]);
     if (o) o->count = 0;
     return true;
   }
-#endif
   if (ln == LN_DELETEAT) {
     ARITY(2);
     lv_object_t *o = object(r, args[0]);
@@ -2361,11 +2263,10 @@ static bool builtin(lv_runtime_t *r, const char *name, unsigned argc,
                        (ln == LN_COUNT_ITEMS) ? "item" :
                        (ln == LN_COUNT_LINES) ? "line" : NULL;
     lv_t subject = args[0];
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-    // member.char.count and its kin count the member's text.
-    if ((lv_type(subject) == LV_MEMBER || lv_type(subject) == LV_FIELD) && (ln != LN_COUNT))
+    // member.char.count and its kin count the member's text in D8.5.
+    if (dg_p_d85(&r->profile) &&
+        (lv_type(subject) == LV_MEMBER || lv_type(subject) == LV_FIELD) && (ln != LN_COUNT))
       subject = lv_get(r, NULL, "text", subject);
-#endif
     *result = lv_num(kind ? lv_chunk_count(r, kind, subject) :
                            lv_count(r, subject));
     return true;
@@ -2377,8 +2278,7 @@ static bool builtin(lv_runtime_t *r, const char *name, unsigned argc,
       lv_fail(r, "property list arguments");
       return true;
     }
-#if DG_D10
-    if (lv_type(args[0]) == LV_SPRITE && r->services.call) {
+    if (dg_p_d10(&r->profile) && lv_type(args[0]) == LV_SPRITE && r->services.call) {
       lv_t value = {0};
       bool sprite_yield = false;
       if (r->services.call(r, set ? "sprite_setaprop" : "sprite_getaprop",
@@ -2387,12 +2287,8 @@ static bool builtin(lv_runtime_t *r, const char *name, unsigned argc,
         return true;
       }
     }
-#endif
-    if (lv_type(args[0]) == LV_SCRIPT || lv_type(args[0]) == LV_INSTANCE
-#if DG_D10
-        || lv_type(args[0]) == LV_GLOBALS_VIEW
-#endif
-    ) {
+    if (lv_type(args[0]) == LV_SCRIPT || lv_type(args[0]) == LV_INSTANCE ||
+        lv_type(args[0]) == LV_GLOBALS_VIEW) {
       if (set) lv_index_set(r, args[0], args[1], args[2]);
       else *result = lv_index_get(r, args[0], args[1]);
       return true;
@@ -2426,28 +2322,26 @@ static bool builtin(lv_runtime_t *r, const char *name, unsigned argc,
     return true;
   }
   if (ln == LN_RANDOM) {
-#if DG_D10
-    // Director passes builtins their first arguments and ignores the rest:
-    // Findus 8.5 calls random(low, high) for a random(low).
-    if (argc < 1) {
-      lv_fail(r, "builtin argument count");
-      return true;
+    if (dg_p_d10(&r->profile)) {
+      if (argc < 1) {
+        lv_fail(r, "builtin argument count");
+        return true;
+      }
+    } else {
+      ARITY(1);
     }
-#else
-    ARITY(1);
-#endif
     double bound = ARG(0);
     if (!isfinite(bound)) {
       lv_fail(r, "invalid random bound");
       return true;
     }
-#if DG_CAP_RANDOM16
-    // ScummVM b_random uses a 16-bit range for nonpositive bounds. Truncate
-    // fractional inputs first, without a potentially overflowing integer cast.
-    bound = trunc(bound);
-    if (bound <= 0 || bound > 65535)
-      bound = 65535;
-#endif
+    if (dg_p_cap_random16(&r->profile)) {
+      // ScummVM b_random uses a 16-bit range for nonpositive bounds. Truncate
+      // fractional inputs first, without a potentially overflowing integer cast.
+      bound = trunc(bound);
+      if (bound <= 0 || bound > 65535)
+        bound = 65535;
+    }
     uint32_t x = r->random_state;
     x ^= x << 13;
     x ^= x >> 17;
@@ -2578,19 +2472,11 @@ static bool builtin(lv_runtime_t *r, const char *name, unsigned argc,
     ARITY(1);
     *result = lv_num(lv_type(args[0]) == LV_WINDOW || lv_type(args[0]) == LV_FILE || lv_type(args[0]) == LV_INSTANCE ||
                      lv_type(args[0]) == LV_SCRIPT || lv_type(args[0]) == LV_XTRA ||
-                     lv_type(args[0]) == LV_SOUND
-#if DG_D10
-                     // Members are objects from Director 7 on: the Findus 8.5
-                     // lip sync tests behavior parameters this way against a
-                     // "(kein Mund)" text default.
-                     || lv_type(args[0]) == LV_MEMBER || lv_type(args[0]) == LV_IMAGE
-#endif
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-                     // Lists are objects too: Circus's engine keeps its
-                     // application data in a property list behind objectp.
-                     || lv_type(args[0]) == LV_LIST || lv_type(args[0]) == LV_PROPLIST
-#endif
-                     );
+                     lv_type(args[0]) == LV_SOUND ||
+                     (dg_p_d10(&r->profile) &&
+                      (lv_type(args[0]) == LV_MEMBER || lv_type(args[0]) == LV_IMAGE)) ||
+                     (dg_p_d85(&r->profile) &&
+                      (lv_type(args[0]) == LV_LIST || lv_type(args[0]) == LV_PROPLIST)));
     return true;
   }
   if ((ln == LN_LISTP) || (ln == LN_STRINGP) ||
@@ -2624,9 +2510,7 @@ static bool builtin(lv_runtime_t *r, const char *name, unsigned argc,
       case LV_FILE: case LV_INSTANCE: case LV_SCRIPT: case LV_XTRA: kind = "object"; break;
       case LV_SOUND: kind = "sound"; break;
       case LV_MEMBER: case LV_FIELD: kind = "member"; break;
-#if DG_D10
       case LV_IMAGE: kind = "image"; break;
-#endif
       default: break;
     }
     if (argc == 2) {
@@ -2900,11 +2784,10 @@ static lv_flow_t invoke(lv_runtime_t *r, lv_frame_t *f, const char *name,
     lv_flow_t flow;
     if (invoke_do(r, f, args[0], expression, &flow)) return flow;
   }
-#if DG_D10
   // Lingo call(#handler, receiver[, args…]) dispatches by name. A receiver
   // without the handler is skipped, and a list dispatches to each element;
   // frames stack in reverse so the first receiver runs first.
-  if ((ln == LN_CALL) && argc >= 2 &&
+  if (dg_p_d10(&r->profile) && (ln == LN_CALL) && argc >= 2 &&
       (lv_type(args[0]) == LV_SYMBOL || lv_type(args[0]) == LV_STRING)) {
     const char *target = lv_cstr(r, args[0]);
     lv_t receivers = args[1];
@@ -2924,7 +2807,6 @@ static lv_flow_t invoke(lv_runtime_t *r, lv_frame_t *f, const char *name,
     }
     return flow;
   }
-#endif
   // Classic Lingo method syntax supplies the receiver as the first argument.
   if (argc && (lv_type(args[0]) == LV_INSTANCE || lv_type(args[0]) == LV_SCRIPT)) {
     const lv_movie_t *owner = NULL;
@@ -3170,14 +3052,13 @@ static lv_flow_t invoke_method(lv_runtime_t *r, lv_frame_t *f,
     receiver = lv_instance(r, receiver);
     if (r->failed) return LV_RETURN;
   }
-#if DG_D10
   // rawNew makes the instance without running its new handler.
-  if (lv_type(receiver) == LV_SCRIPT && equal_text(name, "rawnew") && !argc) {
+  if (dg_p_d10(&r->profile) && lv_type(receiver) == LV_SCRIPT &&
+      equal_text(name, "rawnew") && !argc) {
     r->result = lv_instance(r, receiver);
     if (!expression) r->the_result = r->result;
     return LV_CONTINUE;
   }
-#endif
   const lv_movie_t *movie = NULL;
   lv_t context = receiver;
   const lv_handler_t *handler = resolve_method(r, f, &context, name, &movie);
@@ -3193,10 +3074,9 @@ static lv_flow_t invoke_method(lv_runtime_t *r, lv_frame_t *f,
     r->result = receiver;
     return LV_CONTINUE;
   }
-#if DG_D10
   // object.handler(#name) asks whether the object (or an ancestor)
   // implements the named handler; authored cleanup gates destroy() on it.
-  if (equal_text(name, "handler") && argc == 1 &&
+  if (dg_p_d10(&r->profile) && equal_text(name, "handler") && argc == 1 &&
       (lv_type(args[0]) == LV_SYMBOL || lv_type(args[0]) == LV_STRING) &&
       (lv_type(receiver) == LV_INSTANCE || lv_type(receiver) == LV_SCRIPT)) {
     const lv_movie_t *probe_movie = NULL;
@@ -3206,7 +3086,6 @@ static lv_flow_t invoke_method(lv_runtime_t *r, lv_frame_t *f,
     if (!expression) r->the_result = r->result;
     return LV_CONTINUE;
   }
-#endif
   if (contiguous && contiguous[0] == receiver) {
     lv_t result = {0};
     bool yield = false;
@@ -3228,22 +3107,15 @@ lv_flow_t lv_invoke_method_expr(lv_runtime_t *r, lv_frame_t *f, const char *name
 }
 // The steps a synchronous (expression) call may take before it fails: the
 // Director 8.5 ports walk whole animations in one (Birthday's preload).
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-#define LV_EXPRESSION_STEPS (1u << 22)
-#else
-#define LV_EXPRESSION_STEPS 65536u
-#endif
+static inline unsigned lv_expression_steps(const lv_runtime_t *r) {
+  return dg_p_d85(&r->profile) ? (1u << 22) : 65536u;
+}
+#define LV_EXPRESSION_STEPS lv_expression_steps(r)
 static void returned(lv_runtime_t *r, const lv_frame_t *frame) {
-#if DG_D10
-  // Director MX sets `the result` on every handler return, including VOID:
-  // authored code reads it after a tell to fetch an optional value and
-  // depends on VOID clearing the previous result.
-  if (!frame->expression)
+  // Director MX sets `the result` on every handler return, including VOID.
+  if (!frame->expression &&
+      (dg_p_d10(&r->profile) || lv_type(r->result) != LV_VOID))
     r->the_result = r->result;
-#else
-  if (!frame->expression && lv_type(r->result) != LV_VOID)
-    r->the_result = r->result;
-#endif
   r->depth--;
 }
 static bool abort_run(lv_runtime_t *r) {
@@ -3348,21 +3220,10 @@ lv_t lv_dispatch_method(lv_runtime_t *r, lv_frame_t *f, const char *name,
   while (!r->failed && r->depth > depth && steps++ < LV_EXPRESSION_STEPS) {
     if (!r->atomic_depth) {
       if (r->allocations_since_gc >= LV_OBJECTS / 2 ||
-#if DG_CAP_EMERGENCY_COLLECT
           r->object_count > LV_OBJECTS - 256 ||
-#else
-          r->object_count > LV_OBJECTS - LV_OBJECTS / 4 ||
-#endif
-#if DG_D10
-          r->heap_used > LV_HEAP_BYTES / 2
-#else
-          r->heap_used > LV_HEAP_BYTES * 3 / 4
-#endif
-      )
+          r->heap_used > LV_HEAP_BYTES / 2)
         lv_collect(r);
-#if DG_CAP_EMERGENCY_COLLECT
       r->step_serial = r->allocation_serial;
-#endif
     }
     lv_frame_t *child = &r->frames[r->depth - 1];
     flow = step_frame(r, child);
@@ -3382,29 +3243,12 @@ bool lv_run(lv_runtime_t *r, unsigned budget) {
     // passes. The uncompacted D5/D6 pass costs tens of milliseconds, and a
     // fixed 256 spent that on 3% of an 8192-entry table.
     if (r->allocations_since_gc >= LV_OBJECTS / 2 ||
-#if DG_CAP_EMERGENCY_COLLECT
         r->object_count > LV_OBJECTS - 256 ||
-#else
-        // Collection cannot run inside a step here — there is no in-place
-        // emergency pass below D7 — so a quarter of the table stays spare
-        // for whatever one step or atomic span allocates.
-        r->object_count > LV_OBJECTS - LV_OBJECTS / 4 ||
-#endif
-        // Collection runs between steps, so whatever a single step needs must
-        // fit in what is left. The D10 rollover-speech lists grow by tens of
-        // kilobytes at a time; half the heap is the margin they need.
-#if DG_D10
-        r->heap_used > LV_HEAP_BYTES / 2
-#else
-        r->heap_used > LV_HEAP_BYTES * 3 / 4
-#endif
-    )
+        r->heap_used > LV_HEAP_BYTES / 2)
       lv_collect(r);
-#if DG_CAP_EMERGENCY_COLLECT
     // The step boundary for the emergency in-place collector: everything
     // allocated from here on survives an allocation-failure pass.
     r->step_serial = r->allocation_serial;
-#endif
     lv_frame_t *frame = &r->frames[r->depth - 1];
     lv_flow_t flow = step_frame(r, frame);
     if (abort_run(r)) break;
@@ -3591,16 +3435,13 @@ LX_INLINE void op_chunk_count(lv_runtime_t *r, lv_frame_t *f, unsigned index) {
 }
 static lv_t store_chunk(lv_runtime_t *r, lv_t owner, const char *kind,
                        lv_t first, lv_t last, lv_t value, lv_t replaced) {
-#if DG_MODERN
-  if ((lv_type(owner)==LV_MEMBER || lv_type(owner)==LV_FIELD) && !r->failed) {
-    replaced=lv_text_utf8(r,replaced);
-    if(!r->services.text_splice || !r->services.text_splice(r,owner,kind,first,last,value,replaced))
-      lv_set(r,NULL,"text",owner,replaced);
+  if (dg_p_modern(&r->profile) &&
+      (lv_type(owner) == LV_MEMBER || lv_type(owner) == LV_FIELD) && !r->failed) {
+    replaced = lv_text_utf8(r, replaced);
+    if (!r->services.text_splice || !r->services.text_splice(r, owner, kind, first, last, value, replaced))
+      lv_set(r, NULL, "text", owner, replaced);
     return owner;
   }
-#else
-  (void)r;(void)owner;(void)kind;(void)first;(void)last;(void)value;
-#endif
   return replaced;
 }
 LX_INLINE void op_chunk_set(lv_runtime_t *r, lv_frame_t *f, unsigned index) {
@@ -3832,10 +3673,9 @@ static lv_t literal(lv_runtime_t *r, const char **p, unsigned depth,
     if (!r->failed) r->objects[lv_id(value)].geometry = geometry;
     return value;
   }
-#if DG_D10
   // Behavior parameters serialize authored member references. Resolve the
   // pair through the movie's cast table; this is data, never a handler call.
-  if (!strncmp(*p, "(member ", 8)) {
+  if (dg_p_d10(&r->profile) && !strncmp(*p, "(member ", 8)) {
     *p += 8;
     lv_t number = literal(r, p, depth + 1, valid);
     spaces(p);
@@ -3856,7 +3696,6 @@ static lv_t literal(lv_runtime_t *r, const char **p, unsigned depth,
     *valid = false;
     return (lv_t){0};
   }
-#endif
   if (**p == '[') {
     (*p)++;
     spaces(p);
@@ -3869,12 +3708,8 @@ static lv_t literal(lv_runtime_t *r, const char **p, unsigned depth,
       (*p)++;
       return list;
     }
-#if DG_D10
     // Circus keeps every lip-sync plot list in one 148 KB literal.
-    const unsigned item_limit = 65535;
-#else
-    const unsigned item_limit = 1024;
-#endif
+    const unsigned item_limit = dg_p_d10(&r->profile) ? 65535u : 1024u;
     for (unsigned n = 0; n < item_limit && *valid; n++) {
       lv_t item = literal(r, p, depth + 1, valid);
       spaces(p);

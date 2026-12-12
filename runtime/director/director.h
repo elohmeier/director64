@@ -4,46 +4,21 @@
 #include "cursor.h"
 #include "imaging.h"
 
-#if DG_D5
-#define DG_SPRITES 49
-#define DG_FILES 4
-#define DG_SOUND_CHANNELS 4
-#define DG_MAX_TEMPO 120
-#elif DG_D10
-// The D10 corpus authors sprite channels through 983 in 1,006-channel scores,
-// and its window movie keeps its code and cast archives loaded beside a
-// stage movie that links eleven external cast files.
+// Unified superset capacities: the D10 corpus authors sprite channels through
+// 983 in 1,006-channel scores and links eleven external cast files beside a
+// controller window. Version-specific limits are enforced at run time from
+// dg_profile_t.
 #define DG_SPRITES 1001
 #define DG_FILES 25
 #define DG_SOUND_CHANNELS 8
 #define DG_MAX_TEMPO 999
-#elif DG_CAP_WIDE
-#define DG_SPRITES 801
-#define DG_FILES 13
-#define DG_SOUND_CHANNELS 8
-#define DG_MAX_TEMPO 999
-#elif DG_EXTENDED
-#define DG_SPRITES 121
-#define DG_FILES 6
-#define DG_SOUND_CHANNELS 4
-#define DG_MAX_TEMPO 999
-#else
-#define DG_SPRITES 121
-#define DG_FILES 4
-#define DG_SOUND_CHANNELS 2
-#define DG_MAX_TEMPO 120
-#endif
 #define DG_SCORE_CHANNELS (DG_SPRITES + 5)
 // The longest sound playlist a channel keeps (Löwenzahn Optik queues
 // spoken sentences a few words at a time).
 #define DG_SOUND_QUEUE 16
-#if DG_D10
 // The exercises' initStamps rewrites a per-letter stamp member set; the
 // mutable field table holds every one of them beside the ordinary fields.
 #define DG_FIELDS 192
-#else
-#define DG_FIELDS 64
-#endif
 // Slot 0 is the search-path list. Slot 1 holds whatever is half-built and not
 // yet reachable from anywhere else — a marker list being filled in, a
 // behavior's parameter proplist — so a collection cannot take it. Channel
@@ -81,13 +56,9 @@
 #define DG_MOVEABLE 1024u
 #define DG_SIZE (DG_WIDTH | DG_HEIGHT)
 #define DG_FLAGS (DG_TYPE | DG_MOVEABLE)
-#if DG_MODERN
 #define DG_ROTATION 2048u
 #define DG_SKEW 4096u
 #define DG_ALL 8191u
-#else
-#define DG_ALL 2047u
-#endif
 // Set on a score delta that rewrites its channel's whole record, which is how
 // Director separates a new sprite span from a change inside the current one.
 // It rides above the property bits rather than in its own field because a
@@ -98,7 +69,6 @@
 // the delta's own mask says, so the frame pass can skip the rest.
 #define DG_TOUCHED 0x4000u
 #define DG_BEHAVIOR_ROOT (DG_FIELD_COLOR_ROOT + DG_FIELDS)
-#if DG_D10
 // Sixteen authored timeout objects; each slot roots its callback target.
 // The slot after the sprite behavior roots holds the actorList.
 #define DG_TIMEOUTS 16
@@ -120,39 +90,28 @@ _Static_assert(DG_AMP_ROOT < LV_ROOTS, "the amplitude root must fit in the Lingo
 #define DG_HELD_RESULT_ROOT (DG_AMP_ROOT + 1)
 _Static_assert(DG_HELD_RESULT_ROOT < LV_ROOTS, "the held result root must fit in the Lingo root table");
 _Static_assert(DG_HELD_RESULT_ROOT < DG_TEXT_PROBE_ROOT, "text measurement root must be independent");
-#endif
-// Every sprite's behavior root plus the actor-list slot must stay inside
-// the Lingo root table; the D10 bring-up overran this silently on host.
-// The plain D6 profile never touches behavior roots.
-#if DG_MODERN
 _Static_assert(DG_BEHAVIOR_ROOT + DG_SPRITES < LV_ROOTS,
                "behavior roots exceed the Lingo root table");
 _Static_assert(DG_BEHAVIOR_ROOT + DG_SPRITES < DG_TEXT_PROBE_ROOT,
                "text measurement root must not overlap behavior roots");
-#endif
 #define DG_HAS_BLEND 16u
 
-#if DG_MODERN
 typedef struct {
   const char *font_name;
   uint8_t font_id, size, align;
   int16_t ascent, descent, leading, line_height;
   uint32_t color;
-#if DG_EXTENDED
   const uint8_t *advances;
   const int16_t *kerning; // Printable ASCII pairs and signed kerning amounts (1/127 em).
   unsigned kerning_count;
   // Advance entries counted from codepoint 32. The measured D10 tables cover
   // 32..255; the D6 controller tables cover printable ASCII (95 entries).
   unsigned advance_count;
-#endif
 } dg_text_style_t;
-#endif
 typedef struct {
   const char *name;
   uint16_t frame;
 } dg_label_t;
-#if DG_D10
 typedef struct dg_film_frame dg_film_frame_t;
 typedef struct dg_film_track dg_film_track_t;
 typedef struct dg_flash_clip dg_flash_clip_t;
@@ -196,16 +155,12 @@ typedef struct {
   uint8_t operation, argument; // 1 add, 2 set, 3 font size, 4 unescaped text.
   bool method; // Receiver is target field rather than the containing sprite.
 } dg_flash_helper_t;
-#endif
-#if DG_EXTENDED
 // One authored cue point in a sound member: where it falls, and the name the
 // score's cuePassed handlers compare against.
 typedef struct {
   uint32_t milliseconds;
   const char *name;
 } dg_cue_t;
-#endif
-#if DG_MODERN
 // Initial character formatting. Offsets are UTF16 units in the authored text.
 typedef struct {
   uint32_t offset, rgb;
@@ -214,8 +169,6 @@ typedef struct {
   uint16_t layout_flags; // Host layout hints; not stored in RICH records.
 } dg_text_format_t;
 enum { DG_TEXT_NO_WRAP = 1, DG_TEXT_CLASSIC_FIELD = 2 };
-#endif
-#if DG_D10
 // Retained source vector polygon, before runtime vertexList changes.
 typedef struct {
   uint16_t vertex_count;
@@ -224,7 +177,6 @@ typedef struct {
   uint32_t stroke, fill; // 0xRRGGBB.
   bool filled, closed;
 } dg_vector_shape_t;
-#endif
 typedef struct {
   uint32_t id;
   uint16_t number, cast, type, width, height;
@@ -237,31 +189,22 @@ typedef struct {
   uint16_t film_count;
   const char *const *film_assets;
   uint8_t line_direction;
-#if DG_EXTENDED
   bool editable;
   uint32_t text_bytes, source_bytes;
   uint8_t cue_count;
   const dg_cue_t *cues;
-#endif
-#if DG_MODERN
   bool text_box_present, text_word_wrap;
   uint8_t text_box_type, text_margin, text_border, text_box_shadow;
   uint32_t text_box_bg;
   const dg_text_style_t *text_style, *text_insert_style;
-#endif
-#if DG_D5 || DG_D10
   // A digital video (D5) or DirectMedia video (D10, source Xtra 3): its
   // sound's asset and the authored flags (8 sound, 16 loop, 256 paused,
   // 512 no picture).
   const char *video_audio;
   uint32_t video_flags;
-#endif
-#if DG_D5 || DG_D10
   // Interleaved sound1/sound2 member ids, two entries per film frame.
   // NULL when the cast's sound-enable flag is clear.
   const uint32_t *film_sounds;
-#endif
-#if DG_D10
   uint8_t source_xtra; // 0 native, 1 Flash, 2 vectorShape, 3 DirectMedia, 4 QuickTime video, 5 color cursor.
   const dg_vector_shape_t *vector_shape;
   // The recorded dynamic Flash surface: authored frame labels over the
@@ -303,50 +246,38 @@ typedef struct {
   // Exact styles needed by script-created fields or TextFormat objects.
   uint16_t flash_font_count;
   const dg_text_style_t *const *flash_fonts;
-#endif
   uint16_t palette_count; // Exact authored CLUT size, 0 when absent.
   const uint32_t *palette;
   // Original transition cast data (optional TRAN package section).
   uint16_t transition_ms;
   uint8_t transition_type, transition_chunk, transition_area;
   bool transition_present;
-#if DG_MODERN
   const dg_text_format_t *text_formats;
   uint16_t text_format_count;
-#endif
 } dg_member_t;
 typedef struct {
   const char *name;
   uint16_t file, cast;
-#if DG_MODERN
   const char *const *shape_patterns;
-#endif
 } dg_cast_t;
-#if DG_EXTENDED
 typedef struct {
   uint32_t script;
   const char *parameters;
 } dg_behavior_t;
-#endif
 typedef struct {
   uint32_t member, script;
   int16_t x, y, width, height;
   // blend is normalized opacity; thickness retains D6's high flag bits.
   uint8_t ink, blend, type, flags, fore, back, thickness, stretch, trails;
-#if DG_MODERN
   // loc_z sits with type on the record's second cache line: the draw order
   // reads exactly those two of every active channel each tick.
   int16_t loc_z;
   uint16_t tempo, delay;
   uint32_t fore_rgb, back_rgb;
   int32_t rotation, skew; // degrees in hundredths, as stored in D8 scores
-#endif
-#if DG_EXTENDED
   const dg_behavior_t *behaviors;
   uint8_t behavior_count;
-#endif
 } dg_spec_t;
-#if DG_D10
 struct dg_film_track {
   uint16_t channel, count;
   uint32_t size;
@@ -367,8 +298,6 @@ typedef struct {
   dg_spec_t value;
   bool visible, puppet;
 } dg_film_child_t;
-#endif
-#if DG_D10
 typedef struct {
   uint16_t channel, film_frame;
   dg_spec_t value;
@@ -407,7 +336,6 @@ struct dg_flash_button {
   dg_film_frame_t states[4]; // Up, Over, Down, HitTest.
   const dg_flash_action_t *actions;
 };
-#endif
 typedef struct {
   uint16_t channel, mask;
   dg_spec_t value;
@@ -426,7 +354,6 @@ typedef struct {
 } dg_member_index_t;
 // The order member_index is built in; compiler/src/scene.rs mirrors this.
 uint32_t dg_member_name_hash(const char *);
-#if DG_D10
 // A text member's colour runs (first character, 0xRRGGBB) and hyperlinks
 // (1-based first and last character, data): Optik's lexicons colour their
 // link words and its Walk of Fame links by range. Only members that have
@@ -444,7 +371,6 @@ typedef struct {
   const dg_text_run_t *runs;
   const dg_link_t *links;
 } dg_text_extra_t;
-#endif
 typedef struct {
   const lv_movie_t *code;
   uint16_t id, tempo, cast_count, member_count, frame_count, label_count;
@@ -455,13 +381,9 @@ typedef struct {
   const dg_delta_t *deltas;
   const dg_label_t *labels;
   const uint32_t *palette;
-#if DG_MODERN
   uint32_t stage_color;
-#endif
-#if DG_D10
   uint16_t text_extra_count;
   const dg_text_extra_t *text_extras;
-#endif
 } dg_movie_t;
 typedef struct {
   dg_spec_t value;
@@ -471,32 +393,22 @@ typedef struct {
   // table touch four lines of a record, not eight (2026-09-26 profile).
   bool puppet, visible, stretch, trails;
   uint8_t moveable;
-#if DG_MODERN
   bool flip_h, flip_v, custom_quad;
-#endif
   unsigned auto_mask;
   unsigned film_frame;
   bool film_paused;
-#if DG_D10
   uint16_t film_instance; // Transient native-film playback instance, zero for a fresh stage sprite.
   uint8_t flash_variant, flash_clock; // One-based initial choice; independent nested clock modulo variants.
   double flash_phase; // Fractional Flash clock; absolute root frame for streamed audio.
   uint32_t flash_fixed_rate;
   uint8_t flash_mode, flash_settings; // Sprite overrides: mode bit1, fixed-rate bit2.
-#endif
-#if DG_MODERN
   float quad[8]; // offsets from sprite location, for authored script quads
-#endif
   dg_cursor_t cursor;
-#if DG_CAP_CONSTRAINTS
   int32_t constraint;
-#endif
-#if DG_D5 || DG_D10
   double video_time, video_rate;
   unsigned video_start, video_stop, video_serial, video_volume;
   uint32_t media_member;
   unsigned media_frame;
-#endif
 } dg_sprite_t;
 typedef struct {
   unsigned channel;
@@ -504,17 +416,11 @@ typedef struct {
 } dg_trail_t;
 typedef struct {
   bool used, write, append;
-#if DG_MODERN
   bool opened, dirty, external;
   int status;
-#endif
   unsigned file, position, length;
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
   // Birthday's room descriptions run to 18 KB of XML.
   char data[32768];
-#else
-  char data[16384];
-#endif
 } dg_file_t;
 struct dg_runtime;
 bool dg_text_format_property_get(lv_runtime_t *,lv_t,const char *,lv_t *);
@@ -538,14 +444,11 @@ typedef struct {
   void (*trace)(void *, const char *);
   bool (*hit)(void *, const dg_member_t *, unsigned, int, int);
   const char *(*long_date)(void *);
-#if DG_D10
   // The folder `the moviePath` answers; NULL answers the drive root.
   const char *(*movie_path)(void *);
   // The shipped data folder ("SPIEL/XML") FileIO falls back to for a file
   // the save archive does not hold; NULL for none.
   const char *(*data_folder)(void *);
-#endif
-#if DG_EXTENDED
   // How far into the sound on this channel playback has reached, in
   // milliseconds. Authored cue points fire off the mixer's own position
   // rather than a frame count, so a frame that holds for a line of speech
@@ -554,8 +457,6 @@ typedef struct {
   // One-based character position (cell left, bottom row) in field coordinates,
   // using the same line placement/alignment as the host's rendered glyphs.
   bool (*text_position)(void *, uint32_t member, int position, int *x, int *y);
-#endif
-#if DG_D10
   // Stream a converted external audio file on a sound channel; the name is
   // a virtual "folder/stem" pair, never a host path. NULL stops the channel.
   void (*play_file)(void *, unsigned, const char *);
@@ -583,23 +484,19 @@ typedef struct {
   // in field-local authored coordinates, independent of object opacity.
   bool (*flash_field_hit)(void *, struct dg_runtime *,
                           struct dg_flash_instance *, float x, float y);
-#endif
-#if DG_CAP_TEXT_BOX
   // Which character of a text member's box lies at (x, y) in that box, as
   // the host set it: 0-based in Unicode characters, -1 for none. `sprite`
   // names the channel showing it (its rectangle is the box), 0 for the
   // member's own size. NULL where no host lays text out.
   int (*text_char_at)(void *, uint32_t member, unsigned sprite, int x, int y);
-#endif
-#if DG_CAP_TEXT_BOX
   // Intrinsic wrapped line-box height at this authored width, or -1 on failure.
   // Width zero privately requests the first natural/fixed row pitch only;
   // this must not reenter dg_text_dimensions.
   int (*text_height)(void *, uint32_t member, unsigned width);
-#endif
 } dg_platform_t;
 typedef struct dg_runtime {
   lv_runtime_t *values;
+  dg_profile_t profile;
   dg_platform_t platform;
   void *context;
   const dg_movie_t *movie, *loaded[DG_FILES];
@@ -613,12 +510,10 @@ typedef struct dg_runtime {
   uint16_t stage_channels[DG_SPRITES];
   // seek_now's change masks, resident rather than a 3 KB stack array.
   uint16_t seek_changed[DG_SPRITES];
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
   // The frame each channel's live sprite span began on, and seek_now's
   // record of the last span start it replayed: a backward go that stays
   // inside a span keeps the span's behavior instances.
   uint16_t span_start[DG_SPRITES], seek_span[DG_SPRITES];
-#endif
   // The draw order, kept from one dg_draw_order call to the next while no
   // sprite changed: the hit test and the renderer each asked for it every
   // tick, and each walk read the type and depth of every active channel.
@@ -640,19 +535,15 @@ typedef struct dg_runtime {
   // Counts every committed change to what the stage shows, so a platform can
   // recognize a frame it has already composited.
   unsigned visual_revision;
-#if DG_CAP_KEYBOARD
   // Director uses Macintosh virtual key codes, including the arrow keys.
   uint8_t key_chars[128];
   uint32_t keys_down[4];
   struct { uint8_t code, character; bool down; } key_events[32];
   unsigned key_first, key_count, key_event_tick;
   uint8_t key_code, key_character;
-#if DG_D7_OR_D10 || DIRECTOR64_FULL_ENGINE
   bool mouse_hit_valid;
   int mouse_hit_x, mouse_hit_y;
   unsigned mouse_hit_result;
-#endif
-#if DG_D10
   // The one authored controller window owns a playhead/interpreter context;
   // globals and heap objects are shared with the stage. Hidden windows tick.
   const dg_movie_t *window_movie, *window_home;
@@ -669,34 +560,25 @@ typedef struct dg_runtime {
   bool window_native;
   unsigned window_revision;
   // Channel-0 frame behaviors receive beginSprite when their span begins.
-  // The span is identified by its parameter block, not by the script member:
-  // consecutive spans routinely re-use one behavior with different authored
-  // properties, which is how the castle introduction names each of its twelve
-  // narration cues.
   uint32_t frame_script_member;
   bool frame_script_begin_pending;
-#if DG_EXTENDED
   const dg_behavior_t *frame_behaviors;
-#endif
   // Authored castLib fileName swaps: a named cast library rebinds to another
-  // cast archive (class-specific Structure casts). Members of the swapped
-  // library resolve into the target archive's single External cast.
+  // cast archive (class-specific Structure casts).
   struct {
     char name[20], stem[20];
     const dg_movie_t *target;
   } cast_swaps[4];
   unsigned cast_swap_count;
   // Mutable save-cast storage: castLib fileName can retarget a cast
-  // archive's records to a virtual save file ("save", "save01"…), the
-  // per-player profile mechanism.
+  // archive's records to a virtual save file ("save", "save01"…).
   struct {
     uint32_t file;
     char name[24];
   } cast_stores[4];
   unsigned cast_store_count;
   // Authored timeout objects: each period the runtime calls the rooted
-  // target's handler. Timeouts survive movie changes; authored cleanup
-  // forgets the non-persistent ones through `the timeoutList`.
+  // target's handler.
   struct {
     char name[24], handler[24];
     uint32_t period, next;
@@ -718,8 +600,6 @@ typedef struct dg_runtime {
   struct dg_flash_state *flash_state;
   struct { uint32_t member; uint16_t volume; uint8_t state, channel; } swa[DG_FIELDS];
   unsigned swa_count;
-#endif
-#endif
   unsigned drag_sprite;
   int drag_offset_x, drag_offset_y;
   bool mouse_down, mouse_pressed, mouse_released, mouse_up_dispatch,
@@ -727,49 +607,31 @@ typedef struct dg_runtime {
   uint32_t sound_serial[DG_SOUND_CHANNELS], sounds[DG_SOUND_CHANNELS];
   bool sound_paused[DG_SOUND_CHANNELS];
   bool sound_puppet[DG_SOUND_CHANNELS];
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-  // Each sound object's playlist (queue/setPlaylist): members still to
-  // play, and whether the channel moves on to the next one by itself.
+  // Each sound object's playlist (queue/setPlaylist).
   uint32_t sound_queue[DG_SOUND_CHANNELS][DG_SOUND_QUEUE];
   uint8_t sound_queue_count[DG_SOUND_CHANNELS];
   bool sound_chain[DG_SOUND_CHANNELS];
-  // Each channel's stereo pan (-100..100), kept for scripts that read it
-  // back; the mixer plays every channel centred.
+  // Each channel's stereo pan (-100..100).
   int8_t channel_pan[DG_SOUND_CHANNELS];
-  // The legacy idle timeout: the handler named by the timeoutScript runs
-  // once no input arrived for timeoutLength ticks.
   // The Amplitude Xtra: curve samples per second and the channel it follows.
   uint16_t amp_resolution, amp_channel;
   // Whether the edited field's own keyDown handlers passed the typed key.
   bool text_passed;
-#endif
-#if DG_D10
   uint32_t timeout_length, last_input_tick;
   int32_t idle_handler_period;
   char timeout_script[32];
-#endif
-#if DG_EXTENDED
-  // Cue-point delivery per sound channel. The serial is the one the channel
-  // held when this state was taken, so replacing what a channel plays starts
-  // its cue list again without the sound path having to say so.
+  // Cue-point delivery per sound channel.
   struct {
     const dg_member_t *member;
     uint32_t serial;
-    // The service loop runs hundreds of times between ticks and playback
-    // cannot move in between, so the channel's position is read once a tick
-    // and held here.
     uint32_t polled;
     unsigned position;
     uint8_t next;
   } cue_state[DG_SOUND_CHANNELS];
-#endif
   unsigned transition_type, transition_serial;
-  // A queued effect is consumed at the next stage presentation. Wall-clock
-  // ticks and audio continue while its destination frame's Lingo waits.
   unsigned transition_duration, transition_chunk, transition_area;
   uint32_t transition_start;
   bool transition_pending, transition_active;
-#if DG_EXTENDED
   uint16_t behavior_channel, behavior_cursor;
   char behavior_event[32];
   struct { dg_member_t member; char name[64]; } dynamic_members[32];
@@ -785,42 +647,23 @@ typedef struct dg_runtime {
   bool idle_started, idle_handled;
   bool right_mouse_down, notice_armed;
   char notice[160];
-#endif
-#if DG_MODERN
   char next_movie_label[80];
   uint32_t hilite_member;
   unsigned hilite_start, hilite_end; // UTF16 boundaries, zero-based/end-exclusive.
-#endif
-#if DG_D10
-  // The room engine drives its characters through actorList stepFrame.
   unsigned actor_cursor;
-#endif
-#if DG_D5
-  unsigned score_wait, rollover_sprite, actor_cursor, mouse_up_sprite;
-  unsigned input_event, input_stage, input_channel;
-  bool pass_event;
-  bool native_dialog, window_open, window_cleanup, source_paused, stopped_movie;
+  // Director 5 specific state.
+  unsigned score_wait, rollover_sprite, mouse_up_sprite;
+  unsigned input_event;
+  bool native_dialog, window_cleanup, source_paused, stopped_movie;
   void *suspended_stage;
-  char mouse_down_script[80];
   char alert_text[160];
   unsigned alert_until;
-#endif
-#if DG_MODERN
-  // Any cast member or non-VOID behavior root is event-eligible. Keep this
-  // compact index live on every mutation instead of rereading every large sprite.
+  // Event eligibility index and missing-handler memo.
   uint32_t event_channels[(DG_SPRITES + 31) / 32];
-  // Missing standard events only; IDs survive overlay relocation, and enter
-  // clears these facts before any newly loaded movie can use them.
   struct {
     uint32_t member;
     uint8_t missing;
-  } event_misses[
-#if DG_CAP_WIDE
-      512
-#else
-      128
-#endif
-  ];
+  } event_misses[512];
   uint16_t score_delay, begin_cursor, hover_sprite, current_event_sprite;
   bool start_movie_pending;
   bool exit_lock, search_current_folder;
@@ -842,7 +685,6 @@ typedef struct dg_runtime {
   uint16_t text_format_count;
   uint32_t text_format_members[1024];
   dg_text_format_t text_format_runs[1024];
-#if DG_CAP_TEXT_BOX
   bool field_box_live[DG_FIELDS];
   uint8_t field_box_types[DG_FIELDS]; // 1 adjust, 2 fixed, 3 scroll.
   uint8_t field_margins[DG_FIELDS],field_borders[DG_FIELDS],field_box_shadows[DG_FIELDS];
@@ -851,37 +693,24 @@ typedef struct dg_runtime {
   bool field_word_wrap[DG_FIELDS];
   uint16_t field_widths[DG_FIELDS], field_heights[DG_FIELDS], field_content_heights[DG_FIELDS];
   uint32_t field_measure_revision[DG_FIELDS];
-#endif
   bool begin_pending[DG_SPRITES];
-#endif
-#if DG_D10
   // Folder-qualified movie names run long (LEXIKON_TEIL1__LEXIKON_M_TRAEGHEIT.DXR).
   char next_movie[64], mouse_up_script[64];
-#else
-  char next_movie[32], mouse_up_script[64];
-#endif
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
   // A click since the frame began: the tempo channel's wait for one.
   bool tempo_clicked;
   // `play movie` returns: the calling movie and frame `play done` resumes.
   char play_return[4][64];
   unsigned play_return_frame[4], play_depth;
-#endif
-#if DG_D10
   // The original navigation path for folder-qualified packaged movies.
   char next_movie_path[96];
   dg_film_child_t film_children[DG_FILM_CHILDREN];
   unsigned film_child_count;
   struct dg_film_playback *film_playback;
   // The name `the movieName` answers when the platform entered the movie
-  // by an authored long name its 8.3 file truncates ("Baumhoehle.dxr");
-  // empty answers the file's own name.
+  // by an authored long name its 8.3 file truncates ("Baumhoehle.dxr").
   char movie_alias[40];
-#endif
-#if DG_EXTENDED
-  char mouse_down_script[64], key_down_script[64];
+  char mouse_down_script[80], key_down_script[64];
   bool mouse_down_dispatch;
-#endif
   unsigned next_movie_frame;
   dg_file_t files[4];
   char file_names[4][256];
@@ -893,42 +722,15 @@ typedef struct dg_runtime {
   dg_cursor_t cursor;
   int sound_level, color_depth, float_precision;
   int click_x, click_y;
-  // Whether the code for a member or behavior script declares any mouse
-  // handler. That is a fact about the generated handler table, but reading it
-  // walks every handler the owning movie declares, and hit testing asks it
-  // about several sprites on every tick. Direct-mapped by member/script ID;
-  // enter drops these before newly loaded overlays can answer differently.
-  // Appended so the sprite and score tables above keep their offsets.
   struct {
     uint32_t id;
     uint8_t known, mouse;
   } mouse_memo[64];
-#if DG_MODERN
-  // Whether a channel's current member is a film loop. Every frame asks this
-  // of every member-bearing channel — eighty-odd at the train station, of
-  // which a handful animate — and answering it means resolving the member
-  // through its movie. The member ID is the whole key: a different ID
-  // recomputes, and enter clears the table because IDs belong to the set of
-  // movies loaded then. Appended so the tables above keep their offsets.
   uint32_t film_member[DG_SPRITES];
   uint8_t film_loop_channel[DG_SPRITES];
-  // The channels whose member is a film loop, kept current by
-  // event_channel_changed, with the member each holds: the frame advance
-  // walks these bits instead of reading every member-bearing sprite.
   uint32_t film_channels[(DG_SPRITES + 31) / 32];
   const dg_member_t *film_loop_member[DG_SPRITES];
-  // Channels known to start nothing for a standard frame event, indexed by
-  // that event's bit position. This is the per-channel view of event_misses:
-  // the same fact, indexed so a phase skips a silent channel in the bit scan
-  // instead of resolving its member and hashing it. A station frame asks
-  // eighty-odd channels for three events and almost none of them answer.
-  // Only channels without a behavior list are recorded — a list's instances
-  // can gain a handler without the channel changing — and
-  // event_channel_changed drops a channel's bits the moment its member or
-  // its list does, which is the same funnel event_channels relies on.
   uint32_t event_quiet[3][(DG_SPRITES + 31) / 32];
-#endif
-#if DG_D10
   // Owned Imaging Lingo surfaces, reclaimed by script reachability.
   dg_imaging_t *imaging;
   struct dg_linked_state *linked_state;
@@ -936,8 +738,6 @@ typedef struct dg_runtime {
   struct dg_runtime *linked_parent;
   struct dg_runtime *linked_sound_owner[DG_SOUND_CHANNELS];
   uint32_t linked_flags;
-  // Per-boot instance identity for platform resources; never reuse a removed
-  // child's video/audio handle even if the allocator reuses its address.
   uint32_t linked_instance, linked_next_instance;
   uint32_t linked_frame_serial;
   unsigned linked_depth, linked_focus;
@@ -946,13 +746,9 @@ typedef struct dg_runtime {
   uint32_t film_sound_instance[2];
   uint32_t linked_channels[(DG_SPRITES + 31) / 32];
   uint32_t flash_direct_channels[(DG_SPRITES + 31) / 32];
-
-#endif
 } dg_runtime_t;
 static inline const uint32_t *dg_stage_palette(const dg_runtime_t *d) {
-#if DG_D10
   while (d->linked_parent) d = d->linked_parent;
-#endif
   return d->palette_active ? d->active_palette : d->movie ? d->movie->palette : NULL;
 }
 
@@ -961,69 +757,52 @@ const char *dg_shape_texture(const dg_runtime_t *, const dg_member_t *, unsigned
 
 // Stable during an instance's lifetime and distinct across linked movies.
 static inline unsigned dg_video_player_id(const dg_runtime_t *d, unsigned channel) {
-#if DG_D10
   return d->linked_instance * DG_SPRITES + channel;
-#else
-  (void)d;
-  return channel;
-#endif
 }
 
-#if DG_MODERN
 const dg_text_format_t *dg_text_formats(dg_runtime_t *,uint32_t,unsigned *);
 bool dg_text_format_splice(dg_runtime_t *,uint32_t,const char *,lv_t,lv_t,lv_t,lv_t);
-#endif
-void dg_init(dg_runtime_t *, lv_runtime_t *, dg_platform_t, void *,
-             const char *const *, unsigned, uint32_t);
+void dg_init_profile(dg_runtime_t *, lv_runtime_t *, dg_profile_t, dg_platform_t, void *,
+                     const char *const *, unsigned, uint32_t);
+static inline void dg_init(dg_runtime_t *d, lv_runtime_t *r, dg_platform_t p, void *ctx,
+                           const char *const *globals, unsigned count, uint32_t seed) {
+  dg_init_profile(d, r, dg_profile_default(), p, ctx, globals, count, seed);
+}
+void dg_set_profile(dg_runtime_t *, dg_profile_t);
 bool dg_enter(dg_runtime_t *, const dg_movie_t *, unsigned,
               const dg_movie_t *const *, unsigned);
 dg_cursor_t dg_cursor_at(dg_runtime_t *, int, int);
 dg_cursor_t dg_cursor_current(dg_runtime_t *);
 // Also called before a platform unloads old audio resources; idempotent.
 void dg_stop_sounds(dg_runtime_t *);
-#if DG_CAP_TEXT_BOX
 typedef struct { unsigned margin,border,shadow; uint32_t bg_rgb; bool wrap,present; } dg_text_box_settings_t;
 bool dg_text_box_settings(dg_runtime_t *,uint32_t member,dg_text_box_settings_t *);
 bool dg_text_dimensions(dg_runtime_t *, uint32_t member, bool content,
                          unsigned *width, unsigned *height);
-#endif
 unsigned dg_opacity(const dg_sprite_t *);
 unsigned dg_film_pose(const dg_member_t *, const dg_sprite_t *);
 unsigned dg_film_storage_pose(const dg_member_t *, const dg_sprite_t *);
 const char *dg_film_asset(const dg_member_t *, const dg_sprite_t *);
 bool dg_tick(dg_runtime_t *, int, int, bool, unsigned);
-#if DG_EXTENDED
 bool dg_edit_text(dg_runtime_t *, unsigned sprite, const char *text);
 bool dg_text_editable(dg_runtime_t *, unsigned sprite);
-#endif
 bool dg_transition_ready(const dg_runtime_t *);
-#if DG_CAP_KEYBOARD
 void dg_key(dg_runtime_t *, unsigned code, unsigned character, bool down);
-#endif
 // Service scripts and score events with bounded work, without advancing time.
 bool dg_service(dg_runtime_t *, unsigned);
 // Rational 60 Hz platform clock; bounded work retains all elapsed time.
 bool dg_clock_advance(uint64_t *, uint64_t, unsigned *);
 bool dg_seek(dg_runtime_t *, unsigned);
 const dg_member_t *dg_member(dg_runtime_t *, uint32_t);
-#if DG_D5 || DG_D10
 // Converted native video, including QuickTime and DirectMedia Xtras.
 static inline bool dg_is_video(const dg_member_t *m) {
-#if DG_D5
-  return m && m->type == 10;
-#else
   return m && (m->type == 10 || (m->type == 15 && (m->source_xtra == 3 || m->source_xtra == 4)));
-#endif
 }
 // Flash stream sound uses the same per-instance media players as video,
 // while its picture continues through the live Flash compositor.
 static inline bool dg_is_flash_audio(const dg_member_t *m) {
-#if DG_D10
   return m && m->source_xtra == 1 && m->flash_audio_positions &&
          m->video_audio && *m->video_audio && m->rate;
-#else
-  (void)m; return false;
-#endif
 }
 static inline bool dg_has_media(const dg_member_t *m) {
   return dg_is_video(m) || dg_is_flash_audio(m);
@@ -1034,12 +813,9 @@ static inline double dg_media_duration(const dg_member_t *m) {
 static inline bool dg_media_sound(const dg_member_t *m) {
   return dg_is_flash_audio(m) || (m->video_flags & 8);
 }
-#endif
 const dg_movie_t *dg_loaded(dg_runtime_t *, unsigned);
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
 // A text member's colour runs and hyperlinks, NULL when it has none.
 const dg_text_extra_t *dg_text_extra(dg_runtime_t *, uint32_t member);
-#endif
 bool dg_event(dg_runtime_t *, const char *, unsigned);
 unsigned dg_hit(dg_runtime_t *, int, int);
 unsigned dg_mouse_hit(dg_runtime_t *, int, int);
@@ -1056,7 +832,6 @@ void dg_update_stage(dg_runtime_t *);
 // Required after direct sprite or behavior-root mutations outside the Lingo
 // property services; refreshes D8 event eligibility even if already stage-dirty.
 void dg_sprite_changed(dg_runtime_t *, unsigned);
-#if DG_D10
 uint32_t dg_film_sound(dg_runtime_t *, unsigned root, unsigned channel, unsigned *pose, unsigned *source);
 void dg_films_dispose(dg_runtime_t *);
 void dg_film_reset(dg_runtime_t *, unsigned stage_channel);
@@ -1072,8 +847,6 @@ unsigned dg_film_frame(dg_runtime_t *, lv_t parent, bool last);
 unsigned dg_film_last_channel(dg_runtime_t *, lv_t parent);
 bool dg_film_recorded_layer(dg_runtime_t *, const dg_member_t *, unsigned pose, unsigned channel, dg_film_layer_t *);
 bool dg_film_child_layer(dg_runtime_t *, unsigned parent, unsigned channel, dg_film_layer_t *);
-#endif
-#if DG_D10
 // NULL until image pixels are changed or assigned. Mutations invalidate the stage.
 const dg_pixel_image_t *dg_member_image(const dg_runtime_t *, uint32_t member);
 // Cached exterior-white matte for owned mutable images; NULL on failure.
@@ -1106,5 +879,4 @@ dg_runtime_t *dg_window_begin(dg_runtime_t *);
 void dg_window_end(dg_runtime_t *);
 // Canonical mutable member owner, for callbacks using the active member roots.
 dg_runtime_t *dg_member_context(dg_runtime_t *, uint32_t member);
-#endif
 #endif

@@ -33,7 +33,7 @@ impl Profile {
         self.version == 500
     }
     pub fn d10(&self) -> bool {
-        self.version >= 1000 || self.full_engine
+        self.version >= 850 || self.full_engine
     }
 }
 

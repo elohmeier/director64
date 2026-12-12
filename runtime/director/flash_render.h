@@ -5,7 +5,6 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
-#if DG_D10
 // RGBA uses the same low-byte-red layout as Imaging Lingo and the web stage.
 // left/top are pixel coordinates at the host's pixels-per-authored-unit scale.
 typedef struct {
@@ -430,5 +429,4 @@ static bool dg_flash_render(dg_runtime_t *d, unsigned sprite,
   }
   return dg_flash_raster_instance(d, root, host, out, 0, true, false);
 }
-#endif
 #endif

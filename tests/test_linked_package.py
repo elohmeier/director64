@@ -196,7 +196,7 @@ def test_linked_movie_metadata_survives_packaging(tmp_path):
         package, "--bytecode", root / "runtime/lingo/lingo_bytecode.h",
         "--meta", tmp_path / "meta.json",
     ], check=True, capture_output=True)
-    assert package.read_bytes()[4:6] == b"\x09\0"
+    assert package.read_bytes()[4:6] == b"\x0a\0"
     executable = tmp_path / "load"
     subprocess.run([
         "cc", "-std=c17", "-Wall", "-Wextra", "-Werror", "-pedantic",

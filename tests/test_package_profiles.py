@@ -11,6 +11,18 @@ from director64.project import converter, repository
 from director64.web import validate_package
 
 
+@pytest.fixture(scope="module")
+def profile_loader(tmp_path_factory):
+    root = repository()
+    executable = tmp_path_factory.mktemp("package-loader") / "load"
+    subprocess.run([
+        "cc", "-std=c17", "-Wall", "-Wextra", "-Werror", "-pedantic",
+        "-Iruntime/director", "-Iruntime/lingo", "-Iruntime/package",
+        "tests/native/test_package_profiles.c", "runtime/package/package.c", "-o", executable,
+    ], cwd=root, check=True, capture_output=True, text=True)
+    return executable
+
+
 @pytest.mark.parametrize(
     ("version", "extended", "full"),
     [(500, False, False), (600, False, False), (600, True, False),
@@ -18,7 +30,9 @@ from director64.web import validate_package
      (600, True, True), (700, True, True), (800, True, True)],
     ids=["d5", "d6", "d6-extended", "d7", "d8", "d85", "d10", "d6-full", "d7-full", "d8-full"],
 )
-def test_rust_package_member_layout_loads_in_matching_c_profile(tmp_path, version, extended, full):
+def test_rust_package_member_layout_loads_in_matching_c_profile(
+    tmp_path, profile_loader, version, extended, full
+):
     root = repository()
     style = {"fontName": "Fixture", "fontId": 3, "size": 13, "color": 0x123456,
              "ascent": 10, "descent": 3, "leading": 2, "lineHeight": 15, "align": 1}
@@ -60,19 +74,7 @@ def test_rust_package_member_layout_loads_in_matching_c_profile(tmp_path, versio
         package, "--bytecode", root / "runtime/lingo/lingo_bytecode.h",
         "--meta", tmp_path / "meta.json",
     ], check=True, capture_output=True, text=True)
-    runtime_version = 10 if version == 850 else version // 100
-    flags = [f"-DDIRECTOR64_DIRECTOR_VERSION={runtime_version}",
-             f"-DDIRECTOR64_EXTENDED_D6={int(extended)}",
-             f"-DDIRECTOR64_FULL_ENGINE={int(full)}"]
-    if version == 850:
-        flags.append("-DDIRECTOR64_D85=1")
-    executable = tmp_path / "load"
-    subprocess.run([
-        "cc", "-std=c17", "-Wall", "-Wextra", "-Werror", "-pedantic", *flags,
-        "-Iruntime/director", "-Iruntime/lingo", "-Iruntime/package",
-        "tests/native/test_package_profiles.c", "runtime/package/package.c", "-o", executable,
-    ], cwd=root, check=True, capture_output=True, text=True)
-    subprocess.run([executable, package], check=True, capture_output=True, text=True)
+    subprocess.run([profile_loader, package], check=True, capture_output=True, text=True)
     # The production APK gate must exercise that same complete loader, not
     # just accept a valid format/profile header around broken member records.
     game = SimpleNamespace(root=root, directory=tmp_path,

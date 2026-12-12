@@ -1,7 +1,6 @@
 #ifndef DIRECTOR64_FILM_TRANSFORM_H
 #define DIRECTOR64_FILM_TRANSFORM_H
 #include "film_render.h"
-#if DG_D10
 typedef struct {
   float quad[8], left, top, width, height;
   bool flip_h, flip_v;
@@ -188,5 +187,4 @@ static inline bool dg_film_isolated_safe(dg_runtime_t *d, unsigned parent,
   (void)member;
   return !d->values->failed;
 }
-#endif
 #endif

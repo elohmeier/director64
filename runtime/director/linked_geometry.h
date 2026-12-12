@@ -1,7 +1,6 @@
 #ifndef DIRECTOR64_LINKED_GEOMETRY_H
 #define DIRECTOR64_LINKED_GEOMETRY_H
 #include "director.h"
-#if DG_D10
 // Macromedia Using Director MX2004, p203: Scale fits the sprite rectangle;
 // Crop retains the movie's default dimensions, optionally centered in that
 // rectangle. The on-disk flags (noCrop=2, center=1) are format facts checked
@@ -20,5 +19,4 @@ static inline bool dg_linked_uv(const dg_member_t *member, const dg_sprite_t *sp
   }
   return *u >= 0 && *u < 1 && *v >= 0 && *v < 1;
 }
-#endif
 #endif

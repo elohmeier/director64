@@ -1,7 +1,6 @@
 #ifndef DIRECTOR64_FILM_CHANNELS_H
 #define DIRECTOR64_FILM_CHANNELS_H
 #include "director.h"
-#if DG_D10
 // Native films usually occupy only a few of the thousand possible channels.
 // Keep the union in a small stack bitset, preserving ascending draw order and
 // including script-created channels without scanning every absent channel.
@@ -39,5 +38,4 @@ static inline unsigned dg_film_channels_next(dg_film_channels_t *set) {
   }
   return 0;
 }
-#endif
 #endif

@@ -1,6 +1,5 @@
 // Load actual Rust output, including nonempty data on both sides of every
-// profile-dependent member tail. A separately handwritten binary cannot
-// catch a writer/loader family mismatch.
+// profile-dependent member tail, using one universal package loader binary.
 #include "package.h"
 #include <assert.h>
 #include <stdio.h>
@@ -19,11 +18,11 @@ int main(int argc, char **argv) {
   dg_package_t package = {0};
   char error[256];
   if (!dg_package_load(&package, bytes, (size_t)length, bytes + 12, error, sizeof(error))) {
-    fprintf(stderr, "profile %u extended %u: %s\n", DIRECTOR64_DIRECTOR_VERSION,
-            DG_EXTENDED, error);
+    fprintf(stderr, "package load failed: %s\n", error);
     free(bytes);
     return 1;
   }
+  const dg_profile_t *prof = &package.profile;
   assert(package.movie_count == 1);
   const dg_movie_t *movie = package.registry[0];
   assert(movie->id == 1 && movie->tempo == 27 && movie->member_count == 5);
@@ -33,28 +32,28 @@ int main(int argc, char **argv) {
   assert(film->line_direction == 6 && film->width == 17 && film->height == 19);
   assert(!strcmp(film->film_assets[0], "first.fdi"));
   assert(!strcmp(film->film_assets[1], "second.fdi"));
-#if DG_D10
-  assert(film->flash_variant_count == 1 && film->source_xtra == 0);
-  assert(!film->flash_clip_count && !film->film_track_count);
-#endif
-#if DG_D5 || DG_D10
-  assert(film->film_sounds && film->film_sounds[0] == DG_ID(1, 1, 4));
-  assert(!film->film_sounds[1] && !film->film_sounds[2]);
-  assert(film->film_sounds[3] == DG_ID(1, 1, 4));
-#endif
+  if (dg_p_d10(prof)) {
+    assert(film->flash_variant_count == 1 && film->source_xtra == 0);
+    assert(!film->flash_clip_count && !film->film_track_count);
+  }
+  if (dg_p_d5(prof) || dg_p_d10(prof)) {
+    assert(film->film_sounds && film->film_sounds[0] == DG_ID(1, 1, 4));
+    assert(!film->film_sounds[1] && !film->film_sounds[2]);
+    assert(film->film_sounds[3] == DG_ID(1, 1, 4));
+  }
   assert(text->type == 3 && !strcmp(text->name, "Text"));
-#if DG_EXTENDED
-  assert(text->editable && text->text_bytes == 3 && !memcmp(text->text, "A\0B", 4));
-  assert(text->source_bytes == 3079 && text->cue_count == 1);
-  assert(text->cues[0].milliseconds == 1234 && !strcmp(text->cues[0].name, "Tail cue"));
-#else
-  assert(!strcmp(text->text, "Text tail"));
-#endif
-#if DG_MODERN
-  assert(text->text_style && !strcmp(text->text_style->font_name, "Fixture"));
-  assert(text->text_style->size == 13 && text->text_style->color == 0x123456);
-  assert(text->text_insert_style && text->text_insert_style->size == 14);
-#endif
+  if (dg_p_extended(prof)) {
+    assert(text->editable && text->text_bytes == 3 && !memcmp(text->text, "A\0B", 4));
+    assert(text->source_bytes == 3079 && text->cue_count == 1);
+    assert(text->cues[0].milliseconds == 1234 && !strcmp(text->cues[0].name, "Tail cue"));
+  } else {
+    assert(!strcmp(text->text, "Text tail"));
+  }
+  if (dg_p_modern(prof)) {
+    assert(text->text_style && !strcmp(text->text_style->font_name, "Fixture"));
+    assert(text->text_style->size == 13 && text->text_style->color == 0x123456);
+    assert(text->text_insert_style && text->text_insert_style->size == 14);
+  }
   const dg_member_t *palette = &movie->members[2], *sound = &movie->members[3];
   assert(palette->type == 4 && palette->palette_count == 16);
   for (unsigned i = 0; i < 16; i++) assert(palette->palette[i] == 0x123400 + i);
@@ -70,6 +69,6 @@ int main(int argc, char **argv) {
   assert(!strcmp(movie->labels[0].name, "Tail") && movie->labels[0].frame == 1);
   dg_package_free(&package);
   free(bytes);
-  puts("Rust package member layout matches C runtime profile");
+  puts("Rust package member layout matches universal C loader");
   return 0;
 }

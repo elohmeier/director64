@@ -2,7 +2,6 @@
 #define DIRECTOR64_FILM_BOUNDS_H
 #include "film_render.h"
 #include "ink.h"
-#if DG_D10
 typedef struct {
   unsigned left, top, width, height;
 } dg_film_bounds_t;
@@ -99,5 +98,4 @@ static inline dg_film_bounds_t dg_film_bounds(dg_runtime_t *d, unsigned channel,
   return (dg_film_bounds_t){(unsigned)left, (unsigned)top,
                             (unsigned)(right - left), (unsigned)(bottom - top)};
 }
-#endif
 #endif

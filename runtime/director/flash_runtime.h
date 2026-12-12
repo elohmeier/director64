@@ -2,7 +2,6 @@
 #define DIRECTOR64_FLASH_RUNTIME_H
 #include "avm1.h"
 #include "director.h"
-#if DG_D10
 typedef struct dg_flash_state dg_flash_state_t;
 typedef struct dg_flash_instance dg_flash_instance_t;
 typedef struct {
@@ -79,5 +78,4 @@ void dg_flash_key(dg_runtime_t *, unsigned mac_code, unsigned character,
 unsigned dg_flash_audio_count(dg_runtime_t *);
 bool dg_flash_audio_at(dg_runtime_t *, unsigned, dg_flash_audio_t *);
 void dg_flash_dispose(dg_runtime_t *);
-#endif
 #endif

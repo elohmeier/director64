@@ -33,11 +33,16 @@ typedef struct {
 
 typedef struct {
     int32_t x, y;
+    int32_t width, height;
     uint16_t held, pressed, released;
     bool connected;
 } input_state_t;
 
-void input_init(input_state_t *state);
+void input_init_stage(input_state_t *state, int32_t width, int32_t height);
+static inline void input_init(input_state_t *state) {
+    input_init_stage(state, SCREEN_W, SCREEN_H);
+}
+void input_set_stage(input_state_t *state, int32_t width, int32_t height);
 void input_center(input_state_t *state);
 void input_update(input_state_t *state, const input_sample_t *sample);
 

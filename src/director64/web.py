@@ -505,26 +505,45 @@ def game_defines(game: GameSpec) -> list[str]:
     return defines
 
 
+def package_validator(root: Path) -> Path:
+    """One universal package validator binary under build/tools/package-validate."""
+    from .convert import built
+
+    def compile_tool(folder: Path) -> None:
+        subprocess.run(
+            [
+                os.environ.get("CC", "cc"),
+                "-std=c17", "-O1", "-Wall", "-Wextra", "-Werror", "-pedantic",
+                *(f"-I{p}" for p in (
+                    "runtime/director", "runtime/lingo", "runtime/interaction",
+                    "runtime/storage", "runtime/package",
+                )),
+                "tools/director/validate-package.c", "runtime/package/package.c",
+                "-o", str(folder / "package-validate"),
+            ],
+            cwd=root,
+            check=True,
+        )
+
+    inputs = [
+        "tools/director/validate-package.c",
+        "runtime/package",
+        "runtime/director/director.h",
+        "runtime/director/cursor.h",
+        "runtime/director/imaging.h",
+        "runtime/director/film_track.h",
+        "runtime/lingo/family.h",
+        "runtime/lingo/lingo_runtime.h",
+        "runtime/lingo/lingo_bytecode.h",
+        "runtime/lingo/lingo_names.h",
+    ]
+    return built(root, "package-validate", inputs, compile_tool) / "package-validate"
+
+
 def validate_package(game: GameSpec, output: Path, package: Path) -> dict:
-    """Load every package record with the production, profile-specific loader."""
-    folder = output / "gen"
-    folder.mkdir(parents=True, exist_ok=True)
-    tool = folder / "package-validate"
-    subprocess.run(
-        [
-            os.environ.get("CC", "cc"),
-            "-std=c17", "-O1", "-Wall", "-Wextra", "-Werror", "-pedantic",
-            *family_defines(game),
-            *(f"-I{p}" for p in (
-                "runtime/director", "runtime/lingo", "runtime/interaction",
-                "runtime/storage", "runtime/package",
-            )),
-            "tools/director/validate-package.c", "runtime/package/package.c",
-            "-o", str(tool),
-        ],
-        cwd=game.root,
-        check=True,
-    )
+    """Load every package record with the universal C package loader."""
+    del output
+    tool = package_validator(game.root)
     result = subprocess.run(
         [tool, package, abi_digest(game.root).hex()], capture_output=True, text=True, check=False
     )

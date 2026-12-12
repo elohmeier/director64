@@ -1,14 +1,29 @@
 #include "input.h"
 
-void input_center(input_state_t *state)
-{
-    state->x = SCREEN_W / 2 * INPUT_ONE;
-    state->y = SCREEN_H / 2 * INPUT_ONE;
+static int32_t stage_w(const input_state_t *state) {
+    return state->width > 0 ? state->width : SCREEN_W;
 }
 
-void input_init(input_state_t *state)
+static int32_t stage_h(const input_state_t *state) {
+    return state->height > 0 ? state->height : SCREEN_H;
+}
+
+void input_center(input_state_t *state)
 {
-    *state = (input_state_t){0};
+    state->x = stage_w(state) / 2 * INPUT_ONE;
+    state->y = stage_h(state) / 2 * INPUT_ONE;
+}
+
+void input_set_stage(input_state_t *state, int32_t width, int32_t height)
+{
+    state->width = width > 0 ? width : SCREEN_W;
+    state->height = height > 0 ? height : SCREEN_H;
+}
+
+void input_init_stage(input_state_t *state, int32_t width, int32_t height)
+{
+    *state = (input_state_t){.width = width > 0 ? width : 640,
+                             .height = height > 0 ? height : 480};
     input_center(state);
 }
 
@@ -41,6 +56,6 @@ void input_update(input_state_t *state, const input_sample_t *sample)
         if (buttons & INPUT_UP) y -= 5 * INPUT_ONE;
         if (buttons & INPUT_DOWN) y += 5 * INPUT_ONE;
     }
-    state->x = clamp(x, 8 * INPUT_ONE, (SCREEN_W - 10) * INPUT_ONE);
-    state->y = clamp(y, 8 * INPUT_ONE, (SCREEN_H - 10) * INPUT_ONE);
+    state->x = clamp(x, 8 * INPUT_ONE, (stage_w(state) - 10) * INPUT_ONE);
+    state->y = clamp(y, 8 * INPUT_ONE, (stage_h(state) - 10) * INPUT_ONE);
 }

@@ -1,7 +1,6 @@
 #ifndef DIRECTOR64_FILM_TRACK_H
 #define DIRECTOR64_FILM_TRACK_H
 #include "director.h"
-#if DG_D10
 // Compact native-film deltas. A track starts from an all-zero dg_spec_t.
 // Groups: member, x, y, width, height, ink/blend, type/flags, fore/back,
 // thickness/stretch/trails, loc_z, foreRGB, backRGB, rotation, skew.
@@ -45,5 +44,4 @@ static inline bool dg_film_track_read(const dg_film_track_t *track, uint32_t *of
   *offset += bytes;
   return true;
 }
-#endif
 #endif

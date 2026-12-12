@@ -100,10 +100,7 @@ pub fn package_profile(model: &serde_json::Value, meta: &str) -> Result<scene::P
         .get("director_version")
         .and_then(serde_json::Value::as_u64)
     {
-        Some(v @ (500 | 600 | 700 | 800 | 1000)) => v as u16,
-        // Director 8.5 movies use the D10 family's tables and services
-        // (family.h); the header names the layout the runtime checks.
-        Some(850) => 1000,
+        Some(v @ (500 | 600 | 700 | 800 | 850 | 1000)) => v as u16,
         Some(v) => return Err(format!("unsupported Director version {v}")),
         None => 600,
     };
@@ -191,7 +188,7 @@ mod tests {
             r#"{"director_version":850}"#,
         )
         .unwrap();
-        assert_eq!(u16::from_le_bytes([bytes[6], bytes[7]]), 1000);
+        assert_eq!(u16::from_le_bytes([bytes[6], bytes[7]]), 850);
         let error = build_package(
             &program(),
             &model(""),

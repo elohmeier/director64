@@ -122,7 +122,10 @@ int main(void) {
   copy[12] ^= 1;
   assert(!load(copy, length, &p, error) && strstr(error, "ABI"));
   memcpy(copy, buffer, length);
-  copy[6] = 0x20; // D8
+  copy[6] = 0x84; copy[7] = 0x03; // unsupported version 900
+  assert(!load(copy, length, &p, error) && strstr(error, "profile"));
+  memcpy(copy, buffer, length);
+  copy[8] = 0x02; // full_engine without extended_d6
   assert(!load(copy, length, &p, error) && strstr(error, "profile"));
   memcpy(copy, buffer, length);
   copy[4] = DG_PACKAGE_FORMAT + 1;

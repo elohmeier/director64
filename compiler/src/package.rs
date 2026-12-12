@@ -21,7 +21,7 @@ mod spacing;
 #[path = "package_text_box.rs"]
 mod text_box;
 
-pub const FORMAT: u16 = 9;
+pub const FORMAT: u16 = 10;
 
 /// The runtime ABI a package is compiled against: name ids and opcodes are
 /// positions in these two files.

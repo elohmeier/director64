@@ -22,39 +22,13 @@
 #define LV_FRAMES 4096
 #define LV_STACK_SLOTS 65536
 #define LV_TEXT_BYTES 16384
-#ifndef DIRECTOR64_DIRECTOR_VERSION
-#define DIRECTOR64_DIRECTOR_VERSION 6
-#endif
-#ifndef DIRECTOR64_EXTENDED_D6
-#define DIRECTOR64_EXTENDED_D6 0
-#endif
 #ifndef LV_HEAP_BYTES
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-// Circus's parsed lip-sync table alone is 148 KB.
+// Circus's parsed lip-sync table alone is 148 KB; 4 MiB covers every Director
+// family with one unified layout while still allowing test overrides.
 #define LV_HEAP_BYTES (4096u * 1024u)
-#elif DG_D10
-// The D10 main screen peaks past 320 KiB; overruns fail visibly, never
-// silently.
-#define LV_HEAP_BYTES (384u * 1024u)
-#else
-#define LV_HEAP_BYTES (512u * 1024u)
 #endif
-#endif
-#if DG_D5
-#ifndef LV_OBJECTS
-#define LV_OBJECTS 4096
-#endif
-#define LV_ROOTS 256
-#define LV_SHARED 4
-#elif DG_D10
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
 #ifndef LV_OBJECTS
 #define LV_OBJECTS 32768
-#endif
-#else
-#ifndef LV_OBJECTS
-#define LV_OBJECTS 8192
-#endif
 #endif
 // A thousand sprite behavior roots follow the widened field roots (192
 // mutable fields for the exercise stamp sets), then the timeout and Flash
@@ -63,36 +37,10 @@
 // An exercise stage movie links eleven external cast files while the
 // controller window keeps its own code and casts resident beside it.
 #define LV_SHARED 24
-#elif DG_CAP_WIDE
-#ifndef LV_OBJECTS
-#define LV_OBJECTS 8192
-#endif
-#define LV_ROOTS 1024
-#define LV_SHARED 12
-#elif DG_EXTENDED
-#ifndef LV_OBJECTS
-#define LV_OBJECTS 8192
-#endif
-#define LV_ROOTS 256
-#define LV_SHARED 5
-#else
-#ifndef LV_OBJECTS
-#define LV_OBJECTS 2048
-#endif
-#define LV_ROOTS 136
-#define LV_SHARED 4
-#endif
 #define LV_SCRIPTS 512
-// Objects threaded in heap order, so compaction walks them instead of sorting
-// a handle array. Every profile that has it allocates only at the heap's bump
-// top between collections, which is what keeps the thread in heap order for
-// free; only Director 7 and later ever place an object in a freed hole, and
-// only that path has to insert rather than append.
-#if DG_CAP_ALLOCATION_CHAIN
+// Objects are always threaded in heap order for O(n) compaction and in-place
+// emergency reclamation.
 #define LV_ALLOCATION_CHAIN 1
-#else
-#define LV_ALLOCATION_CHAIN 0
-#endif
 typedef enum {
   LV_VOID,
   LV_NUMBER,
@@ -115,11 +63,9 @@ typedef enum {
   LV_SOUND,
   LV_COLOR, // Packed 0xRRGGBB in id; distinct from a numeric palette index.
   LV_CASTLIB,
-  LV_WINDOW
-#if DG_D10
+  LV_WINDOW,
   // Live view over the fixed global table: `the globals` reads and writes
   // resolve straight to the named global slots.
-  ,
   LV_GLOBALS_VIEW,
   // Runtime-owned pixel surface (Imaging Lingo), traced through live values
   // by lv_has_reference before its independent pixel storage is reclaimed.
@@ -130,7 +76,6 @@ typedef enum {
   // These scalar tags are converted at the Director/Flash API boundary.
   LV_AVM_BOOLEAN,
   LV_AVM_NULL
-#endif
 } lv_type_t;
 // A value is one 64-bit word, so it passes and returns in registers rather
 // than through memory as a struct would. Handles
@@ -269,9 +214,7 @@ typedef struct {
   uint8_t type, mark;
   uint8_t geometry, sorted;
   int32_t script;
-#if LV_ALLOCATION_CHAIN
   uint16_t previous, next; // Allocation order; LV_OBJECTS is the end sentinel.
-#endif
   // Allocation serial at birth. Every profile records it: the value
   // formatter names an instance by it, so a probe transcript does not
   // depend on when the collector ran or which handle it reused. From
@@ -346,9 +289,8 @@ struct lv_runtime {
   lv_frame_t frames[LV_FRAMES];
   lv_t stack[LV_STACK_SLOTS];
   lv_object_t objects[LV_OBJECTS];
-#if LV_ALLOCATION_CHAIN
   uint16_t allocation_first, allocation_last;
-#endif
+  dg_profile_t profile;
   _Alignas(lv_t) uint8_t heap[LV_HEAP_BYTES];
   char text_scratch[LV_TEXT_BYTES];
   uint32_t heap_high_water, random_state;
@@ -384,8 +326,13 @@ struct lv_runtime {
     uint16_t index;
   } singleton_memo[64];
 };
-void lv_init(lv_runtime_t *, lv_services_t, void *, const char *const *,
-             unsigned, uint32_t);
+void lv_init_profile(lv_runtime_t *, dg_profile_t, lv_services_t, void *,
+                     const char *const *, unsigned, uint32_t);
+static inline void lv_init(lv_runtime_t *r, lv_services_t services, void *context,
+                           const char *const *names, unsigned count, uint32_t seed) {
+  lv_init_profile(r, dg_profile_default(), services, context, names, count, seed);
+}
+void lv_set_profile(lv_runtime_t *, dg_profile_t);
 // The id of a name the runtime dispatches on: a pointer compare for a name
 // a generated handler bound, the sorted-table search for anything else.
 static inline unsigned lv_name_id(lv_runtime_t *r, const char *name) {
@@ -405,9 +352,7 @@ lv_t lv_bytes(lv_runtime_t *, const void *, unsigned);
 // supplied by the package and hosts uses UTF-8. Normalize only at text sinks.
 unsigned lv_byte_count(lv_runtime_t *, lv_t);
 lv_t lv_text_utf8(lv_runtime_t *, lv_t);
-#if DG_D10
 lv_t lv_byte_list(lv_runtime_t *, const unsigned char *, unsigned);
-#endif
 lv_t lv_list(lv_runtime_t *, unsigned, const lv_t *, bool);
 lv_t lv_point(lv_runtime_t *, double, double);
 lv_t lv_rect(lv_runtime_t *, double, double, double, double);
