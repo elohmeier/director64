@@ -120,18 +120,23 @@ def name_entry(executable: Path, output: Path):
         probe.step(18000)
         probe.movie("LO.DXR")
         probe.click(17)
+        def sprite_text(channel):
+            return next(
+                (s.get("text", "") for s in probe.state["sprites"] if s["id"] == channel), ""
+            )
+
         for character, code in (("A", 0), ("B", 11), ("C", 8)):
             command(f"key {code} {ord(character)} 1")
             probe.step(4)
             command(f"key {code} 0 0")
             probe.step(4)
-        if probe.state["name_text"] != "ABC":
+        if sprite_text(39) != "ABC":
             raise ValueError("original name handler did not type ABC")
         command("key 51 8 1")
         probe.step(4)
         command("key 51 0 0")
         probe.step(4)
-        if probe.state["name_text"] != "AB":
+        if sprite_text(39) != "AB":
             raise ValueError("original name handler did not delete C")
         probe.click(40)
         probe.step(2400)

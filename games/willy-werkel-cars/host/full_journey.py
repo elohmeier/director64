@@ -52,6 +52,14 @@ def run(executable, output):
             command(f"step 1 {x} {y} 1")
             return command(f"step {ticks} {x} {y} 0")
 
+        def inspect(*path):
+            process.stdin.write("inspect " + " ".join(path) + "\n")
+            process.stdin.flush()
+            return json.loads(state_line(process.stdout))["inspect"]
+
+        def player_field(name):
+            return inspect("gmulleglobals", "user", name)
+
         def field(state, sprite=65):
             return next(s for s in state["sprites"] if s["id"] == sprite)
 
@@ -66,19 +74,20 @@ def run(executable, output):
                 command("text 14 WILLY")
                 command("step 1 100 250 1")
                 state = command("step 6000 100 250 0")
-                assert state["player"]["userid"] == "WILLY"
+                assert player_field("userid") == "WILLY"
                 assert state["save_generation"] >= 1
                 command("step 1 320 240 1")
                 state = command("step 6000 320 240 0")
                 assert (state["movie"], state["frame"]) == ("03.DXR", 2)
                 assert state["depth"] == 0 and state["sounds"] > 4
-                assert "#shopFloor:[:]" in state["player"]["junk"]
+                junk = player_field("junk")
+                assert "#shopFloor:[:]" in junk
                 if not attempt:
-                    first_player = state["player"]
+                    first_player = {"userid": player_field("userid"), "junk": junk}
                     command("reboot")
                 else:
-                    assert state["player"]["junk"] == first_player["junk"]
-                    assert state["player"]["userid"] == first_player["userid"]
+                    assert junk == first_player["junk"]
+                    assert player_field("userid") == first_player["userid"]
             for x, y, expected in ((85, 150, "04.DXR"), (490, 150, "03.DXR"), (520, 100, "02.DXR")):
                 command(f"step 60 {x} {y} 0")
                 command(f"step 1 {x} {y} 1")
@@ -88,8 +97,9 @@ def run(executable, output):
             command("step 60 280 230 1")
             command("step 120 30 200 1")
             state = command("step 1200 30 200 0")
-            assert "#shopFloor:[66:" in state["player"]["junk"]
-            assert "#Pile1:[29:" in state["player"]["junk"]
+            junk = player_field("junk")
+            assert "#shopFloor:[66:" in junk
+            assert "#Pile1:[29:" in junk
             command("step 1 30 200 1")
             state = command("step 3000 30 200 0")
             assert (state["movie"], state["frame"]) == ("03.DXR", 2)
@@ -102,7 +112,7 @@ def run(executable, output):
             command(f"step 60 {x} {y} 1")
             command("step 180 350 285 1")
             state = command("step 1200 350 285 0")
-            assert "#shopFloor:[66:[350,460]]" in state["player"]["junk"]
+            assert "#shopFloor:[66:[350,460]]" in player_field("junk")
             # Source mouseEnter records the held button and suppresses this release.
             command("step 60 320 200 0")
             command("step 1 320 200 1")
@@ -125,7 +135,7 @@ def run(executable, output):
             before_save = state["save_generation"]
             state = click(575, 440)
             assert state["movie"] == "03.DXR" and state["save_generation"] > before_save
-            assert '#name:"ROADSTER"' in state["player"]["saves"]
+            assert '#name:"ROADSTER"' in player_field("saves")
             # Reopen an occupied slot and change its name through the source UI.
             click(610, 120)
             state = click(618, 20)
@@ -133,8 +143,8 @@ def run(executable, output):
             command("text 65 RUNABOUT")
             command("step 120 320 440 0")
             state = click(575, 440)
-            assert '#name:"RUNABOUT"' in state["player"]["saves"]
-            saved_cars = state["player"]["saves"]
+            saved_cars = player_field("saves")
+            assert '#name:"RUNABOUT"' in saved_cars
             for attempt in range(2):
                 if attempt:
                     command("reboot")
@@ -143,13 +153,13 @@ def run(executable, output):
                     click(100, 250, 6000)
                     state = click(320, 240, 6000)
                     assert state["movie"] == "03.DXR"
-                    assert state["player"]["saves"] == saved_cars
+                    assert player_field("saves") == saved_cars
                 state = click(409, 55)
                 assert (state["movie"], state["frame"]) == ("06.DXR", 13)
                 assert not field(state)["editable"] and field(state)["text"] == "RUNABOUT"
                 state = click(300, 200)
                 assert (state["movie"], state["frame"]) == ("03.DXR", 2)
-                assert state["car_name"] == "RUNABOUT"
+                assert inspect("gmulleglobals", "user", "car", "name") == "RUNABOUT"
             click(615, 430)
             state = click(310, 200)
             assert (state["movie"], state["frame"]) == ("08.DXR", 1)

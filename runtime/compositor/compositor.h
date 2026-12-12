@@ -228,9 +228,8 @@ bool wc_render(wc_t *, dg_runtime_t *, int pointer_x, int pointer_y,
 // OS-native cursor role, or -1 when source artwork/software composition is needed.
 // 0 arrow, 1 I-beam, 2/3 crosshair, 4 wait, 200 hidden.
 int wc_native_cursor(dg_runtime_t *);
-// A member's cursor bitmap, as the probe state line's cursor hash reads it
-// (state.inc calls it as native_cursor_bitmap); fails the runtime on a bad
-// asset.
+// A member's cursor bitmap, as the probe state line's cursor hash reads it;
+// fails the runtime on a bad asset.
 bool wc_cursor_bitmap(wc_t *, lv_runtime_t *, const dg_member_t *m,
                       const dg_member_t *mask, dg_cursor_bitmap_t *out);
 // Converts one stored image to RGBA8888, applying an ink. Exposed for the

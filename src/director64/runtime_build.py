@@ -256,7 +256,6 @@ def runtime_includes(game: GameSpec, output: Path) -> list[str]:
         "runtime/package",
         "runtime/compositor",
         "runtime/session",
-        f"games/{game.slug}/probe",
         f"{generated}/gen",
         WEBP.as_posix(),
     ]
@@ -289,7 +288,7 @@ def family_defines(game: GameSpec) -> list[str]:
 
 
 def game_defines(game: GameSpec) -> list[str]:
-    """Per-game save capacity, executable cursor masks, and probe defines."""
+    """Per-game save capacity and executable cursor mask defines."""
     defines = []
     if player(game).get("save_slot_bytes", 65536) != 65536:
         defines.append(f"-DDIRECTOR64_SAVE_SLOT_BYTES={player(game)['save_slot_bytes']}u")
@@ -300,8 +299,6 @@ def game_defines(game: GameSpec) -> list[str]:
         if len(ids) != len(set(ids)):
             raise ValueError("duplicate executable cursor runtime ID")
         defines.append(f"-DDIRECTOR64_SOURCE_CURSOR_MASK={sum(1 << value for value in ids)}u")
-    if (game.directory / "probe").is_dir():
-        defines.append("-DDIRECTOR64_GAME_PROBE=1")
     return defines
 
 

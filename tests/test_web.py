@@ -74,7 +74,7 @@ def test_runtime_is_built_for_the_family_switches_and_package():
     mucklas_header = web.profile_header(mucklas)
     assert '#define GAME_PAD_ARROWS_MOVIE "KR.DXR"' in mucklas_header
     assert '#define GAME_KEY_FIELD_SPRITE 39u' in mucklas_header
-    assert web.game_defines(willy) == ["-DDIRECTOR64_GAME_PROBE=1"]
+    assert web.game_defines(willy) == []
     command = web.compile_command(willy, willy.work / "web")
     assert command[0] == "emcc"
     for source in ("runtime/storage/saves.c", "runtime/package/package.c",

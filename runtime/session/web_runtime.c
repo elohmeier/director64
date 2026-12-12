@@ -672,11 +672,6 @@ EMSCRIPTEN_KEEPALIVE int d64_boot(unsigned random_seed) {
   return (int)status;
 }
 
-#ifdef DIRECTOR64_GAME_PROBE
-// The game's own service step (games/<slug>/probe/step.inc): its per-game
-// input layer runs before the tick.
-#include "step.inc"
-#else
 static bool step(int x, int y, unsigned buttons) {
   input_sample_t sample = {.connected = true, .buttons = (uint16_t)buttons};
   if (game_print_input(&sample))
@@ -711,9 +706,11 @@ static bool step(int x, int y, unsigned buttons) {
     return true;
   bool ok = dg_tick(&director, x, y, (buttons & INPUT_A) != 0, DG_SERVICE_BUDGET);
   dg_update_stage(&director);
+  // The compositor reads changed field values as text, without coercion.
+  for (unsigned i = 0; i < director.field_count; i++)
+    (void)lv_cstr(&values, values.roots[DG_FIELD_TEXT_ROOT + i]);
   return ok && !values.failed;
 }
-#endif
 static void serve_gain(void) {
   if (!host.gain)
     return;
@@ -1026,55 +1023,212 @@ EMSCRIPTEN_KEEPALIVE const char *d64_render_work_json(void) {
   quoted(bad->movie);emit("}}");
   return output;
 }
-#ifdef DIRECTOR64_GAME_PROBE
-// The game's own state line (games/<slug>/probe/state.inc), printed through
-// this runtime's output buffer.
-#define printf(...) emit(__VA_ARGS__)
-#define putchar(c) emit("%c", (c))
-#define puts(s) emit("%s\n", (s))
-#define fflush(f) ((void)(f))
-// The names the games' state lines use for this runtime's services.
-#define busy sound_busy
-#define native_cursor_bitmap(v, m, mask, out) wc_cursor_bitmap(&compositor, v, m, mask, out)
-#define state raw_state
-#include "state_keys.inc"
-#include "state.inc"
-#undef state
-#undef busy
-#undef native_cursor_bitmap
-#undef printf
-#undef putchar
-#undef puts
-#undef fflush
-#else
+// Property keys in the probe's state line, folded to lower case (Lingo
+// property names are case-insensitive).
+static void quoted_key(const char *text) {
+  char folded[256];
+  unsigned at = 0;
+  for (; text[at] && at + 1 < sizeof(folded); at++)
+    folded[at] =
+        text[at] >= 'A' && text[at] <= 'Z' ? (char)(text[at] + 32) : text[at];
+  folded[at] = 0;
+  quoted(folded);
+}
 static void raw_state(void) {
   static char text[16384];
+  dg_cursor_t cursor = dg_cursor_current(&director);
+  dg_cursor_bitmap_t bitmap = {0};
+  if (cursor.image) {
+    const dg_member_t *m = dg_member(&director, cursor.image);
+    const dg_member_t *mask = dg_member(&director, cursor.mask);
+    if (director.suspended_stage) {
+      if (!m) m = dg_member(director.suspended_stage, cursor.image);
+      if (!mask) mask = dg_member(director.suspended_stage, cursor.mask);
+    }
+    (void)wc_cursor_bitmap(&compositor, &values, m, mask, &bitmap);
+  } else {
+    (void)dg_cursor_builtin(&bitmap, cursor.resource);
+  }
+  unsigned hot_x = bitmap.hot_x, hot_y = bitmap.hot_y;
+  uint32_t cursor_hash = dg_cursor_bitmap_hash(&bitmap);
+  if (!cursor.image && cursor.resource >= 0 && cursor.resource < 32 &&
+      (director.profile.source_cursor_mask &
+       (UINT32_C(1) << (unsigned)cursor.resource))) {
+    const wc_resource_cursor_t *source =
+        wc_source_cursor(&compositor, &values, (unsigned)cursor.resource);
+    if (source) {
+      hot_x = source->hot_x;
+      hot_y = source->hot_y;
+      cursor_hash = wc_resource_cursor_hash(source);
+    }
+  }
   emit("{\"movie\":");
   quoted(director.movie ? director.movie->code->name : "");
-  emit(",\"frame\":%u,\"tick\":%u,\"depth\":%u,\"quit\":%s,\"sounds\":%u,\"error\":",
+  emit(",\"cursor\":{\"resource\":%ld,\"image\":%lu,\"mask\":%lu,"
+       "\"hotspot\":[%u,%u],\"hash\":%lu}",
+       (long)cursor.resource, (unsigned long)cursor.image,
+       (unsigned long)cursor.mask, hot_x, hot_y, (unsigned long)cursor_hash);
+  emit(",\"print_id\":%u,\"print_paused\":%s,\"notice\":",
+       game_print_id(), game_print_paused() ? "true" : "false");
+  quoted(director.notice);
+  emit(",\"frame\":%u,\"tick\":%u,\"depth\":%u,\"quit\":%s,\"text_pending\":%s,"
+       "\"sounds\":%u,\"error\":",
        director.frame, director.ticks, values.depth,
-       director.quit ? "true" : "false", sound_count);
+       director.quit ? "true" : "false",
+       director.text_pending ? "true" : "false", sound_count);
   quoted(values.failed ? values.error : "");
-  emit(",\"script_errors\":%u,\"last_script_error\":", values.script_error_count);
+  emit(",\"frame_script\":%u,\"event_sprite\":%u,"
+       "\"script_errors\":%u,\"last_script_error\":",
+       director.score[0].script, director.current_event_sprite,
+       values.script_error_count);
   quoted(values.last_script_error);
-  // A typed entry still feeding its characters (the fuzzer waits for it).
-  if (dg_p_extended(&director.profile) && director.text_pending)
-    emit(",\"text_pending\":true");
   emit(",\"handler\":");
   quoted(values.depth ? values.frames[values.depth - 1].handler->name : "");
-  emit(",\"line\":%u,\"globals\":{",
+  emit(",\"line\":%u,\"stack\":[",
        values.depth ? values.frames[values.depth - 1].line : 0);
+  for (unsigned i = 0; i < values.depth; i++) {
+    if (i) emit(",");
+    emit("{\"handler\":");
+    quoted(values.frames[i].handler->name);
+    emit(",\"line\":%u,\"self\":", values.frames[i].line);
+    char self_text[64];
+    quoted(lv_format(&values, values.frames[i].self, self_text, sizeof(self_text))
+               ? self_text
+               : "?");
+    emit(",\"locals\":[");
+    for (unsigned j = 0; j < values.frames[i].handler->locals; j++) {
+      if (j) emit(",");
+      lv_t local = values.frames[i].locals[j];
+      if (lv_type(local) == LV_NUMBER)
+        emit("%.10g", lv_numeric(local));
+      else
+        emit("null");
+    }
+    emit("]}");
+  }
+  unsigned handles = 0;
+  for (unsigned i = 0; i < LV_OBJECTS; i++)
+    handles += values.objects[i].type != 0;
+  emit("],\"heap_bytes\":%u,\"heap_high_water\":%u,\"object_handles\":%u",
+       values.heap_used, values.heap_high_water, handles);
+  emit(",\"channel_volumes\":[");
+  for (unsigned i = 0; i < DG_SOUND_CHANNELS; i++)
+    emit("%s%u", i ? "," : "", director.channel_volume[i]);
+  emit("],\"channel_sounds\":[");
+  for (unsigned i = 0; i < DG_SOUND_CHANNELS; i++)
+    emit("%s%u", i ? "," : "", director.sounds[i]);
+  emit("],\"channel_busy\":[");
+  for (unsigned i = 0; i < DG_SOUND_CHANNELS; i++)
+    emit("%s%s", i ? "," : "", sound_busy(NULL, i) ? "true" : "false");
+  emit("],\"tempo\":%u", director.clock_tempo);
+  if (dg_p_d10(&director.profile)) {
+    emit(",\"window\":");
+    quoted(director.window_movie ? director.window_movie->code->name
+                                 : director.window_movie_name);
+    emit(",\"window_visible\":%s,\"window_frame\":%u,\"window_tick\":%u,"
+         "\"window_fields\":[",
+         director.window_visible ? "true" : "false",
+         director.window_runtime ? director.window_runtime->frame : 0,
+         director.window_runtime ? director.window_runtime->ticks : 0);
+    int window_mouse_line = -1;
+    unsigned window_mouse_hit = 0;
+    dg_runtime_t *window = dg_window_begin(&director);
+    if (window) {
+      for (unsigned i = 0; i < window->field_count; i++) {
+        if (i) emit(",");
+        emit("{\"member\":%u,\"text\":", window->field_members[i]);
+        quoted(lv_cstr(&values,
+                       lv_get(&values, NULL, "text",
+                              lv_make(LV_MEMBER,
+                                      (int32_t)window->field_members[i]))));
+        emit("}");
+      }
+      emit("],\"window_editable\":[");
+      bool first = true;
+      for (unsigned i = 1; i < DG_SPRITES; i++) {
+        if (!window->sprites[i].value.type || !window->sprites[i].visible ||
+            !dg_text_editable(window, i))
+          continue;
+        int l, t, r, b;
+        dg_bounds(window, i, &l, &t, &r, &b);
+        if (!first) emit(",");
+        first = false;
+        emit("{\"id\":%u,\"bounds\":[%d,%d,%d,%d]}", DG_WINDOW_SPRITE | i,
+             l + director.window_rect[0], t + director.window_rect[1],
+             r + director.window_rect[0], b + director.window_rect[1]);
+      }
+      window_mouse_line =
+          lv_integer(&values, lv_get(&values, NULL, "mouseline", (lv_t){0}));
+      window_mouse_hit =
+          dg_mouse_hit(window, window->mouse_x, window->mouse_y);
+      dg_window_end(&director);
+    } else {
+      emit("],\"window_editable\":[");
+    }
+    unsigned window_sprites = 0;
+    if (director.window_runtime)
+      for (unsigned i = 1; i < DG_SPRITES; i++)
+        window_sprites += director.window_runtime->sprites[i].value.type &&
+                          director.window_runtime->sprites[i].visible;
+    emit("],\"window_sprites\":%u,\"window_mouse_line\":%d,"
+         "\"window_mouse_hit\":%u,\"flash\":[",
+         window_sprites, window_mouse_line, window_mouse_hit);
+    bool flash_comma = false;
+    for (unsigned i = 0; i < director.flash_object_count; i++) {
+      lv_t bag = values.roots[DG_FLASH_ROOT + i];
+      if (lv_type(bag) != LV_PROPLIST) continue;
+      unsigned channel = director.flash_objects[i].sprite;
+      const dg_member_t *m =
+          dg_member(&director, director.sprites[channel].value.member);
+      const dg_flash_field_t *field =
+          dg_flash_field_find(m, director.flash_objects[i].name);
+      if (flash_comma) emit(",");
+      flash_comma = true;
+      emit("{\"sprite\":%u,\"name\":", channel);
+      quoted(director.flash_objects[i].name);
+      lv_t visible = lv_get(&values, NULL, "_visible", bag);
+      lv_t ftext = lv_get(&values, NULL, "text", bag);
+      lv_t height = lv_get(&values, NULL, "textheight", bag);
+      emit(",\"field\":%s,\"visible\":%s,\"text\":", field ? "true" : "false",
+           lv_truth(&values, visible) ? "true" : "false");
+      quoted(lv_type(ftext) == LV_STRING ? lv_cstr(&values, ftext) : "");
+      emit(",\"textheight\":%d}",
+           lv_type(height) == LV_NUMBER ? (int)lv_numeric(height) : 0);
+    }
+    emit("]");
+  }
+  emit(",\"globals\":{");
   bool comma = false;
   for (unsigned i = 0; i < values.global_count; i++)
     if (lv_type(values.globals[i])) {
       if (!lv_format(&values, values.globals[i], text, sizeof(text)))
         break;
-      if (comma)
-        emit(",");
+      if (comma) emit(",");
       comma = true;
       quoted(global_names[i]);
       emit(":");
       quoted(text);
+    }
+  emit("},\"objects\":{");
+  comma = false;
+  for (unsigned i = 0; i < values.global_count; i++)
+    if (lv_type(values.globals[i]) == LV_INSTANCE) {
+      lv_t instance = values.globals[i];
+      unsigned count = values.objects[lv_id(instance)].count;
+      if (comma) emit(",");
+      comma = true;
+      quoted(global_names[i]);
+      emit(":{");
+      for (unsigned j = 1; j < count; j += 2) {
+        lv_t key = lv_at(&values, instance, j);
+        lv_t value = lv_at(&values, instance, j + 1);
+        if (!lv_format(&values, value, text, sizeof(text))) break;
+        if (j > 1) emit(",");
+        quoted_key(lv_cstr(&values, key));
+        emit(":");
+        quoted(text);
+      }
+      emit("}");
     }
   emit("},\"sprites\":[");
   comma = false;
@@ -1084,16 +1238,34 @@ static void raw_state(void) {
       continue;
     int l, t, r, b;
     dg_bounds(&director, i, &l, &t, &r, &b);
-    if (comma)
-      emit(",");
+    if (director.native_dialog) {
+      l += 112; t += 100; r += 112; b += 100;
+    }
+    if (comma) emit(",");
     comma = true;
     emit("{\"id\":%u,\"member\":%u,\"script\":%u,\"bounds\":[%d,%d,%d,%d],"
-         "\"blend\":%u,\"loc\":[%d,%d],\"moveable\":%u",
-         i, s->value.member, s->value.script, l, t, r, b, dg_sprite_opacity(&director, s),
-         s->value.x, s->value.y, s->moveable);
-    // Fields a keyboard can type into.
-    if (dg_p_extended(&director.profile) && dg_text_editable(&director, i))
-      emit(",\"editable\":1");
+         "\"blend\":%u,\"loc\":[%d,%d],\"moveable\":%u,\"visible\":true,"
+         "\"behaviors\":[",
+         i, s->value.member, s->value.script, l, t, r, b,
+         dg_sprite_opacity(&director, s), s->value.x, s->value.y, s->moveable);
+    for (unsigned j = 0; j < s->value.behavior_count; j++)
+      emit("%s%u", j ? "," : "", s->value.behaviors[j].script);
+    emit("]");
+    const dg_member_t *m = dg_member(&director, s->value.member);
+    if (m && dg_is_video(m))
+      emit(",\"video_time\":%.3f,\"video_rate\":%.3f",
+           s->video_time, s->video_rate);
+    if (m && m->source_xtra == 1)
+      emit(",\"flash_frame\":%d",
+           lv_integer(&values, lv_get(&values, NULL, "frame",
+                                      lv_make(LV_SPRITE, (int32_t)i))));
+    if (m && (m->type == 3 || m->type == 7)) {
+      emit(",\"editable\":%s,\"text\":",
+           dg_text_editable(&director, i) ? "true" : "false");
+      quoted(lv_cstr(&values,
+                     lv_get(&values, NULL, "text",
+                            lv_make(LV_MEMBER, (int32_t)m->id))));
+    }
     emit("}");
   }
   emit("],\"pointer\":{\"x\":%d,\"y\":%d},\"saves\":{",
@@ -1102,17 +1274,16 @@ static void raw_state(void) {
   static char contents[16384];
   for (unsigned i = 0; game_save_name(i); i++) {
     unsigned length = 0;
-    if (!game_read_file(game_save_name(i), contents, sizeof(contents), &length)) length = 0;
+    if (!game_read_file(game_save_name(i), contents, sizeof(contents), &length))
+      length = 0;
     contents[length] = 0;
-    if (i)
-      emit(",");
+    if (i) emit(",");
     quoted(game_save_name(i));
     emit(":");
-    quoted_bytes(contents,length);
+    quoted_bytes(contents, length);
   }
   emit("},\"save_generation\":%u}\n", game_save_generation());
 }
-#endif
 #include "probe_state.inc"
 // Runs one protocol command and returns everything it printed: ENTER lines
 // for movies it entered, then the resulting state (or point) as one JSON line.

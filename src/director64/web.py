@@ -268,8 +268,7 @@ def runtime_inputs(game: GameSpec) -> str:
     paths = ["runtime", "platforms/web", "src/director64/web.py",
              "src/director64/runtime_build.py",
              "third_party/libwebp/src", "third_party/fonts/monogram.ttf",
-             f"games/{game.slug}/game.toml", f"games/{game.slug}/host/source-policy.json",
-             f"games/{game.slug}/probe"]
+             f"games/{game.slug}/game.toml", f"games/{game.slug}/host/source-policy.json"]
     return tree_digest(game.root, paths)
 
 
