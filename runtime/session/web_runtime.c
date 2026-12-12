@@ -13,12 +13,8 @@
 #include "user_files.h"
 #include "json_text.h"
 #include "input.h"
-#ifdef DIRECTOR64_WILLY
-#include "willy_input.h"
-#endif
-#ifdef DIRECTOR64_MUCKLAS
-#include "controls.h"
-#endif
+#include "printing.h"
+#include "session_input.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,11 +27,8 @@
 #define EMSCRIPTEN_KEEPALIVE
 #endif
 
-#ifdef DIRECTOR64_PRINTING
-#include "printing.h"
-#endif
 // The game arrives as a package (docs/package-format.md); this build links
-// no game data, only the engine and the game profile's adapter.
+// no game data, only the unified engine configured by game_profile.h.
 #include "package.h"
 static const uint8_t runtime_abi[DG_PACKAGE_ABI_BYTES] = DIRECTOR64_ABI;
 static dg_package_t package;
@@ -49,6 +42,7 @@ static lv_runtime_t values;
 static dg_runtime_t director;
 static input_state_t pointer;
 static input_sample_t pad;
+static uint32_t pad_arrow_owned[4];
 static wc_t compositor;
 static web_host_t host;
 static bool booted;
@@ -667,9 +661,8 @@ EMSCRIPTEN_KEEPALIVE int d64_boot(unsigned random_seed) {
                   random_seed);
   input_init_stage(&pointer, (int)profile.stage_width, (int)profile.stage_height);
   pad = (input_sample_t){0};
-#ifdef DIRECTOR64_PRINTING
+  memset(pad_arrow_owned, 0, sizeof(pad_arrow_owned));
   game_print_init(&values);
-#endif
   save_status_t status = game_save_load((save_backend_t){flash_read, flash_write, NULL});
   if (status != SAVE_VALID && status != SAVE_BLANK) {
     lv_fail(&values, "Save data unreadable; existing saves were not changed");
@@ -685,6 +678,9 @@ EMSCRIPTEN_KEEPALIVE int d64_boot(unsigned random_seed) {
 #include "step.inc"
 #else
 static bool step(int x, int y, unsigned buttons) {
+  input_sample_t sample = {.connected = true, .buttons = (uint16_t)buttons};
+  if (game_print_input(&sample))
+    return true;
   if (dg_transition_ready(&director)) {
     char movie[sizeof(director.next_movie)];
     snprintf(movie, sizeof(movie), "%s", director.next_movie);
@@ -706,6 +702,13 @@ static bool step(int x, int y, unsigned buttons) {
     if (!enter(target, frame ? frame : 1))
       return false;
   }
+#ifdef GAME_RIGHT_MOUSE_MOVIE
+  const char *right_mouse_movie = GAME_RIGHT_MOUSE_MOVIE;
+#else
+  const char *right_mouse_movie = NULL;
+#endif
+  if (!dg_session_input(&director, &sample, right_mouse_movie))
+    return true;
   bool ok = dg_tick(&director, x, y, (buttons & INPUT_A) != 0, DG_SERVICE_BUDGET);
   dg_update_stage(&director);
   return ok && !values.failed;
@@ -777,8 +780,8 @@ EMSCRIPTEN_KEEPALIVE int d64_step_pad(void) {
     return 1;
   if (director.quit)
     return 2;
-#ifdef DIRECTOR64_MUCKLAS
-  mucklas_pad_keys(&director, &pad);
+#ifdef GAME_PAD_ARROWS_MOVIE
+  dg_session_pad_arrows(&director, &pad, GAME_PAD_ARROWS_MOVIE, pad_arrow_owned);
 #endif
   input_update(&pointer, &pad);
   int x = pointer.x / INPUT_ONE, y = pointer.y / INPUT_ONE;
@@ -831,12 +834,16 @@ EMSCRIPTEN_KEEPALIVE const int *d64_text_field_rect(void) { return text_field_re
 // character as a key. The field
 // at the pointer, or with `anywhere` the one taking a name now, while it
 // does; its stage rectangle is filled in as d64_text_field's.
-#ifndef DIRECTOR64_MUCKLAS
 // The field a port's own keyDown handlers type a name into (game.toml
-// [player.key_field]): the member of that name in that movie, while the
-// score is in one of the frame ranges.
+// [player.key_field]): either a member name inside frame ranges, or a sprite
+// gated on a global state value.
 static bool game_key_field(dg_runtime_t *d, unsigned sprite) {
-#ifdef GAME_KEY_FIELD_MOVIE
+#if defined(GAME_KEY_FIELD_SPRITE)
+  return dg_session_key_field_global(d, sprite, GAME_KEY_FIELD_MOVIE,
+                                     GAME_KEY_FIELD_SPRITE,
+                                     GAME_KEY_FIELD_GLOBAL,
+                                     GAME_KEY_FIELD_VALUE);
+#elif defined(GAME_KEY_FIELD_MOVIE)
   static const unsigned frames[] = {GAME_KEY_FIELD_FRAMES};
   if (!d->movie || strcasecmp(d->movie->code->name, GAME_KEY_FIELD_MOVIE)) return false;
   bool inside = false;
@@ -850,22 +857,15 @@ static bool game_key_field(dg_runtime_t *d, unsigned sprite) {
   return false;
 #endif
 }
-#endif
 EMSCRIPTEN_KEEPALIVE unsigned d64_key_field(int x, int y, int anywhere) {
   if (!booted || values.failed || values.depth)
     return 0;
-#ifndef DIRECTOR64_MUCKLAS
-  if (!dg_p_d10(&director.profile))
+  if (!dg_p_cap_keyboard(&director.profile))
     return 0;
-#endif
   unsigned first = anywhere ? 1 : dg_mouse_hit(&director, x, y);
   unsigned last = anywhere ? DG_SPRITES - 1 : first;
   for (unsigned sprite = first; sprite && sprite <= last && sprite < DG_SPRITES; sprite++)
-#ifdef DIRECTOR64_MUCKLAS
-    if (mucklas_name_target(&director, sprite)) {
-#else
     if (game_key_field(&director, sprite)) {
-#endif
       dg_bounds(&director, sprite, &text_field_rect[0], &text_field_rect[1],
                 &text_field_rect[2], &text_field_rect[3]);
       return sprite;
@@ -874,10 +874,8 @@ EMSCRIPTEN_KEEPALIVE unsigned d64_key_field(int x, int y, int anywhere) {
 }
 // The field's text as the keyboard starts from: a lone space is empty.
 EMSCRIPTEN_KEEPALIVE const char *d64_text_value(unsigned sprite) {
-#ifndef DIRECTOR64_MUCKLAS
-  if (!dg_p_extended(&director.profile))
+  if (!dg_p_extended(&director.profile) && !dg_p_cap_keyboard(&director.profile))
     return "";
-#endif
   if (dg_p_d10(&director.profile) && (sprite & DG_WINDOW_SPRITE)) {
     if(!booted || !director.window_visible || !director.window_runtime)return "";
     dg_runtime_t *child=dg_window_begin(&director);if(!child)return "";
@@ -930,11 +928,7 @@ EMSCRIPTEN_KEEPALIVE uint32_t *d64_render(int x, int y, int pointer_shown) {
 // browser's print dialog for it, Android shows a notice that printing is not
 // available, and both then dismiss the page with B (printing.c).
 EMSCRIPTEN_KEEPALIVE unsigned d64_print_request(void) {
-#ifdef DIRECTOR64_PRINTING
   return booted ? game_print_id() : 0;
-#else
-  return 0;
-#endif
 }
 EMSCRIPTEN_KEEPALIVE unsigned d64_user_request_id(void) {
   const dg_user_request_t *r=dg_user_request();return r?r->id:0;

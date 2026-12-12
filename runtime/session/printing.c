@@ -2,7 +2,7 @@
 #include <math.h>
 #include <string.h>
 
-#include "print_documents.inc"
+#include <print_documents.inc>
 _Static_assert(sizeof(print_documents) / sizeof(*print_documents) == 16,
                "Löwenzahn print inventory");
 static bool (*source_call)(lv_runtime_t *, const char *, unsigned,

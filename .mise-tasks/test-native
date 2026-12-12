@@ -22,6 +22,8 @@ core_sources=(
     runtime/interaction/input.c
     runtime/package/package.c
     runtime/compositor/compositor.c
+    runtime/session/session_input.c
+    runtime/session/printing.c
 )
 core_objs=()
 core_no_comp_objs=()
@@ -169,7 +171,7 @@ for version in 6 7 8; do
 done
 compile director_d6_events -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_director_d6_events.c
 compile director_d6_frame_events -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_director_d6_frame_events.c
-compile willy_input -DDIRECTOR64_EXTENDED_D6=1 -Igames/willy-werkel-cars/runtime games/willy-werkel-cars/tests/test_input.c games/willy-werkel-cars/runtime/willy_input.c
+compile willy_input -DDIRECTOR64_EXTENDED_D6=1 games/willy-werkel-cars/tests/test_input.c
 compile director_d5 -DDIRECTOR64_DIRECTOR_VERSION=5 tests/native/test_director_d5.c
 compile video_audio_only_d5 -DDIRECTOR64_DIRECTOR_VERSION=5 tests/native/test_video_audio_only.c
 for version in 5 6 8; do
@@ -187,10 +189,10 @@ for profile in 5 6 6e 7 8 10 85; do
     compile "cursor_roles_d$profile" "${options[@]}" -DDIRECTOR64_DIRECTOR_VERSION="$version" \
         tests/native/test_cursor_roles.c
 done
-compile loewenzahn_printing -DDIRECTOR64_DIRECTOR_VERSION=5 -Igames/loewenzahn-1/runtime -Igames/loewenzahn-1/tests/printing-fixtures games/loewenzahn-1/tests/test_printing.c games/loewenzahn-1/runtime/printing.c
+compile_standalone loewenzahn_printing -DDIRECTOR64_DIRECTOR_VERSION=5 -Igames/loewenzahn-1/tests/printing-fixtures games/loewenzahn-1/tests/test_printing.c runtime/session/printing.c build/tests/lingo_runtime.o
 compile director_d8_events -DDIRECTOR64_DIRECTOR_VERSION=8 tests/native/test_director_d8_events.c
 compile director_d8_controls -DDIRECTOR64_DIRECTOR_VERSION=8 tests/native/test_director_d8_controls.c
-compile mucklas_controls -DDIRECTOR64_DIRECTOR_VERSION=8 -Igames/findus-mucklas/runtime games/findus-mucklas/tests/test_controls.c games/findus-mucklas/runtime/controls.c
+compile mucklas_controls -DDIRECTOR64_DIRECTOR_VERSION=8 games/findus-mucklas/tests/test_controls.c
 compile director_text -DDIRECTOR64_DIRECTOR_VERSION=8 tests/native/test_director_text.c
 for test in text_boxes classic_text text_selection button_render member_loaded; do
     compile "$test" -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 \

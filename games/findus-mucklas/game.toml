@@ -27,7 +27,8 @@ host_package = "director64_findus_mucklas"
 
 [player]
 saves = ["player#.p3", "data.p3", "moblemang.dxt|mobleman.dxt", "pettson3.ini"]
-switches = ["MUCKLAS"]
+pad_arrows_movie = "KR.DXR"
+key_field = { movie = "LO.DXR", sprite = 39, global = "lo_state", value = "skrivernamn" }
 folders = [
   ["p3media", "intro.dxr"],
   ["*", "player1.p3", "player2.p3", "player3.p3", "player4.p3", "player5.p3", "player6.p3",

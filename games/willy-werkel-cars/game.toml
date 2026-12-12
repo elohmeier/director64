@@ -31,7 +31,7 @@ defer_video = true
 
 [player]
 saves = ["data.cxt|data.cst"]
-switches = ["WILLY"]
+right_mouse_movie = "05.DXR"
 [player.files]
 # The embedded launcher only checks that this disc marker exists.
 "mulle.ico" = ""

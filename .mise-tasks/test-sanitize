@@ -18,7 +18,8 @@ for src in runtime/lingo/lingo_runtime.c runtime/director/director.c \
            runtime/director/shape.c runtime/flash/avm1.c \
            runtime/flash/avm1_native.c runtime/flash/flash_runtime.c \
            runtime/flash/flash_bridge.c runtime/interaction/input.c \
-           runtime/package/package.c runtime/compositor/compositor.c; do
+           runtime/package/package.c runtime/compositor/compositor.c \
+           runtime/session/session_input.c runtime/session/printing.c; do
     obj="build/sanitize/$(basename "$src" .c).o"
     "$cc" "${flags[@]}" -c "$src" -o "$obj"
     core_objs+=("$obj")

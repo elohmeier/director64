@@ -12,7 +12,7 @@ static bool step(int x, int y, unsigned buttons) {
     if(!enter(target,director.next_movie_frame?director.next_movie_frame:1))return false;
   }
   input_sample_t sample = {.connected=true,.buttons=(uint16_t)buttons};
-  if (!willy_input(&director,&sample)) return true;
+  if (!dg_session_input(&director,&sample,"05.DXR")) return true;
   bool ok = dg_tick(&director, x, y, (buttons&INPUT_A)!=0, DG_SERVICE_BUDGET);
   dg_update_stage(&director); return ok && !values.failed && !values.script_error_count;
 }

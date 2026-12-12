@@ -60,12 +60,12 @@ def native_stage(game: GameSpec) -> bool:
 
 def player(game: GameSpec) -> dict:
     """The game's [player] table in its game.toml: the files its Lingo reads
-    and writes (runtime/storage/saves.c) and its runtime switches."""
+    and writes (runtime/storage/saves.c) and declarative input/stage config."""
     game.require_port()
     table = game.data.get("player", {})
     known = {"saves", "files", "folders", "long_date", "movie_path", "data_folder",
-             "key_field", "switches", "color_depth", "stream_paths", "save_paths",
-             "save_slot_bytes"}
+             "key_field", "right_mouse_movie", "pad_arrows_movie", "color_depth",
+             "stream_paths", "save_paths", "save_slot_bytes"}
     if set(table) - known:
         raise ValueError(f"{game.slug}: unknown [player] keys {sorted(set(table) - known)}")
     size = table.get("save_slot_bytes", 65536)
@@ -145,15 +145,25 @@ def profile_header(game: GameSpec) -> str:
         lines.append("#define GAME_STREAM_NAMES " + ", ".join(
             [*(c_string(n) for n in sorted(names)), "NULL"]))
     for key, macro in (("long_date", "GAME_LONG_DATE"), ("movie_path", "GAME_MOVIE_PATH"),
-                       ("data_folder", "GAME_DATA_FOLDER")):
+                       ("data_folder", "GAME_DATA_FOLDER"),
+                       ("right_mouse_movie", "GAME_RIGHT_MOUSE_MOVIE"),
+                       ("pad_arrows_movie", "GAME_PAD_ARROWS_MOVIE")):
         if key in table:
             lines.append(f"#define {macro} {c_string(table[key])}")
     if field := table.get("key_field"):
-        lines += [
-            f"#define GAME_KEY_FIELD_MOVIE {c_string(field['movie'])}",
-            f"#define GAME_KEY_FIELD_MEMBER {c_string(field['member'])}",
-            "#define GAME_KEY_FIELD_FRAMES " + ", ".join(str(int(f)) for f in field["frames"]),
-        ]
+        lines.append(f"#define GAME_KEY_FIELD_MOVIE {c_string(field['movie'])}")
+        if "sprite" in field:
+            lines += [
+                f"#define GAME_KEY_FIELD_SPRITE {int(field['sprite'])}u",
+                f"#define GAME_KEY_FIELD_GLOBAL {c_string(field['global'])}",
+                f"#define GAME_KEY_FIELD_VALUE {c_string(field['value'])}",
+            ]
+        else:
+            lines += [
+                f"#define GAME_KEY_FIELD_MEMBER {c_string(field['member'])}",
+                "#define GAME_KEY_FIELD_FRAMES "
+                + ", ".join(str(int(f)) for f in field["frames"]),
+            ]
     return "\n".join([*lines, "#endif", ""])
 
 
@@ -210,13 +220,12 @@ def webp_decoder_sources(root: Path) -> list[str]:
 
 
 def runtime_sources(game: GameSpec) -> list[str]:
-    """Platform-neutral C engine sources plus any per-game runtime adapters."""
-    adapter = sorted(
-        p.relative_to(game.root).as_posix() for p in (game.directory / "runtime").glob("*.c")
-    )
+    """Platform-neutral C engine sources (identical across all games)."""
     return [
         "runtime/package/packed_asset.c",
         "runtime/session/web_runtime.c",
+        "runtime/session/session_input.c",
+        "runtime/session/printing.c",
         "runtime/compositor/compositor.c",
         "runtime/compositor/webp_image.c",
         *webp_decoder_sources(game.root),
@@ -232,7 +241,6 @@ def runtime_sources(game: GameSpec) -> list[str]:
         "runtime/interaction/input.c",
         "runtime/package/package.c",
         "runtime/storage/saves.c",
-        *adapter,
     ]
 
 
@@ -248,7 +256,6 @@ def runtime_includes(game: GameSpec, output: Path) -> list[str]:
         "runtime/package",
         "runtime/compositor",
         "runtime/session",
-        f"games/{game.slug}/runtime",
         f"games/{game.slug}/probe",
         f"{generated}/gen",
         WEBP.as_posix(),
@@ -282,10 +289,8 @@ def family_defines(game: GameSpec) -> list[str]:
 
 
 def game_defines(game: GameSpec) -> list[str]:
-    """The game's runtime switches (DIRECTOR64_<SWITCH>: its own input or
-    printing code in games/<slug>/runtime), and its probe step and state
-    (games/<slug>/probe) when it has them."""
-    defines = [f"-DDIRECTOR64_{name}=1" for name in player(game).get("switches", [])]
+    """Per-game save capacity, executable cursor masks, and probe defines."""
+    defines = []
     if player(game).get("save_slot_bytes", 65536) != 65536:
         defines.append(f"-DDIRECTOR64_SAVE_SLOT_BYTES={player(game)['save_slot_bytes']}u")
     if cursors := web_policy(game).get("executable_cursors"):

@@ -69,11 +69,16 @@ def test_painting_profiles_have_large_binary_cast_storage_only_where_required():
 def test_runtime_is_built_for_the_family_switches_and_package():
     willy = GameSpec.load("willy-werkel-cars")
     assert web.family_defines(willy) == ["-DDIRECTOR64_MEDIA_ROOT=Willy1"]
-    assert web.game_defines(willy) == ["-DDIRECTOR64_WILLY=1", "-DDIRECTOR64_GAME_PROBE=1"]
+    assert '#define GAME_RIGHT_MOUSE_MOVIE "05.DXR"' in web.profile_header(willy)
+    mucklas = GameSpec.load("findus-mucklas")
+    mucklas_header = web.profile_header(mucklas)
+    assert '#define GAME_PAD_ARROWS_MOVIE "KR.DXR"' in mucklas_header
+    assert '#define GAME_KEY_FIELD_SPRITE 39u' in mucklas_header
+    assert web.game_defines(willy) == ["-DDIRECTOR64_GAME_PROBE=1"]
     command = web.compile_command(willy, willy.work / "web")
     assert command[0] == "emcc"
     for source in ("runtime/storage/saves.c", "runtime/package/package.c",
-                   "games/willy-werkel-cars/runtime/willy_input.c"):
+                   "runtime/session/session_input.c", "runtime/session/printing.c"):
         assert source in command
     exports = next(a for a in command if a.startswith("-sEXPORTED_FUNCTIONS="))
     assert "_d64_load_package" in exports and "_d64_rpc" in exports
