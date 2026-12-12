@@ -5,18 +5,14 @@
 #include <math.h>
 #include <stdlib.h>
 
-#if DG_D10
-static inline bool dg_film_container_effects(const dg_member_t *member) {
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
+static inline bool dg_film_container_effects(const dg_runtime_t *d,
+                                             const dg_member_t *member) {
   // Original Birthday DIRAPI/IML32 8.5.1r104: native film children remain
   // visible when their containing sprite has blend0. The container supplies
   // geometry; the children's own inks/blends supply their picture effects.
   // Flash Xtras keep their separate authored compositing behavior.
-  return member && member->type == 2 && !member->source_xtra;
-#else
-  (void)member;
-  return false;
-#endif
+  return dg_p_d85(&d->profile) && member && member->type == 2 &&
+         !member->source_xtra;
 }
 static inline void dg_film_container_sprite(dg_sprite_t *out,
                                              const dg_sprite_t *source) {
@@ -202,5 +198,4 @@ static inline dg_film_layer_t *dg_film_driven_frame(dg_runtime_t *d, unsigned pa
     const dg_member_t *member, dg_film_frame_t *frame) {
   return dg_film_frame_resolve(d, parent, &d->sprites[parent], member, frame);
 }
-#endif
 #endif

@@ -178,13 +178,14 @@ static dg_linked_child_t *linked_create(dg_runtime_t *parent, unsigned channel, 
   dg_runtime_t *child = entry ? calloc(1, sizeof(*child)) : NULL;
   if (!child) { free(entry); lv_fail(parent->values, "linked movie allocation failed"); return NULL; }
   child->values = parent->values; child->platform = parent->platform; child->context = parent->context;
+  child->profile = parent->profile;
   child->linked_parent = parent; child->linked_depth = parent->linked_depth + 1;
   child->linked_instance = ++host->linked_next_instance;
   child->linked_flags = member->linked_flags;
   child->ticks = parent->ticks; child->clock = parent->clock;
   child->sound_level = parent->sound_level; child->color_depth = parent->color_depth;
   child->float_precision = parent->float_precision;
-  child->idle_handler_period = DG_D7_UP ? 1 : 0;
+  child->idle_handler_period = dg_p_d7_up(&parent->profile) ? 1 : 0;
   for (unsigned ch = 0; ch < DG_SOUND_CHANNELS; ch++) child->channel_volume[ch] = parent->channel_volume[ch];
   if (!(member->linked_flags & 8)) {
     child->platform.sound = NULL; child->platform.sound_busy = NULL;

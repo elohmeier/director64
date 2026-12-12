@@ -207,8 +207,8 @@ static bool film_layer_visible(dg_runtime_t *d,const dg_film_layer_t *layer) {
   const dg_spec_t *v=&layer->value;
   dg_sprite_t sprite={.value=*v};
   bool direct=layer->asset&&*layer->asset;
-  return v->type&&(dg_opacity(&sprite)||
-      (!direct&&dg_film_container_effects(dg_member(d,v->member))))&&
+  return v->type&&(dg_sprite_opacity(d,&sprite)||
+      (!direct&&dg_film_container_effects(d,dg_member(d,v->member))))&&
       (v->member||v->type<16||(layer->asset&&*layer->asset)||(layer->name&&*layer->name));
 }
 static bool film_string_equal(const char *a,const char *b) {
@@ -234,7 +234,7 @@ static bool film_visual_equal(dg_runtime_t *d,const dg_film_layer_t *a,const dg_
     if(!member_size)return false;
   }
 #undef SAME
-  if(dg_opacity(&sx)!=dg_opacity(&sy)||(x->thickness&15)!=(y->thickness&15))return false;
+  if(dg_sprite_opacity(d,&sx)!=dg_sprite_opacity(d,&sy)||(x->thickness&15)!=(y->thickness&15))return false;
   if((x->flags&16)&&x->fore_rgb!=y->fore_rgb)return false;
   if((x->flags&32)&&x->back_rgb!=y->back_rgb)return false;
   return a->channel==b->channel&&a->film_frame==b->film_frame&&

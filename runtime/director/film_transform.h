@@ -160,7 +160,7 @@ static inline bool dg_film_isolated_safe(dg_runtime_t *d, unsigned parent,
     bool direct = layer->asset && *layer->asset;
     if (!direct && !source && layer->name && *layer->name)
       return false;
-    if (!direct && dg_film_container_effects(source) &&
+    if (!direct && dg_film_container_effects(d, source) &&
         (source->film_tracks || source->film_frames)) {
       dg_film_frame_t nested;
       dg_film_layer_t *owned =
@@ -174,13 +174,13 @@ static inline bool dg_film_isolated_safe(dg_runtime_t *d, unsigned parent,
         return false;
       continue;
     }
-    if (!direct && dg_film_container_effects(source))
+    if (!direct && dg_film_container_effects(d, source))
       dg_film_container_sprite(&child, &child);
-    if (!dg_opacity(&child))
+    if (!dg_sprite_opacity(d, &child))
       continue;
     if (!direct && !source && child.value.type >= 16)
       continue;
-    if (!dg_film_independent_ink(child.value.ink, dg_opacity(&child)) ||
+    if (!dg_film_independent_ink(child.value.ink, dg_sprite_opacity(d, &child)) ||
         !leaf(context, d, &child, source, layer))
       return false;
   }

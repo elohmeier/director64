@@ -1120,7 +1120,7 @@ static void raw_state(void) {
     comma = true;
     emit("{\"id\":%u,\"member\":%u,\"script\":%u,\"bounds\":[%d,%d,%d,%d],"
          "\"blend\":%u,\"loc\":[%d,%d],\"moveable\":%u",
-         i, s->value.member, s->value.script, l, t, r, b, dg_opacity(s),
+         i, s->value.member, s->value.script, l, t, r, b, dg_sprite_opacity(&director, s),
          s->value.x, s->value.y, s->moveable);
 #if DG_EXTENDED
     // Fields a keyboard can type into.

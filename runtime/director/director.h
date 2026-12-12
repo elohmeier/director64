@@ -779,7 +779,22 @@ typedef struct { unsigned margin,border,shadow; uint32_t bg_rgb; bool wrap,prese
 bool dg_text_box_settings(dg_runtime_t *,uint32_t member,dg_text_box_settings_t *);
 bool dg_text_dimensions(dg_runtime_t *, uint32_t member, bool content,
                          unsigned *width, unsigned *height);
-unsigned dg_opacity(const dg_sprite_t *);
+static inline unsigned dg_opacity_v(bool d85, const dg_sprite_t *s) {
+  // From Director 7 on a sprite's blend always applies; Birthday hides its
+  // hotspot rectangles at blend 0 in the score.
+  if (d85)
+    return s->value.blend;
+  return (s->value.thickness & DG_HAS_BLEND) || s->value.ink == 32
+             ? s->value.blend
+             : 100;
+}
+static inline unsigned dg_sprite_opacity(const dg_runtime_t *d,
+                                         const dg_sprite_t *s) {
+  return dg_opacity_v(dg_p_d85(&d->profile), s);
+}
+static inline unsigned dg_opacity(const dg_sprite_t *s) {
+  return dg_opacity_v(DIRECTOR64_D85 != 0, s);
+}
 unsigned dg_film_pose(const dg_member_t *, const dg_sprite_t *);
 unsigned dg_film_storage_pose(const dg_member_t *, const dg_sprite_t *);
 const char *dg_film_asset(const dg_member_t *, const dg_sprite_t *);

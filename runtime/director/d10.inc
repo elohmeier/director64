@@ -1,9 +1,7 @@
 /* The selected D10 game authors one independent controller window. Its
  * score/context lives in window.inc; its code and globals remain accessible
  * from the stage as required by the recovered controller interfaces. */
-#ifdef DIRECTOR64_STREAM_PATHS
 #include "stream_path.h"
-#endif
 static const char *d10_path_base(const char *path) {
   const char *base = path;
   for (const char *p = path; *p; p++)
@@ -195,9 +193,8 @@ static void d10_cast_store_bind(dg_runtime_t *d, const dg_cast_t *lib,
     for (unsigned i = 0; i < d->dynamic_count; i++) {
       dg_member_t *m = &d->dynamic_members[i].member;
       if (m->type && DG_ID_FILE(m->id) == lib->file) {
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-        cast_images_erase(d,m->id);
-#endif
+        if (dg_p_d85(&d->profile))
+          cast_images_erase(d,m->id);
         d6_erase_field(d, m->id);
         *m = (dg_member_t){0};
         d->dynamic_members[i].name[0] = 0;
@@ -564,7 +561,6 @@ static void d10_flash_property_changed(lv_runtime_t *r, lv_t object, const char 
   // rendered plane nevertheless changed, including text/style bag writes.
   d->visual_revision++;
 }
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
 // The XML Parser Xtra, as Birthday reads its string tables and room
 // descriptions: parseString builds the document as nested property lists
 // whose #name, #attributeName, #attributeValue, #child and #text answer the
@@ -700,7 +696,6 @@ static lv_t d85_xml_element(lv_runtime_t *r, d85_xml_t *x, unsigned depth) {
   return d85_xml_node(r, name, lv_list(r, attributes, keys, false), lv_list(r, 2 * attributes, values, true),
                       list, (lv_t){0});
 }
-#endif
 // QuickTime and DirectMedia video sprites use 600ths of a second internally.
 // Their public APIs differ: QuickTime duration/movieTime use ticks (60 Hz),
 // while DirectMedia duration/currentTime/videoSeek use milliseconds.
@@ -753,7 +748,6 @@ static void d10_video_seek(dg_sprite_t *s, const dg_member_t *m, double time) {
   s->video_time = fmin(fmax(0, time), m->samples);
   s->video_serial++;
 }
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
 // the systemDate: the device's local date as a date's day, month and year
 // (the Adventskalender opens its doors by it; players can change it).
 static lv_t d85_system_date(lv_runtime_t *r) {
@@ -763,7 +757,6 @@ static lv_t d85_system_date(lv_runtime_t *r) {
                    lv_num(local.tm_mon + 1), lv_symbol(r, "day"), lv_num(local.tm_mday)};
   return lv_list(r, 6, pairs, true);
 }
-#endif
 // the timeoutScript: once timeoutLength ticks pass without a click or a
 // key, the named movie handler runs, and the wait starts over (Löwenzahn
 // 8's yeti game nudges an idle player this way).
@@ -775,7 +768,6 @@ static bool d85_idle_timeout(dg_runtime_t *d) {
     if (lv_start(d->values, d->loaded[i]->code, d->timeout_script, 0, 0, NULL)) return true;
   return false;
 }
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
 // A text member's live text: a field's rewritten text, else the authored.
 static const char *d85_member_text(dg_runtime_t *d, const dg_member_t *m) {
   for (unsigned j = 0; j < d->field_count; j++)
@@ -858,7 +850,6 @@ static void d85_sound_service(dg_runtime_t *d) {
     else d->sound_chain[ch] = false;
   }
 }
-#endif
 static bool d10_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
   if (flash_playback_property(d,name,owner,out,false)) return true;
   if (linked_get(d, name, owner, out)) return true;
@@ -897,8 +888,7 @@ static bool d10_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
       return true;
     }
   }
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-  if (lv_type(owner) == LV_XTRA && lv_id(owner) == 5 &&
+  if (dg_p_d85(&d->profile) && lv_type(owner) == LV_XTRA && lv_id(owner) == 5 &&
       ((ln == LN_AMPVALUE) || (ln == LN_RESOLUTION))) {
     if (ln == LN_RESOLUTION) { *out = lv_num(d->amp_resolution); return true; }
     lv_t curve = r->roots[DG_AMP_ROOT];
@@ -911,7 +901,6 @@ static bool d10_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
     *out = lv_num((int32_t)value);
     return true;
   }
-#endif
   // A script member's scriptType, from the kind its handlers were
   // converted as (Birthday tells its animation parent scripts apart).
   if (lv_type(owner) == LV_MEMBER && (ln == LN_SCRIPTTYPE)) {
@@ -929,9 +918,8 @@ static bool d10_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
            : lv_symbol(r, strstr(kind, "Movie") ? "movie" : strstr(kind, "Parent") ? "parent" : "score");
     return true;
   }
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
   // A text member's hyperlinks: [[first, last], ...] in characters.
-  if (lv_type(owner) == LV_MEMBER && (ln == LN_HYPERLINKS)) {
+  if (dg_p_d85(&d->profile) && lv_type(owner) == LV_MEMBER && (ln == LN_HYPERLINKS)) {
     const dg_text_extra_t *extra = dg_text_extra(d, (uint32_t)lv_id(owner));
     lv_t ranges[255];
     unsigned count = extra ? (extra->link_count < 255 ? extra->link_count : 255) : 0;
@@ -942,7 +930,6 @@ static bool d10_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
     *out = lv_list(r, count, ranges, false);
     return true;
   }
-#endif
   // An rgb color's components (Löwenzahn 6's bat cave fades by them).
   if (lv_type(owner) == LV_COLOR && ((ln == LN_RED) || (ln == LN_GREEN) || (ln == LN_BLUE))) {
     uint32_t rgb = (uint32_t)lv_id(owner);
@@ -1022,9 +1009,7 @@ static bool d10_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
     }
     if (ln == LN_APPLICATIONNAME) { *out = lv_text(r, "Projector.exe", false); return true; }
     if ((ln == LN_DATE) || (ln == LN_SHORTDATE)) { *out = lv_text(r, "11.10.2026", false); return true; }
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-    if (ln == LN_SYSTEMDATE) { *out = d85_system_date(r); return true; }
-#endif
+    if (dg_p_d85(&d->profile) && ln == LN_SYSTEMDATE) { *out = d85_system_date(r); return true; }
     if (ln == LN_WINDOWLIST) {
       dg_runtime_t *root=d;
       while(root->window_parent)root=root->window_parent;
@@ -1294,13 +1279,12 @@ static bool d10_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value) {
   if (flash_playback_property(d,name,owner,&value,true)) return true;
   unsigned ln = lv_name_id(d->values, name);
   lv_runtime_t *r = d->values;
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-  if (lv_type(owner) == LV_XTRA && lv_id(owner) == 5 && (ln == LN_RESOLUTION)) {
+  if (dg_p_d85(&d->profile) && lv_type(owner) == LV_XTRA && lv_id(owner) == 5 &&
+      (ln == LN_RESOLUTION)) {
     int32_t resolution = lv_integer(r, value);
     d->amp_resolution = (uint16_t)(resolution > 0 && resolution < 1000 ? resolution : 15);
     return true;
   }
-#endif
   // Renaming a member: the converted tables index members by their authored
   // names, so only a name it already has is taken (Löwenzahn 8's phantom
   // picture names its image members "1".."15" again); others are traced.
@@ -1390,22 +1374,22 @@ static bool d10_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value) {
   // also used by D8's common movie cleanup, before any hook was installed.
   if (lv_type(owner) == LV_VOID && ln == LN_ALERTHOOK &&
       lv_type(value) == LV_NUMBER && lv_numeric(value) == 0) return true;
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-  // the alertHook names a script that would answer alerts; the port's
-  // alerts are traced, never shown.
-  if (lv_type(owner) == LV_VOID && (ln == LN_ALERTHOOK)) return true;
-  // Native button state is handled by set_value before this legacy fallback.
-  if (lv_type(owner) == LV_MEMBER && (ln == LN_HILITE)) return true;
-  // A text member's insertion point: entry runs through the platform's
-  // own text box, so the selection is accepted as it stands.
-  if (lv_type(owner) == LV_MEMBER && (ln == LN_SELECTION)) return true;
-  // sprite.editable overrides the member's own setting.
-  if (lv_type(owner) == LV_SPRITE && (ln == LN_EDITABLE) && lv_id(owner) >= 0 &&
-      lv_id(owner) < DG_SPRITES) {
-    d->sprite_editable[lv_id(owner)] = lv_integer(r, value) ? 1 : -1;
-    return true;
+  if (dg_p_d85(&d->profile)) {
+    // the alertHook names a script that would answer alerts; the port's
+    // alerts are traced, never shown.
+    if (lv_type(owner) == LV_VOID && (ln == LN_ALERTHOOK)) return true;
+    // Native button state is handled by set_value before this legacy fallback.
+    if (lv_type(owner) == LV_MEMBER && (ln == LN_HILITE)) return true;
+    // A text member's insertion point: entry runs through the platform's
+    // own text box, so the selection is accepted as it stands.
+    if (lv_type(owner) == LV_MEMBER && (ln == LN_SELECTION)) return true;
+    // sprite.editable overrides the member's own setting.
+    if (lv_type(owner) == LV_SPRITE && (ln == LN_EDITABLE) && lv_id(owner) >= 0 &&
+        lv_id(owner) < DG_SPRITES) {
+      d->sprite_editable[lv_id(owner)] = lv_integer(r, value) ? 1 : -1;
+      return true;
+    }
   }
-#endif
   // Public QuickTime sprite controls use ticks, including clip bounds.
   if (lv_type(owner) == LV_SPRITE && ((ln == LN_MOVIERATE) || (ln == LN_MOVIETIME) ||
       (ln == LN_STARTTIME) || (ln == LN_STOPTIME) || (ln == LN_VOLUME))) {
@@ -1555,41 +1539,41 @@ static bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
     *out = lv_make(LV_WINDOW, 1);
     return true;
   }
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-  // vList: its registration is a licence key; a file object's write() keeps
-  // a value as its Lingo literal and read() answers it, VOID when absent.
-  if (ln == LN_VLIST_REGISTER) { *out = lv_num(1); return true; }
-  if ((ln == LN_SYSTEMDATE) && !argc) { *out = d85_system_date(r); return true; }
-  // date(year, month, day) as its day number, so dates subtract to days
-  // (the Adventskalender counts down to December).
-  if ((ln == LN_DATE) && argc == 3) {
-    int64_t y = lv_integer(r, a[0]), m = lv_integer(r, a[1]), day = lv_integer(r, a[2]);
-    y -= m <= 2;
-    int64_t era = (y >= 0 ? y : y - 399) / 400, yoe = y - era * 400;
-    int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + day - 1;
-    *out = lv_num((double)(era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468));
-    return true;
-  }
-  if (((ln == LN_READ) && argc == 1) || ((ln == LN_WRITE) && argc == 2)) {
-    lv_t file = lv_type(a[0]) == LV_PROPLIST ? lv_get(r, NULL, "vlistfile", a[0]) : (lv_t){0};
-    if (lv_type(file) == LV_STRING) {
-      static char text[32768];
-      unsigned length = 0;
-      if (ln == LN_WRITE) {
-        bool ok = lv_format(r, a[1], text, sizeof(text)) && d->platform.write_file &&
-                  d->platform.write_file(d->context, lv_cstr(r, file), text, (unsigned)strlen(text));
-        *out = lv_num(ok);
-      } else if (d->platform.read_file &&
-                 d->platform.read_file(d->context, lv_cstr(r, file), text, sizeof(text) - 1, &length) && length) {
-        text[length] = 0;
-        *out = lv_literal(r, text);
-      } else {
-        *out = (lv_t){0};
-      }
+  if (dg_p_d85(&d->profile)) {
+    // vList: its registration is a licence key; a file object's write() keeps
+    // a value as its Lingo literal and read() answers it, VOID when absent.
+    if (ln == LN_VLIST_REGISTER) { *out = lv_num(1); return true; }
+    if ((ln == LN_SYSTEMDATE) && !argc) { *out = d85_system_date(r); return true; }
+    // date(year, month, day) as its day number, so dates subtract to days
+    // (the Adventskalender counts down to December).
+    if ((ln == LN_DATE) && argc == 3) {
+      int64_t y = lv_integer(r, a[0]), m = lv_integer(r, a[1]), day = lv_integer(r, a[2]);
+      y -= m <= 2;
+      int64_t era = (y >= 0 ? y : y - 399) / 400, yoe = y - era * 400;
+      int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + day - 1;
+      *out = lv_num((double)(era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468));
       return true;
     }
+    if (((ln == LN_READ) && argc == 1) || ((ln == LN_WRITE) && argc == 2)) {
+      lv_t file = lv_type(a[0]) == LV_PROPLIST ? lv_get(r, NULL, "vlistfile", a[0]) : (lv_t){0};
+      if (lv_type(file) == LV_STRING) {
+        static char text[32768];
+        unsigned length = 0;
+        if (ln == LN_WRITE) {
+          bool ok = lv_format(r, a[1], text, sizeof(text)) && d->platform.write_file &&
+                    d->platform.write_file(d->context, lv_cstr(r, file), text, (unsigned)strlen(text));
+          *out = lv_num(ok);
+        } else if (d->platform.read_file &&
+                   d->platform.read_file(d->context, lv_cstr(r, file), text, sizeof(text) - 1, &length) && length) {
+          text[length] = 0;
+          *out = lv_literal(r, text);
+        } else {
+          *out = (lv_t){0};
+        }
+        return true;
+      }
+    }
   }
-#endif
   // The PropSave Xtra: a value saved as its Lingo literal and read back as
   // value() would, through the game's save files by name.
   if ((ln == LN_SAVEPROPSTODISK) && argc == 2) {
@@ -1703,12 +1687,12 @@ static bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
     }
     char stem[24];
     snprintf(stem, sizeof(stem), "%s", d10_path_base(lv_cstr(r, a[1])));
-#if !(defined(DIRECTOR64_D85) && DIRECTOR64_D85)
-    // Keep existing MX profile namespaces readable. The D85 image archives
-    // retain their authored extension for FileXtra rename/compact operations.
-    char *dot = strrchr(stem, '.');
-    if (dot) *dot = 0;
-#endif
+    if (!dg_p_d85(&d->profile)) {
+      // Keep existing MX profile namespaces readable. The D85 image archives
+      // retain their authored extension for FileXtra rename/compact operations.
+      char *dot = strrchr(stem, '.');
+      if (dot) *dot = 0;
+    }
     d10_cast_store_bind(d, lib, stem, false);
     bool ok = d6_save_cast(d, lib);
     *out = lv_num(ok);
@@ -1829,11 +1813,11 @@ static bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
     *out = lv_num(frame);
     return true;
   }
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
   // The sound object's playlist: queue and setPlaylist line sounds up,
   // play() starts the first and the channel then works through the rest;
   // play(sound) starts that one at once and the queue follows it.
-  if (((ln == LN_QUEUE) || (ln == LN_SETPLAYLIST) || (ln == LN_GETPLAYLIST) ||
+  if (dg_p_d85(&d->profile) &&
+      ((ln == LN_QUEUE) || (ln == LN_SETPLAYLIST) || (ln == LN_GETPLAYLIST) ||
        (ln == LN_PLAY)) &&
       argc >= 1 && lv_type(a[0]) == LV_SOUND) {
     unsigned ch = (unsigned)lv_id(a[0]) - 1;
@@ -1876,7 +1860,6 @@ static bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
     }
     if ((ln == LN_PLAY) && argc == 2) d->sound_chain[ch] = true;
   }
-#endif
   // sound(n).play(member) starts a cast sound on the channel; the score's
   // puppet flag holds so frame sounds do not steal the channel.
   if ((ln == LN_PLAY) && argc == 2 && lv_type(a[0]) == LV_SOUND &&
@@ -1941,39 +1924,39 @@ static bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
     dg_sprite_changed(d, (unsigned)lv_id(a[0]));
     return true;
   }
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-  // ticks() and milliseconds() as functions answer as `the` properties do.
-  if (((ln == LN_TICKS) || (ln == LN_MILLISECONDS)) && argc == 0) {
-    *out = lv_num((ln == LN_TICKS) ? (double)d->ticks : (double)(d->clock / 60000u));
-    return true;
-  }
-  // xmlParser.parseString(text): the document element becomes the parser's
-  // one child; getError() answers VOID once that worked.
-  if ((ln == LN_PARSESTRING) && argc == 2 && lv_type(a[0]) == LV_PROPLIST) {
-    const char *text = lv_cstr(r, a[1]);
-    d85_xml_t x = {text, text + strlen(text), NULL};
-    for (;;) {
-      d85_xml_space(&x);
-      if (d85_xml_starts(&x, "<?")) d85_xml_skip_to(&x, "?>");
-      else if (d85_xml_starts(&x, "<!")) d85_xml_skip_to(&x, ">");
-      else break;
-    }
-    lv_t root = d85_xml_element(r, &x, 0);
-    if (x.error) {
-      lv_set(r, NULL, "xmlerror", a[0], lv_text(r, x.error, false));
-      *out = lv_num(-1);
+  if (dg_p_d85(&d->profile)) {
+    // ticks() and milliseconds() as functions answer as `the` properties do.
+    if (((ln == LN_TICKS) || (ln == LN_MILLISECONDS)) && argc == 0) {
+      *out = lv_num((ln == LN_TICKS) ? (double)d->ticks : (double)(d->clock / 60000u));
       return true;
     }
-    lv_set(r, NULL, "child", a[0], lv_list(r, 1, &root, false));
-    lv_set(r, NULL, "xmlerror", a[0], (lv_t){0});
-    *out = lv_num(0);
-    return true;
+    // xmlParser.parseString(text): the document element becomes the parser's
+    // one child; getError() answers VOID once that worked.
+    if ((ln == LN_PARSESTRING) && argc == 2 && lv_type(a[0]) == LV_PROPLIST) {
+      const char *text = lv_cstr(r, a[1]);
+      d85_xml_t x = {text, text + strlen(text), NULL};
+      for (;;) {
+        d85_xml_space(&x);
+        if (d85_xml_starts(&x, "<?")) d85_xml_skip_to(&x, "?>");
+        else if (d85_xml_starts(&x, "<!")) d85_xml_skip_to(&x, ">");
+        else break;
+      }
+      lv_t root = d85_xml_element(r, &x, 0);
+      if (x.error) {
+        lv_set(r, NULL, "xmlerror", a[0], lv_text(r, x.error, false));
+        *out = lv_num(-1);
+        return true;
+      }
+      lv_set(r, NULL, "child", a[0], lv_list(r, 1, &root, false));
+      lv_set(r, NULL, "xmlerror", a[0], (lv_t){0});
+      *out = lv_num(0);
+      return true;
+    }
+    if ((ln == LN_GETERROR) && argc == 1 && lv_type(a[0]) == LV_PROPLIST) {
+      *out = lv_get(r, NULL, "xmlerror", a[0]);
+      return true;
+    }
   }
-  if ((ln == LN_GETERROR) && argc == 1 && lv_type(a[0]) == LV_PROPLIST) {
-    *out = lv_get(r, NULL, "xmlerror", a[0]);
-    return true;
-  }
-#endif
   // script.handlers() and instance.handlers(): the script's own handler
   // names as symbols (Circus's event broker checks for receive handlers).
   if ((ln == LN_HANDLERS) && argc == 1 &&
@@ -2031,39 +2014,36 @@ static bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
     // The authored path ends "...\voc\NAME.aif"; the converted stream is the
     // virtual "folder/stem" wav64. Never interpret the path as a host path.
     const char *path = lv_cstr(r, a[1]);
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-    // LZ8 clears a heading name on a repeated page, then still calls
-    // playFile("@:Sounds:" & EMPTY). Original 8.5.1r104 under Wine leaves
-    // existing playback alone for an empty filename or a directory path
-    // (stream-empty[-control].lingo). Keep named missing-media diagnostics.
-    size_t path_length = strlen(path);
-    if (!path_length || path[path_length - 1] == ':' ||
-        path[path_length - 1] == '/' || path[path_length - 1] == '\\')
-      return true;
-#endif
-    char virtual_name[192];
-#ifdef DIRECTOR64_STREAM_PATHS
-#define STREAM_TEXT(x) #x
-#define STREAM_ROOT(x) STREAM_TEXT(x)
-    const char *current = d->platform.movie_path ? d->platform.movie_path(d->context) : NULL;
-    if (!current || !dg_stream_path(STREAM_ROOT(DIRECTOR64_MEDIA_ROOT),current,path,virtual_name,sizeof(virtual_name))) {
-      error(d,"unresolved virtual audio path",path); return true;
+    if (dg_p_d85(&d->profile)) {
+      // LZ8 clears a heading name on a repeated page, then still calls
+      // playFile("@:Sounds:" & EMPTY). Original 8.5.1r104 under Wine leaves
+      // existing playback alone for an empty filename or a directory path
+      // (stream-empty[-control].lingo). Keep named missing-media diagnostics.
+      size_t path_length = strlen(path);
+      if (!path_length || path[path_length - 1] == ':' ||
+          path[path_length - 1] == '/' || path[path_length - 1] == '\\')
+        return true;
     }
-#undef STREAM_ROOT
-#undef STREAM_TEXT
-#else
-    const char *base = path, *folder = path;
-    for (const char *p = path; *p; p++)
-      if (*p == '\\' || *p == '/' || *p == ':') { folder = base; base = p + 1; }
-    unsigned folder_length = 0;
-    while (folder[folder_length] && folder[folder_length] != '\\' &&
-           folder[folder_length] != '/' && folder[folder_length] != ':')
-      folder_length++;
-    snprintf(virtual_name, sizeof(virtual_name), "%.*s/%s",
-             (int)(folder == base ? 0 : folder_length), folder, base);
-    char *extension = strrchr(virtual_name, '.');
-    if (extension) *extension = 0;
-#endif
+    char virtual_name[192];
+    if (d->profile.stream_paths) {
+      const char *current = d->platform.movie_path ? d->platform.movie_path(d->context) : NULL;
+      const char *root = d->profile.media_root ? d->profile.media_root : "";
+      if (!current || !dg_stream_path(root, current, path, virtual_name, sizeof(virtual_name))) {
+        error(d,"unresolved virtual audio path",path); return true;
+      }
+    } else {
+      const char *base = path, *folder = path;
+      for (const char *p = path; *p; p++)
+        if (*p == '\\' || *p == '/' || *p == ':') { folder = base; base = p + 1; }
+      unsigned folder_length = 0;
+      while (folder[folder_length] && folder[folder_length] != '\\' &&
+             folder[folder_length] != '/' && folder[folder_length] != ':')
+        folder_length++;
+      snprintf(virtual_name, sizeof(virtual_name), "%.*s/%s",
+               (int)(folder == base ? 0 : folder_length), folder, base);
+      char *extension = strrchr(virtual_name, '.');
+      if (extension) *extension = 0;
+    }
     // Windows resolved the authored path case-insensitively; the converted
     // stream set canonicalizes to lowercase (sfx\silence.aif names the
     // on-disk Silence.aif).
@@ -2360,58 +2340,58 @@ static bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
                    lv_number(r, lv_at(r, a[0], 3)) + dx, lv_number(r, lv_at(r, a[0], 4)) + dy);
     return true;
   }
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-  // sprite.pointToWord(point) / pointToChar(point): the word or character
-  // of a text sprite under a stage point, -1 where there is none (Optik's
-  // lexicons find the link word clicked this way).
-  if (((ln == LN_POINTTOWORD) || (ln == LN_POINTTOCHAR)) && argc == 2 && lv_type(a[0]) == LV_SPRITE) {
-    unsigned channel = (unsigned)lv_id(a[0]);
-    int index = d85_sprite_char(d, channel, a[1]);
-    if (index < 0) { *out = lv_num(-1); return true; }
-    if (ln == LN_POINTTOCHAR) { *out = lv_num(index + 1); return true; }
-    const char *text = d85_member_text(d, dg_member(d, d->sprites[channel].value.member));
-    size_t at = d85_char_byte(text, index);
-    if (!text[at] || isspace((unsigned char)text[at])) { *out = lv_num(-1); return true; }
-    int words = 0;
-    bool in_word = false;
-    for (size_t i = 0; i <= at; i++) {
-      bool space = isspace((unsigned char)text[i]) != 0;
-      if (!space && !in_word) words++;
-      in_word = !space;
+  if (dg_p_d85(&d->profile)) {
+    // sprite.pointToWord(point) / pointToChar(point): the word or character
+    // of a text sprite under a stage point, -1 where there is none (Optik's
+    // lexicons find the link word clicked this way).
+    if (((ln == LN_POINTTOWORD) || (ln == LN_POINTTOCHAR)) && argc == 2 && lv_type(a[0]) == LV_SPRITE) {
+      unsigned channel = (unsigned)lv_id(a[0]);
+      int index = d85_sprite_char(d, channel, a[1]);
+      if (index < 0) { *out = lv_num(-1); return true; }
+      if (ln == LN_POINTTOCHAR) { *out = lv_num(index + 1); return true; }
+      const char *text = d85_member_text(d, dg_member(d, d->sprites[channel].value.member));
+      size_t at = d85_char_byte(text, index);
+      if (!text[at] || isspace((unsigned char)text[at])) { *out = lv_num(-1); return true; }
+      int words = 0;
+      bool in_word = false;
+      for (size_t i = 0; i <= at; i++) {
+        bool space = isspace((unsigned char)text[i]) != 0;
+        if (!space && !in_word) words++;
+        in_word = !space;
+      }
+      *out = lv_num(words);
+      return true;
     }
-    *out = lv_num(words);
-    return true;
+    // locToCharPos(member, point): the character at a point of the member's
+    // own box, 1-based (0 where there is none).
+    if ((ln == LN_LOCTOCHARPOS) && argc == 2 && lv_type(a[0]) == LV_MEMBER && lv_type(a[1]) == LV_LIST) {
+      int index = d->platform.text_char_at
+                      ? d->platform.text_char_at(d->context, (uint32_t)lv_id(a[0]), 0,
+                                                 lv_integer(r, lv_at(r, a[1], 1)), lv_integer(r, lv_at(r, a[1], 2)))
+                      : -1;
+      *out = lv_num(index + 1);
+      return true;
+    }
+    // chunkForeColor(member, kind, first, last): the palette colour of a text
+    // chunk's first character, from the member's colour runs (the compiler
+    // reads `the foreColor of word n of member m` this way).
+    if ((ln == LN_CHUNKFORECOLOR) && argc == 4) {
+      const dg_member_t *m = lv_type(a[0]) == LV_MEMBER || lv_type(a[0]) == LV_FIELD
+                                 ? dg_member(d, (uint32_t)lv_id(a[0])) : NULL;
+      if (!m) { *out = lv_num(0); return true; }
+      const char *text = d85_member_text(d, m);
+      size_t start = 0, end = 0;
+      lv_t source = lv_text(r, text, false);
+      if (!lv_chunk_range(r, lv_cstr(r, a[1]), source, a[2], a[3], &start, &end)) { *out = lv_num(0); return true; }
+      uint32_t rgb = m->text_style ? m->text_style->color : 0;
+      const dg_text_extra_t *extra = dg_text_extra(d, m->id);
+      int index = d85_byte_char(text, start);
+      for (unsigned i = 0; extra && i < extra->run_count && extra->runs[i].offset <= (uint32_t)index; i++)
+        rgb = extra->runs[i].rgb;
+      *out = lv_num((int32_t)d85_nearest_index(d, rgb));
+      return true;
+    }
   }
-  // locToCharPos(member, point): the character at a point of the member's
-  // own box, 1-based (0 where there is none).
-  if ((ln == LN_LOCTOCHARPOS) && argc == 2 && lv_type(a[0]) == LV_MEMBER && lv_type(a[1]) == LV_LIST) {
-    int index = d->platform.text_char_at
-                    ? d->platform.text_char_at(d->context, (uint32_t)lv_id(a[0]), 0,
-                                               lv_integer(r, lv_at(r, a[1], 1)), lv_integer(r, lv_at(r, a[1], 2)))
-                    : -1;
-    *out = lv_num(index + 1);
-    return true;
-  }
-  // chunkForeColor(member, kind, first, last): the palette colour of a text
-  // chunk's first character, from the member's colour runs (the compiler
-  // reads `the foreColor of word n of member m` this way).
-  if ((ln == LN_CHUNKFORECOLOR) && argc == 4) {
-    const dg_member_t *m = lv_type(a[0]) == LV_MEMBER || lv_type(a[0]) == LV_FIELD
-                               ? dg_member(d, (uint32_t)lv_id(a[0])) : NULL;
-    if (!m) { *out = lv_num(0); return true; }
-    const char *text = d85_member_text(d, m);
-    size_t start = 0, end = 0;
-    lv_t source = lv_text(r, text, false);
-    if (!lv_chunk_range(r, lv_cstr(r, a[1]), source, a[2], a[3], &start, &end)) { *out = lv_num(0); return true; }
-    uint32_t rgb = m->text_style ? m->text_style->color : 0;
-    const dg_text_extra_t *extra = dg_text_extra(d, m->id);
-    int index = d85_byte_char(text, start);
-    for (unsigned i = 0; extra && i < extra->run_count && extra->runs[i].offset <= (uint32_t)index; i++)
-      rgb = extra->runs[i].rgb;
-    *out = lv_num((int32_t)d85_nearest_index(d, rgb));
-    return true;
-  }
-#endif
   // sleep(ms) would stall the whole player; the port moves on at once.
   if ((ln == LN_SLEEP) && argc == 1) return true;
   if ((ln == LN_BADELETEFILE) && argc == 1) {

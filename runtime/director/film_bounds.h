@@ -36,8 +36,8 @@ static inline dg_film_bounds_t dg_film_bounds(dg_runtime_t *d, unsigned channel,
     }
     const dg_member_t *source = dg_member(d, child.value.member);
     bool direct = layer->asset && *layer->asset;
-    if (!child.visible || (!dg_opacity(&child) &&
-        (direct || !dg_film_container_effects(source))))
+    if (!child.visible || (!dg_sprite_opacity(d, &child) &&
+        (direct || !dg_film_container_effects(d, source))))
       continue;
     if (!direct && source) {
       if (source->type == 4 || source->type == 6 || source->type == 11 ||

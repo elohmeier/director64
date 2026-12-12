@@ -1,6 +1,7 @@
 #ifndef DIRECTOR64_FAMILY_H
 #define DIRECTOR64_FAMILY_H
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 // Director runtime profiles: every version-dependent behavior is selected at
 // run time from dg_profile_t (loaded from the game package header, or from
@@ -27,9 +28,11 @@
 #ifndef DIRECTOR64_COLOR_DEPTH
 #define DIRECTOR64_COLOR_DEPTH 0
 #endif
-#ifndef DIRECTOR64_STREAM_PATHS
-#define DIRECTOR64_STREAM_PATHS 0
+#ifndef DIRECTOR64_SAVE_SLOT_BYTES
+#define DIRECTOR64_SAVE_SLOT_BYTES 65536u
 #endif
+#define DG_STRINGIFY_1(x) #x
+#define DG_STRINGIFY(x) DG_STRINGIFY_1(x)
 
 typedef struct {
   uint16_t version; // 500, 600, 700, 800, 850, 1000
@@ -40,6 +43,8 @@ typedef struct {
   uint32_t source_cursor_mask;
   uint8_t color_depth;
   bool stream_paths;
+  uint32_t save_slot_bytes;
+  const char *media_root;
 } dg_profile_t;
 
 static inline dg_profile_t dg_profile_make(uint16_t version, bool extended_d6, bool full_engine) {
@@ -51,6 +56,7 @@ static inline dg_profile_t dg_profile_make(uint16_t version, bool extended_d6, b
       .d85 = d85,
       .stage_width = 640,
       .stage_height = 480,
+      .save_slot_bytes = 65536u,
   };
 }
 
@@ -65,7 +71,17 @@ static inline dg_profile_t dg_profile_default(void) {
       .stage_height = DIRECTOR64_NATIVE_STAGE ? 600u : 480u,
       .source_cursor_mask = (uint32_t)DIRECTOR64_SOURCE_CURSOR_MASK,
       .color_depth = (uint8_t)DIRECTOR64_COLOR_DEPTH,
-      .stream_paths = DIRECTOR64_STREAM_PATHS != 0,
+#ifdef DIRECTOR64_STREAM_PATHS
+      .stream_paths = (DIRECTOR64_STREAM_PATHS + 0) != 0,
+#else
+      .stream_paths = false,
+#endif
+      .save_slot_bytes = (uint32_t)DIRECTOR64_SAVE_SLOT_BYTES,
+#ifdef DIRECTOR64_MEDIA_ROOT
+      .media_root = DG_STRINGIFY(DIRECTOR64_MEDIA_ROOT),
+#else
+      .media_root = NULL,
+#endif
   };
 }
 

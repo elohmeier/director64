@@ -128,19 +128,15 @@ static inline bool dg_fdi_palette_brush(const uint8_t *data) {
 // neighbouring animation frames precede other sprites' masks. Any other
 // neighbour ("Stand" before "Move left") is no mask, and the image then
 // draws as it is, as the original does.
-static inline bool dg_mask_pair(const char *image, const char *mask, int width_difference,
-                                int height_difference) {
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-  // Director's Mask ink takes the next cast member, whatever its name: the
-  // Findus 8.5 masks are unnamed, "<image> mask" or another layer's name,
-  // trimmed to their own bounds (the compositor places them by
-  // registration point).
-  (void)width_difference;
-  (void)height_difference;
-  (void)image;
-  (void)mask;
-  return true;
-#endif
+static inline bool dg_mask_pair_v(bool d85, const char *image, const char *mask,
+                                  int width_difference, int height_difference) {
+  if (d85) {
+    // Director's Mask ink takes the next cast member, whatever its name: the
+    // Findus 8.5 masks are unnamed, "<image> mask" or another layer's name,
+    // trimmed to their own bounds (the compositor places them by
+    // registration point).
+    return true;
+  }
   if (!image || !mask)
     return false;
   size_t length = 0;
@@ -158,43 +154,54 @@ static inline bool dg_mask_pair(const char *image, const char *mask, int width_d
   return named && width_difference >= -3 && width_difference <= 3 && height_difference >= -3 &&
          height_difference <= 3;
 }
+static inline bool dg_mask_pair(const char *image, const char *mask, int width_difference,
+                                int height_difference) {
+  return dg_mask_pair_v(DIRECTOR64_D85 != 0, image, mask, width_difference, height_difference);
+}
 // The Birthday reference runs DIRAPI/IML32 8.5.1r104 inside the MX9 projector
 // wrapper. Its stage preserves the exterior matte for every ink except Copy.
 // Keep older profiles' reference behavior until their projectors are checked.
-static inline bool dg_ink_whole_rect(unsigned ink) {
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-  return ink == 0;
-#else
+static inline bool dg_ink_whole_rect_v(bool d85, unsigned ink) {
+  if (d85)
+    return ink == 0;
   return ink == 0 || ink == 32 || ink == 1 || ink == 2 || ink == 3 || ink == 5 || ink == 35;
-#endif
+}
+static inline bool dg_ink_whole_rect(unsigned ink) {
+  return dg_ink_whole_rect_v(DIRECTOR64_D85 != 0, ink);
+}
+static inline bool dg_blended_copy_matte_v(bool d85, unsigned opacity) {
+  return !d85 && opacity < 100;
 }
 static inline bool dg_blended_copy_matte(unsigned opacity) {
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-  (void)opacity;
-  return false;
-#else
-  return opacity < 100;
-#endif
+  return dg_blended_copy_matte_v(DIRECTOR64_D85 != 0, opacity);
 }
 static inline uint8_t dg_bitmap_alpha16(uint16_t color, uint8_t alpha,
                                         unsigned ink) {
   return ink == 36 && (color & 65534u) == 65534u ? 0 : alpha;
 }
-static inline uint32_t dg_bitmap_ink32(uint32_t pixel, unsigned ink,
-                                       bool follow_alpha) {
+static inline uint32_t dg_bitmap_ink32_v(bool d85, uint32_t pixel, unsigned ink,
+                                         bool follow_alpha) {
   if (ink == 36 && (pixel >> 8) == 0xffffffu)
     return pixel & 0xffffff00u;
-  if (dg_ink_whole_rect(ink) && !follow_alpha)
+  if (dg_ink_whole_rect_v(d85, ink) && !follow_alpha)
     return pixel | 255u;
+  return pixel;
+}
+static inline uint32_t dg_bitmap_ink32(uint32_t pixel, unsigned ink,
+                                       bool follow_alpha) {
+  return dg_bitmap_ink32_v(DIRECTOR64_D85 != 0, pixel, ink, follow_alpha);
+}
+static inline uint16_t dg_bitmap_ink16_v(bool d85, uint16_t pixel, unsigned ink,
+                                         bool follow_alpha) {
+  if (ink == 36 && (pixel & 65534u) == 65534u)
+    return pixel & 65534u;
+  if (dg_ink_whole_rect_v(d85, ink) && !follow_alpha)
+    return pixel | 1u;
   return pixel;
 }
 static inline uint16_t dg_bitmap_ink16(uint16_t pixel, unsigned ink,
                                        bool follow_alpha) {
-  if (ink == 36 && (pixel & 65534u) == 65534u)
-    return pixel & 65534u;
-  if (dg_ink_whole_rect(ink) && !follow_alpha)
-    return pixel | 1u;
-  return pixel;
+  return dg_bitmap_ink16_v(DIRECTOR64_D85 != 0, pixel, ink, follow_alpha);
 }
 
 // Channel arithmetic in true-color mode. The RGB order is deliberately
@@ -252,31 +259,31 @@ static inline unsigned dg_sprite_blend_channel(unsigned source, unsigned destina
   unsigned weight = (opacity * 255 + 49) / 100;
   return (source * weight + destination * (256 - weight)) >> 8;
 }
-static inline unsigned dg_sprite_ink_channel(unsigned source, unsigned destination,
+static inline unsigned dg_sprite_ink_channel_v(bool d85, unsigned source, unsigned destination,
     unsigned ink, unsigned opacity, unsigned foreground, unsigned background) {
   if (opacity < 100) {
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-    if (ink != 40 && ink != 41)
-      source = dg_ink_colorize_channel(source, foreground, background);
-    return dg_sprite_blend_channel(source, destination, opacity);
-#else
+    if (d85) {
+      if (ink != 40 && ink != 41)
+        source = dg_ink_colorize_channel(source, foreground, background);
+      return dg_sprite_blend_channel(source, destination, opacity);
+    }
     return (source * opacity + destination * (100 - opacity)) / 100;
-#endif
   }
   if (ink == 40) return dg_ink_lighten_channel(source, foreground, background);
   if (ink == 41) return dg_ink_tint_channel(source, foreground, background);
   if (dg_ink_arithmetic(ink)) return dg_ink_channel(source, destination, ink);
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-  return dg_ink_colorize_channel(source, foreground, background);
-#else
-  return source;
-#endif
+  return d85 ? dg_ink_colorize_channel(source, foreground, background) : source;
+}
+static inline unsigned dg_sprite_ink_channel(unsigned source, unsigned destination,
+    unsigned ink, unsigned opacity, unsigned foreground, unsigned background) {
+  return dg_sprite_ink_channel_v(DIRECTOR64_D85 != 0, source, destination, ink,
+                                 opacity, foreground, background);
 }
 // Shapes use a one-bit pattern before foreground/background substitution.
 // They do not apply the RGB bitmap Boolean inks to an already colored pixel.
 // Independent original DIRAPI/IML32 8.5.1r104 observations: 960 combinations
 // from tools/reference/shape-arithmetic.lingo and shape-background.lingo.
-static inline bool dg_shape_ink_visible(bool foreground_pixel, unsigned ink,
+static inline bool dg_shape_ink_visible_v(bool d85, bool foreground_pixel, unsigned ink,
     unsigned opacity, uint32_t foreground, uint32_t background) {
   if (!opacity) return false;
   if (opacity >= 100) {
@@ -285,27 +292,28 @@ static inline bool dg_shape_ink_visible(bool foreground_pixel, unsigned ink,
   }
   if (ink != 36) return true;
   uint32_t source = foreground_pixel ? foreground : background;
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-  if (opacity < 100)
+  if (d85 && opacity < 100)
     source = (source & background) | ((~source) & foreground);
-#endif
   return (source & 0xffffffu) != (background & 0xffffffu);
 }
-static inline unsigned dg_shape_ink_channel(bool foreground_pixel,
-    unsigned destination, unsigned ink, unsigned opacity,
+static inline bool dg_shape_ink_visible(bool foreground_pixel, unsigned ink,
+    unsigned opacity, uint32_t foreground, uint32_t background) {
+  return dg_shape_ink_visible_v(DIRECTOR64_D85 != 0, foreground_pixel, ink,
+                                opacity, foreground, background);
+}
+static inline unsigned dg_shape_ink_channel_v(bool d85, bool rgb555_fg,
+    bool foreground_pixel, unsigned destination, unsigned ink, unsigned opacity,
     unsigned foreground, unsigned background) {
   unsigned source = foreground_pixel ? foreground : background;
   if (opacity < 100) {
     if (ink == 40 || ink == 41) source = foreground_pixel ? 0 : 255;
-    return dg_sprite_ink_channel(source, destination, ink, opacity, foreground, background);
+    return dg_sprite_ink_channel_v(d85, source, destination, ink, opacity, foreground, background);
   }
   switch (ink) {
   case 0: case 8: case 9:
-#if DG_FAMILY_D7 || (defined(DIRECTOR64_D85) && DIRECTOR64_D85)
     // Original7.0.2 and8.5.1 shape Copy foreground passes through RGB555.
     // D85 pattern background keeps fullRGB; D7 background is unmeasured.
-    if (foreground_pixel) return (foreground & 248) | (foreground >> 5);
-#endif
+    if (rgb555_fg && foreground_pixel) return (foreground & 248) | (foreground >> 5);
     return source;
   case 1: return foreground_pixel ? foreground : destination;
   case 2: return foreground_pixel ? 255 - destination : destination;
@@ -315,39 +323,47 @@ static inline unsigned dg_shape_ink_channel(bool foreground_pixel,
   case 6: return foreground_pixel ? destination : 255 - destination;
   case 7: return foreground_pixel ? destination : background;
   case 32:
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-    return dg_ink_colorize_channel(source, foreground, background);
-#else
-    return source;
-#endif
+    return d85 ? dg_ink_colorize_channel(source, foreground, background) : source;
   case 40: return dg_ink_lighten_channel(foreground_pixel ? 0 : 255, foreground, background);
   case 41: return dg_ink_tint_channel(foreground_pixel ? 0 : 255, foreground, background);
   default: return dg_ink_channel(source, destination, ink);
   }
 }
+static inline unsigned dg_shape_ink_channel(bool foreground_pixel,
+    unsigned destination, unsigned ink, unsigned opacity,
+    unsigned foreground, unsigned background) {
+  return dg_shape_ink_channel_v(DIRECTOR64_D85 != 0,
+      DG_FAMILY_D7 || (DIRECTOR64_D85 != 0), foreground_pixel, destination,
+      ink, opacity, foreground, background);
+}
 // A full-color tile retains its own colors under Copy, independently of the
 // shape's two monochrome pattern colors (original pattern58 tint probe).
-static inline unsigned dg_shape_tile_channel(unsigned source, unsigned destination,
+static inline unsigned dg_shape_tile_channel_v(bool d85, unsigned source, unsigned destination,
     unsigned ink, unsigned opacity, unsigned foreground, unsigned background) {
   if (opacity < 100)
-    return dg_sprite_ink_channel(source, destination, ink, opacity, 0, 255);
+    return dg_sprite_ink_channel_v(d85, source, destination, ink, opacity, 0, 255);
   if (ink == 40) return dg_ink_lighten_channel(source, foreground, background);
   if (ink == 41) return dg_ink_tint_channel(source, foreground, background);
   return dg_ink_channel(source, destination, ink);
 }
-static inline unsigned dg_sprite_coverage_channel(unsigned source, unsigned destination,
-                                                   unsigned coverage, unsigned ink) {
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
+static inline unsigned dg_shape_tile_channel(unsigned source, unsigned destination,
+    unsigned ink, unsigned opacity, unsigned foreground, unsigned background) {
+  return dg_shape_tile_channel_v(DIRECTOR64_D85 != 0, source, destination, ink,
+                                 opacity, foreground, background);
+}
+static inline unsigned dg_sprite_coverage_channel_v(bool d85, unsigned source,
+    unsigned destination, unsigned coverage, unsigned ink) {
   // Original 8.5.1r104 Mask9: gray128 mask over red on blue gives126/0/128,
   // using a 256-step coverage mix. A black mask remains fully opaque.
-  if (ink == 9) {
+  if (d85 && ink == 9) {
     unsigned weight = coverage + (coverage == 255);
     return (source * weight + destination * (256 - weight)) >> 8;
   }
-#else
-  (void)ink;
-#endif
   return (source * coverage + destination * (255 - coverage)) / 255;
+}
+static inline unsigned dg_sprite_coverage_channel(unsigned source, unsigned destination,
+                                                   unsigned coverage, unsigned ink) {
+  return dg_sprite_coverage_channel_v(DIRECTOR64_D85 != 0, source, destination, coverage, ink);
 }
 // Straight RGBA surfaces (red in the low byte). Transparent film planes need
 // coverage independent of RGB until the final RGB555 display quantization.
@@ -363,20 +379,24 @@ static inline uint32_t dg_rgba_blend(uint32_t destination,uint32_t source,unsign
               output_alpha/2)/output_alpha)<<shift;
   return result;
 }
-static inline uint32_t dg_rgba_ink(uint32_t destination,uint32_t source,unsigned ink,
+static inline uint32_t dg_rgba_ink_v(bool d85, uint32_t destination,uint32_t source,unsigned ink,
     unsigned coverage,unsigned opacity,uint32_t foreground,uint32_t background) {
   if (!coverage || !opacity) return destination;
   uint32_t result=0xff000000u;
   bool transparent=(destination>>24)!=255;
   for(unsigned shift=0;shift<24;shift+=8) {
     unsigned dc=destination>>shift&255;
-    unsigned value=dg_sprite_ink_channel(source>>shift&255,dc,ink,transparent?100:opacity,
-                                        foreground>>shift&255,background>>shift&255);
-    result|=(transparent?value:dg_sprite_coverage_channel(value,dc,coverage,ink))<<shift;
+    unsigned value=dg_sprite_ink_channel_v(d85, source>>shift&255,dc,ink,transparent?100:opacity,
+                                           foreground>>shift&255,background>>shift&255);
+    result|=(transparent?value:dg_sprite_coverage_channel_v(d85, value,dc,coverage,ink))<<shift;
   }
   return transparent?dg_rgba_blend(destination,result,coverage*opacity/100):result;
 }
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
+static inline uint32_t dg_rgba_ink(uint32_t destination,uint32_t source,unsigned ink,
+    unsigned coverage,unsigned opacity,uint32_t foreground,uint32_t background) {
+  return dg_rgba_ink_v(DIRECTOR64_D85 != 0, destination, source, ink, coverage,
+                       opacity, foreground, background);
+}
 // 256-step mix of two pixels' color channels at once. Red/blue and green sit
 // in separate 16-bit lanes: each lane's sum is at most 255*256, so no carry
 // crosses into the next channel and every channel rounds as on its own.
@@ -394,36 +414,41 @@ __attribute__((always_inline)) static inline uint32_t dg_rgba_mask_ink(uint32_t 
   if(opacity<100) value=dg_rgb_mix256(value,destination,(opacity*255+49)/100);
   return dg_rgb_mix256(value,destination,coverage+(coverage==255))|0xff000000u;
 }
-#endif
-static inline uint32_t dg_rgba_sprite(uint32_t destination,uint32_t source,unsigned ink,
+static inline uint32_t dg_rgba_sprite_v(bool d85, uint32_t destination,uint32_t source,unsigned ink,
     unsigned coverage,unsigned opacity,uint32_t foreground,uint32_t background) {
-  bool arithmetic=dg_ink_arithmetic(ink);
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-  arithmetic=arithmetic||opacity<100||(foreground&0xffffffu)!=0||
-             (background&0xffffffu)!=0xffffffu||ink==9;
-#endif
-  return arithmetic?dg_rgba_ink(destination,source,ink,coverage,opacity,foreground,background):
+  bool arithmetic=dg_ink_arithmetic(ink) || (d85 && (opacity<100 ||
+      (foreground&0xffffffu)!=0 || (background&0xffffffu)!=0xffffffu || ink==9));
+  return arithmetic?dg_rgba_ink_v(d85, destination,source,ink,coverage,opacity,foreground,background):
       dg_rgba_blend(destination,source,coverage*opacity/100);
 }
-static inline uint32_t dg_rgba_shape(uint32_t destination,uint32_t sample,bool tile,bool bit,
-    unsigned ink,unsigned opacity,uint32_t foreground,uint32_t background) {
+static inline uint32_t dg_rgba_sprite(uint32_t destination,uint32_t source,unsigned ink,
+    unsigned coverage,unsigned opacity,uint32_t foreground,uint32_t background) {
+  return dg_rgba_sprite_v(DIRECTOR64_D85 != 0, destination, source, ink, coverage,
+                          opacity, foreground, background);
+}
+static inline uint32_t dg_rgba_shape_v(bool d85, bool rgb555_fg, uint32_t destination,
+    uint32_t sample,bool tile,bool bit,unsigned ink,unsigned opacity,
+    uint32_t foreground,uint32_t background) {
   uint32_t color=0xff000000u;
   bool transparent=(destination>>24)!=255;
   for(unsigned shift=0;shift<24;shift+=8) {
     unsigned fore=foreground>>shift&255,back=background>>shift&255,value;
     if(tile) value=transparent&&opacity<100?sample>>shift&255:
-        dg_shape_tile_channel(sample>>shift&255,destination>>shift&255,ink,opacity,fore,back);
+        dg_shape_tile_channel_v(d85, sample>>shift&255,destination>>shift&255,ink,opacity,fore,back);
     else if(transparent&&opacity<100) {
       value=bit?fore:back;
       if(ink==40||ink==41)value=bit?0:255;
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-      else value=dg_ink_colorize_channel(value,fore,back);
-#endif
-    } else value=dg_shape_ink_channel(bit,destination>>shift&255,ink,opacity,fore,back);
+      else if(d85) value=dg_ink_colorize_channel(value,fore,back);
+    } else value=dg_shape_ink_channel_v(d85, rgb555_fg, bit,destination>>shift&255,ink,opacity,fore,back);
     color|=value<<shift;
   }
   return transparent||(tile&&(sample>>24)<255)
       ?dg_rgba_blend(destination,color,(tile?sample>>24:255)*opacity/100):color;
+}
+static inline uint32_t dg_rgba_shape(uint32_t destination,uint32_t sample,bool tile,bool bit,
+    unsigned ink,unsigned opacity,uint32_t foreground,uint32_t background) {
+  return dg_rgba_shape_v(DIRECTOR64_D85 != 0, DG_FAMILY_D7 || (DIRECTOR64_D85 != 0),
+                         destination, sample, tile, bit, ink, opacity, foreground, background);
 }
 static inline unsigned dg_fdi_depth(const uint8_t header[32]) {
   return header[19]; // 0: older conversion did not retain original bit depth.
@@ -433,14 +458,16 @@ static inline bool dg_fdi_rich_text(const uint8_t header[32]) {
 }
 // A decoded mask pixel uses RGBA with red in the low byte. Director's mask
 // darkness replaces the recovered matte, or multiplies explicit alpha.
-static inline unsigned dg_mask_alpha(uint32_t mask, unsigned source_alpha, bool follow_alpha) {
+static inline unsigned dg_mask_alpha_v(bool d85, uint32_t mask, unsigned source_alpha, bool follow_alpha) {
   unsigned luminance = (mask & 255) * 77 + (mask >> 8 & 255) * 151 + (mask >> 16 & 255) * 28;
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-  unsigned coverage = (mask >> 24) ? 255 - luminance / 256 : 0;
-  return (follow_alpha ? source_alpha : 255) * coverage / 255;
-#else
+  if (d85) {
+    unsigned coverage = (mask >> 24) ? 255 - luminance / 256 : 0;
+    return (follow_alpha ? source_alpha : 255) * coverage / 255;
+  }
   return luminance >= 32768 ? 0 : follow_alpha ? source_alpha : 255;
-#endif
+}
+static inline unsigned dg_mask_alpha(uint32_t mask, unsigned source_alpha, bool follow_alpha) {
+  return dg_mask_alpha_v(DIRECTOR64_D85 != 0, mask, source_alpha, follow_alpha);
 }
 // RTE2 rich text retains glyph coverage for background-transparent ink36.
 // Other inks first draw that coverage over the authored text background.

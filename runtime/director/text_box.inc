@@ -127,7 +127,6 @@ bool dg_text_dimensions(dg_runtime_t *d, uint32_t id, bool content,
   }
   return true;
 }
-#if DG_EXTENDED
 static bool text_box_accepts_key(dg_runtime_t *d,uint32_t id,const char *proposed) {
   const dg_member_t *m=dg_member(d,id);if(!m)return false;
   unsigned kind=m->text_box_present?m->text_box_type:1;
@@ -153,7 +152,6 @@ static bool text_box_accepts_key(dg_runtime_t *d,uint32_t id,const char *propose
   r->roots[DG_FIELD_TEXT_ROOT+fi]=r->roots[DG_TEXT_PROBE_ROOT];r->roots[DG_TEXT_PROBE_ROOT]=(lv_t){0};d->field_text_changed[fi]=changed;
   return accepted&&!r->failed;
 }
-#endif
 static bool text_box_set(dg_runtime_t *d, unsigned ln, uint32_t id,
                          lv_t value) {
   const dg_member_t *m = dg_member(d, id);

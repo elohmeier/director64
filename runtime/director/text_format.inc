@@ -80,9 +80,7 @@ static dg_text_format_t format_base(dg_runtime_t *d,const dg_member_t *m,unsigne
 static void format_globals(dg_runtime_t *d,unsigned fi,dg_text_format_t *f) {
   if(d->field_font_changed[fi]) {
     const dg_text_style_t *s=format_font(d,d->field_fonts[fi],0,f->size?f->size:12);
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-    if(!s)s=format_font(d,"Arial",0,f->size?f->size:12);
-#endif
+    if(!s && dg_p_d85(&d->profile))s=format_font(d,"Arial",0,f->size?f->size:12);
     if(!s){error(d,"text range font unavailable",d->field_fonts[fi]);return;}
     unsigned size=s->size?s->size:12;f->font=s->font_id;
     unsigned effective=f->size?f->size:12;
@@ -162,9 +160,7 @@ static bool format_apply(dg_runtime_t *d,const dg_member_t *m,unsigned start,uns
   int n=ln==LN_FONT||ln==LN_FONTSTYLE||ln==LN_ALIGNMENT?0:lv_integer(d->values,value);
   if(ln==LN_FONT) {
     const char *name=lv_cstr(d->values,value);font=format_font(d,name,0,runs[format_at(runs,count,start)].size);
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-    if(!font)font=format_font(d,"Arial",0,runs[format_at(runs,count,start)].size);
-#endif
+    if(!font && dg_p_d85(&d->profile))font=format_font(d,"Arial",0,runs[format_at(runs,count,start)].size);
     if(!font){error(d,"text range font unavailable",name);return false;}
     if(!start)snprintf(d->field_fonts[fi],sizeof(d->field_fonts[fi]),"%s",name);
   }
@@ -277,9 +273,7 @@ static bool format_hilite(dg_runtime_t *d,lv_t owner) {
   if(d->values->failed)return true;
   if(d->hilite_member!=member||d->hilite_start!=start||d->hilite_end!=end)d->visual_revision++;
   d->hilite_member=member;d->hilite_start=start;d->hilite_end=end;
-#if DG_EXTENDED
   d->sel_start=start;d->sel_end=end;
-#endif
   return true;
 }
 static lv_t format_face_value(lv_runtime_t *r,bool classic,unsigned face) {

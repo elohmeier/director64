@@ -7,11 +7,7 @@ static dg_member_t *d6_new_member(dg_runtime_t *d, unsigned file, unsigned cast,
   const dg_movie_t *movie = dg_loaded(d, file);
   unsigned slot = 0;
   while (slot < d->dynamic_count && d->dynamic_members[slot].member.type) slot++;
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-  bool bitmap = type == 1;
-#else
-  bool bitmap = false;
-#endif
+  bool bitmap = dg_p_d85(&d->profile) && type == 1;
   if (!movie || (type != 3 && type != 7 && !bitmap) || slot == 32) {
     error(d, "dynamic text cast capacity/type", "unsupported"); return NULL;
   }
@@ -39,9 +35,8 @@ static dg_member_t *d6_new_member(dg_runtime_t *d, unsigned file, unsigned cast,
 // Mutable field indices are internal, so removal can compact every parallel
 // array without changing a cast-member identity held by recovered scripts.
 static void d6_erase_field(dg_runtime_t *d, uint32_t id) {
-#if DG_MODERN
-  button_forget(d,id);
-#endif
+  if (dg_p_modern(&d->profile))
+    button_forget(d,id);
   format_clear(d,id);
   for (unsigned i = 0; i < d->field_count; i++) if (d->field_members[i] == id) {
     unsigned last = --d->field_count;
@@ -59,7 +54,6 @@ static void d6_erase_field(dg_runtime_t *d, uint32_t id) {
     d->field_size_changed[i] = d->field_size_changed[last];
     d->field_line_space[i]=d->field_line_space[last];d->field_char_spacing[i]=d->field_char_spacing[last];
     d->field_spacing_changed[i]=d->field_spacing_changed[last];
-#if DG_CAP_TEXT_BOX
     d->field_box_live[i]=d->field_box_live[last];d->field_box_types[i]=d->field_box_types[last];
     d->field_margins[i]=d->field_margins[last];d->field_borders[i]=d->field_borders[last];
     d->field_box_shadows[i]=d->field_box_shadows[last];d->field_word_wrap[i]=d->field_word_wrap[last];
@@ -67,7 +61,6 @@ static void d6_erase_field(dg_runtime_t *d, uint32_t id) {
     d->field_widths[i]=d->field_widths[last];d->field_heights[i]=d->field_heights[last];
     d->field_content_heights[i]=d->field_content_heights[last];
     d->field_measure_revision[i]=d->field_measure_revision[last];
-#endif
     d->field_editable[i] = d->field_editable[last];
     d->field_members[last] = 0;
     d->values->roots[DG_FIELD_TEXT_ROOT + last] = (lv_t){0};
@@ -114,12 +107,11 @@ static lv_t d6_char_position(dg_runtime_t *d, const dg_member_t *m, int position
     if(d->platform.text_position(d->context,m->id,position,&x,&y))return lv_point(d->values,x,y);
     if(d->values->failed)return (lv_t){0};
   }
-#if DIRECTOR64_DIRECTOR_VERSION >= 10
-  // A member whose converted style carries no advance table still answers a
-  // position: the exercises place highlight boxes from it, and half an em
-  // per character is the usual average for this Latin text. Approximate,
-  // and traced so the evidence shows which screens rely on it.
-  if (m && m->text_style && !m->text_style->advances) {
+  if (dg_p_d10_family(&d->profile) && m && m->text_style && !m->text_style->advances) {
+    // A member whose converted style carries no advance table still answers a
+    // position: the exercises place highlight boxes from it, and half an em
+    // per character is the usual average for this Latin text. Approximate,
+    // and traced so the evidence shows which screens rely on it.
     const dg_text_style_t *style = m->text_style;
     const unsigned char *text = (const unsigned char *)d6_text(d, m);
     unsigned line = 0, column = 0;
@@ -136,15 +128,13 @@ static lv_t d6_char_position(dg_runtime_t *d, const dg_member_t *m, int position
     return lv_point(d->values, (int)(column * style->size / 2),
                     line * style->line_height);
   }
-#endif
   if (!m || !m->text_style || !m->text_style->advances) {
     error(d,"text character metrics","unavailable");return (lv_t){0};
   }
   const dg_text_style_t *style=m->text_style;
-#if DIRECTOR64_DIRECTOR_VERSION >= 10
-  // The measured D10 tables cover windows-1252 text stored as UTF-8; walk
-  // codepoints, with the recorded half-em fallback outside the table.
-  {
+  if (dg_p_d10_family(&d->profile)) {
+    // The measured D10 tables cover windows-1252 text stored as UTF-8; walk
+    // codepoints, with the recorded half-em fallback outside the table.
     const char *text = d6_text(d, m);
     float x = 0;
     unsigned line = 0, last = 0;
@@ -167,7 +157,6 @@ static lv_t d6_char_position(dg_runtime_t *d, const dg_member_t *m, int position
     }
     return lv_point(d->values, (int)x, line * style->line_height);
   }
-#else
   const unsigned char *text=(const unsigned char *)d6_text(d,m);
   float x=0;unsigned line=0;
   // nthCharacter is one-based; a position past the last character is the caret.
@@ -181,7 +170,6 @@ static lv_t d6_char_position(dg_runtime_t *d, const dg_member_t *m, int position
     x+=style->advances[*text-32]+d6_kerning(style,*text,text[1]);
   }
   return lv_point(d->values,(int)x,line*style->line_height);
-#endif
 }
 static bool d6_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
   unsigned ln = lv_name_id(d->values, name);
@@ -194,37 +182,30 @@ static bool d6_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
       *out = lv_text(d->values, "Projector", false); return true;
     }
     if ((ln == LN_OPTIONDOWN) || (ln == LN_CONTROLDOWN) || (ln == LN_COMMANDDOWN) || (ln == LN_SHIFTDOWN)) {
-#if DG_CAP_KEYBOARD
-      dg_runtime_t *keyboard=d;
-#if DG_D10
-      keyboard=sound_host(d); // Physical modifiers are shared by the windows.
-#endif
-      unsigned key=ln==LN_OPTIONDOWN?58:ln==LN_SHIFTDOWN?56:59;
-      bool held=(keyboard->keys_down[key>>5]&(UINT32_C(1)<<(key&31)))!=0;
-      unsigned right=ln==LN_OPTIONDOWN?61:ln==LN_SHIFTDOWN?60:62;
-      held|=(keyboard->keys_down[right>>5]&(UINT32_C(1)<<(right&31)))!=0;
-      // Windows projectors expose Control through commandDown as well.
-      if(ln==LN_COMMANDDOWN)held|=(keyboard->keys_down[55>>5]&(UINT32_C(1)<<(55&31)))!=0 ||
-          (keyboard->keys_down[54>>5]&(UINT32_C(1)<<(54&31)))!=0;
-      *out=lv_num(held);return true;
-#else
+      if (dg_p_cap_keyboard(&d->profile)) {
+        dg_runtime_t *keyboard = dg_p_d10(&d->profile) ? sound_host(d) : d;
+        unsigned key=ln==LN_OPTIONDOWN?58:ln==LN_SHIFTDOWN?56:59;
+        bool held=(keyboard->keys_down[key>>5]&(UINT32_C(1)<<(key&31)))!=0;
+        unsigned right=ln==LN_OPTIONDOWN?61:ln==LN_SHIFTDOWN?60:62;
+        held|=(keyboard->keys_down[right>>5]&(UINT32_C(1)<<(right&31)))!=0;
+        // Windows projectors expose Control through commandDown as well.
+        if(ln==LN_COMMANDDOWN)held|=(keyboard->keys_down[55>>5]&(UINT32_C(1)<<(55&31)))!=0 ||
+            (keyboard->keys_down[54>>5]&(UINT32_C(1)<<(54&31)))!=0;
+        *out=lv_num(held);return true;
+      }
       *out = lv_num(0); return true;
-#endif
     }
-#if DIRECTOR64_DIRECTOR_VERSION >= 10
-    if (ln == LN_KEYBOARDFOCUSSPRITE) {
+    if (dg_p_d10_family(&d->profile) && ln == LN_KEYBOARDFOCUSSPRITE) {
       // Director answers -1 when no sprite holds the keyboard.
       *out = lv_num(d->keyboard_focus ? (double)d->keyboard_focus : -1);
       return true;
     }
-#endif
     if ((ln == LN_SELSTART) || (ln == LN_SELEND)) {
       *out = lv_num((ln == LN_SELSTART) ? d->sel_start : d->sel_end); return true;
     }
-#if DG_CAP_KEYBOARD && DG_D10
     // A typed key, not a text-entry replay: the keyboard's own values.
-    if (((ln == LN_KEY) || (ln == LN_KEYCODE)) && !d->text_key) return false;
-#endif
+    if (dg_p_cap_keyboard(&d->profile) && dg_p_d10(&d->profile) &&
+        ((ln == LN_KEY) || (ln == LN_KEYCODE)) && !d->text_key) return false;
     if (ln == LN_KEY) {
       char key[2] = {(char)d->text_key, 0};
       *out = lv_text(d->values, key, false); return true;
@@ -267,15 +248,14 @@ static bool d6_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
 static bool d6_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value) {
   unsigned ln = lv_name_id(d->values, name);
   lv_runtime_t *r = d->values;
-#if DIRECTOR64_DIRECTOR_VERSION >= 10
   // Keyboard focus follows the editable field the exercises activate; the
   // controller keyboard commits into whichever sprite holds it.
-  if (lv_type(owner) == LV_VOID && (ln == LN_KEYBOARDFOCUSSPRITE)) {
+  if (dg_p_d10_family(&d->profile) && lv_type(owner) == LV_VOID &&
+      (ln == LN_KEYBOARDFOCUSSPRITE)) {
     int n = lv_integer(r, value);
     d->keyboard_focus = n > 0 && n < DG_SPRITES ? (unsigned)n : 0;
     return true;
   }
-#endif
   if (lv_type(owner) == LV_VOID && ((ln == LN_SELSTART) || (ln == LN_SELEND))) {
     int n = lv_integer(r, value);
     if (ln == LN_SELSTART) d->sel_start = n < 0 ? 0 : (unsigned)n;
@@ -325,23 +305,19 @@ static bool d6_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value) {
   }
   return false;
 }
-static unsigned d6_cast_capacity(void) {
-#if defined(DIRECTOR64_SAVE_SLOT_BYTES) && DIRECTOR64_SAVE_SLOT_BYTES > 65536
-  return DIRECTOR64_SAVE_SLOT_BYTES-512u;
-#else
-  return 65000;
-#endif
+static unsigned d6_cast_capacity(const dg_runtime_t *d) {
+  return d->profile.save_slot_bytes > 65536u
+             ? d->profile.save_slot_bytes - 512u
+             : 65000u;
 }
 static bool d6_save_cast(dg_runtime_t *d, const dg_cast_t *cast) {
   const dg_movie_t *movie = dg_loaded(d, cast->file);
   if (!movie || !d->platform.write_file) return false;
-  unsigned capacity=d6_cast_capacity();
+  unsigned capacity=d6_cast_capacity(d);
   unsigned char *data = malloc(capacity);
   if (!data) return false;
   memcpy(data, "D6TF\1\0", 6);
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-  if(cast_images_count(d,cast))data[4]=2;
-#endif
+  if (dg_p_d85(&d->profile) && cast_images_count(d,cast)) data[4]=2;
   unsigned at = 8, count = 0;
   for (unsigned i = 0; i < d->field_count; i++) {
     const dg_member_t *m = dg_member(d, d->field_members[i]);
@@ -355,14 +331,12 @@ static bool d6_save_cast(dg_runtime_t *d, const dg_cast_t *cast) {
     memcpy(data + at, text, length); at += length; count++;
   }
   d6_put16(data + 6, count);
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-  if(!cast_images_write(d,cast,data,capacity,&at)){free(data);return false;}
-#endif
+  if (dg_p_d85(&d->profile) && !cast_images_write(d,cast,data,capacity,&at)) { free(data); return false; }
   const char *store_name = movie->code->name;
-#if DIRECTOR64_DIRECTOR_VERSION >= 10
-  const char *store = d10_cast_store(d, cast->file);
-  if (store) store_name = store;
-#endif
+  if (dg_p_d10_family(&d->profile)) {
+    const char *store = d10_cast_store(d, cast->file);
+    if (store) store_name = store;
+  }
   bool ok = d->platform.write_file(d->context, store_name, (const char *)data, at);
   free(data); return ok;
 }
@@ -370,15 +344,12 @@ static void d6_restore_cast_file(dg_runtime_t *d, const dg_cast_t *cast,
                                  const char *filename) {
   if (!d->platform.read_file) return;
   {
-    unsigned capacity=d6_cast_capacity();
+    unsigned capacity=d6_cast_capacity(d);
     unsigned char *data = malloc(capacity+1u); unsigned length = 0;
     if (!data) { error(d,"cast restore memory","allocation"); return; }
     if (!d->platform.read_file(d->context, filename, (char *)data, capacity+1u, &length)) {free(data);return;}
     unsigned at = 8, count = length >= 8 ? d6_u16(data + 6) : 0;
-    bool images=false;
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-    images=length>=8&&!memcmp(data,"D6TF\2\0",6);
-#endif
+    bool images = dg_p_d85(&d->profile) && length >= 8 && !memcmp(data,"D6TF\2\0",6);
     bool valid = length >= 8 && length <= capacity && (images||!memcmp(data,"D6TF\1\0",6)) && count <= DG_FIELDS;
     unsigned numbers[DG_FIELDS], names[DG_FIELDS], name_sizes[DG_FIELDS];
     unsigned new_members = 0, new_fields = 0;
@@ -415,9 +386,7 @@ static void d6_restore_cast_file(dg_runtime_t *d, const dg_cast_t *cast,
         at+=n+size;
       }
       if(images) {
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
         valid &= cast_images_restore(d,cast,data,length,at,new_members,pass!=0);
-#endif
       } else valid &= at == length;
       if (!pass) valid &= new_members + d->dynamic_count <= 32 && new_fields + d->field_count <= DG_FIELDS;
     }
@@ -432,13 +401,9 @@ static void d6_restore_casts(dg_runtime_t *d) {
     d->restored_casts[cast->file] = true;
     const dg_movie_t *movie = dg_loaded(d, cast->file);
     if (!movie) continue;
-#if DIRECTOR64_DIRECTOR_VERSION >= 10
     // A storage-retargeted cast reloads from its selected save file.
-    const char *store = d10_cast_store(d, cast->file);
+    const char *store = dg_p_d10_family(&d->profile) ? d10_cast_store(d, cast->file) : NULL;
     d6_restore_cast_file(d, cast, store ? store : movie->code->name);
-#else
-    d6_restore_cast_file(d, cast, movie->code->name);
-#endif
   }
 }
 static bool d6_call(dg_runtime_t *d, const char *name, unsigned argc, const lv_t *a, lv_t *out) {
@@ -475,60 +440,58 @@ static bool d6_call(dg_runtime_t *d, const char *name, unsigned argc, const lv_t
   }
   if ((ln == LN_NEW) && argc==2 && lv_type(a[1])==LV_CASTLIB) {
     unsigned type=eq(lv_cstr(r,a[0]),"field")?7:eq(lv_cstr(r,a[0]),"text")?3:0;
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-    // A font member stands in as a text member: Löwenzahn 6's paint box
-    // makes one only to ask its fontList, then erases it.
-    if (eq(lv_cstr(r,a[0]),"font")) type=3;
-    // A bitmap holds a stage snapshot (Birthday freezes the room behind its
-    // popups): its image comes from an image assignment (d10.inc).
-    if (eq(lv_cstr(r,a[0]),"bitmap")) type=1;
-#endif
-#if DIRECTOR64_DIRECTOR_VERSION >= 10
-    const dg_cast_t *cast=d10_castlib(d,lv_id(a[1]));
-    if (!cast) {error(d,"new cast library","invalid");return true;}
-#else
-    if (lv_id(a[1])<1 || (unsigned)lv_id(a[1])>d->movie->cast_count) {error(d,"new cast library","invalid");return true;}
-    const dg_cast_t *cast=&d->movie->casts[lv_id(a[1])-1];
-#endif
+    if (dg_p_d85(&d->profile)) {
+      // A font member stands in as a text member: Löwenzahn 6's paint box
+      // makes one only to ask its fontList, then erases it.
+      if (eq(lv_cstr(r,a[0]),"font")) type=3;
+      // A bitmap holds a stage snapshot (Birthday freezes the room behind its
+      // popups): its image comes from an image assignment (d10.inc).
+      if (eq(lv_cstr(r,a[0]),"bitmap")) type=1;
+    }
+    const dg_cast_t *cast = NULL;
+    if (dg_p_d10_family(&d->profile)) {
+      cast = d10_castlib(d, lv_id(a[1]));
+    } else if (lv_id(a[1]) >= 1 && (unsigned)lv_id(a[1]) <= d->movie->cast_count) {
+      cast = &d->movie->casts[lv_id(a[1]) - 1];
+    }
+    if (!cast) { error(d,"new cast library","invalid"); return true; }
     dg_member_t *m=d6_new_member(d,cast->file,cast->cast,0,type);
     if(m)*out=lv_make(LV_MEMBER, (int32_t)m->id);
     return true;
   }
   if ((ln == LN_SAVE) && argc==1 && lv_type(a[0])==LV_CASTLIB) {
-#if DIRECTOR64_DIRECTOR_VERSION >= 10
-    const dg_cast_t *save_lib=d10_castlib(d,lv_id(a[0]));
-    bool ok=save_lib && d6_save_cast(d,save_lib);
-#else
-    bool ok=lv_id(a[0])>=1 && (unsigned)lv_id(a[0])<=d->movie->cast_count && d6_save_cast(d,&d->movie->casts[lv_id(a[0])-1]);
-#endif
+    const dg_cast_t *save_lib = NULL;
+    if (dg_p_d10_family(&d->profile)) {
+      save_lib = d10_castlib(d, lv_id(a[0]));
+    } else if (lv_id(a[0]) >= 1 && (unsigned)lv_id(a[0]) <= d->movie->cast_count) {
+      save_lib = &d->movie->casts[lv_id(a[0]) - 1];
+    }
+    bool ok = save_lib && d6_save_cast(d, save_lib);
     *out=lv_num(ok);
     if(!ok)error(d,"cast save","failed");
     return true;
   }
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
   // The system's installed fonts: none beyond the converted ones, so a
   // script picking a system font takes its own fallback.
-  if ((ln == LN_FONTLIST) && argc == 1 && lv_type(a[0]) == LV_MEMBER) {
+  if (dg_p_d85(&d->profile) && (ln == LN_FONTLIST) && argc == 1 && lv_type(a[0]) == LV_MEMBER) {
     *out = lv_list(r, 0, NULL, false);
     return true;
   }
-#endif
   if ((ln == LN_ERASE) && argc == 1 && lv_type(a[0]) == LV_MEMBER) {
     for (unsigned i = 0; i < d->dynamic_count; i++)
       if (d->dynamic_members[i].member.id == (uint32_t)lv_id(a[0])) {
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-        cast_images_erase(d,(uint32_t)lv_id(a[0]));
-#endif
+        if (dg_p_d85(&d->profile))
+          cast_images_erase(d,(uint32_t)lv_id(a[0]));
         d6_erase_field(d, (uint32_t)lv_id(a[0]));
         d->dynamic_members[i].member = (dg_member_t){0};
         d->dynamic_members[i].name[0] = 0;
         *out = lv_num(1); return true;
       }
-#if DIRECTOR64_DIRECTOR_VERSION >= 10
     // Sweeping erase loops cover freed member numbers; an absent member
     // erases to nothing exactly as the original.
-    if (!dg_member(d, (uint32_t)lv_id(a[0]))) { *out = lv_num(1); return true; }
-#endif
+    if (dg_p_d10_family(&d->profile) && !dg_member(d, (uint32_t)lv_id(a[0]))) {
+      *out = lv_num(1); return true;
+    }
     error(d, "erase cast member", "only native saved text members are mutable");return true;
   }
   if (ln == LN_TELL_WINDOW) {error(d,"external file chooser window","unsupported");return true;}

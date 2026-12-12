@@ -16,13 +16,11 @@ static dg_runtime_t *user_owner;
 static unsigned user_serial;
 static bool user_done, user_cancelled, user_success;
 static char user_path[192], user_filter[256];
-#if DG_D10
 static uint32_t *user_print_pixels;
 static int user_print_frame[4], user_print_margin[4];
 static int user_print_width = 595, user_print_height = 842;
 static char user_print_name[128];
 static dg_runtime_t *user_print_owner;
-#endif
 
 static void user_file_free(user_file_t *file) {
   free(file->data);
@@ -36,11 +34,9 @@ void dg_user_reset(void) {
   user_owner = NULL;
   user_done = user_cancelled = user_success = false;
   user_path[0] = user_filter[0] = 0;
-#if DG_D10
   free(user_print_pixels);
   user_print_pixels = NULL;
   user_print_owner = NULL;
-#endif
 }
 const dg_user_request_t *dg_user_request(void) {
   return user_request.kind ? &user_request : NULL;
@@ -51,7 +47,6 @@ static user_file_t *user_file_id(unsigned id) {
       return &user_files[i];
   return NULL;
 }
-#if DG_MODERN
 static user_file_t *user_file_path(const char *path) {
   static const char prefix[] = "C:\\Director64Files\\";
   unsigned i = 0;
@@ -74,7 +69,6 @@ static user_file_t *user_file_path(const char *path) {
       return NULL;
   return user_file_id(id);
 }
-#endif
 static bool user_name(char out[128], const char *filename) {
   if (!filename || !*filename || strlen(filename) >= 128)
     return false;
@@ -170,14 +164,13 @@ static lv_flow_t user_wait_step(lv_runtime_t *r, lv_frame_t *f) {
             ? (lv_integer(r, f->locals[2]) ? lv_num(0) : lv_text(r, "", false))
             : lv_text(r, user_path, false);
   user_owner = NULL;
-#if DG_MODERN
-  if (lv_integer(r, f->locals[1]) && lv_integer(r, f->locals[2]) > 1) {
+  if (dg_p_modern(&((dg_runtime_t *)r->context)->profile) &&
+      lv_integer(r, f->locals[1]) && lv_integer(r, f->locals[2]) > 1) {
     unsigned index = (unsigned)lv_integer(r, f->locals[2]) - 2;
     if (index < 4)
       ((dg_runtime_t *)r->context)->files[index].status =
           user_success ? 0 : -37;
   }
-#endif
   return LV_RETURN;
 }
 static const lv_handler_t user_wait_handler = {.name = "wait",
@@ -224,7 +217,6 @@ static user_file_t *user_new(dg_runtime_t *d, unsigned kind, const char *title,
   user_path[0] = 0;
   return file;
 }
-#if DG_MODERN
 static void user_export(dg_runtime_t *d, user_file_t *file, unsigned kind,
                         const char *title) {
   memset(&user_request, 0, sizeof(user_request));
@@ -422,9 +414,7 @@ static bool user_file_io(dg_runtime_t *d, const char *name, unsigned argc,
   }
   return false;
 }
-#endif
 
-#if DG_D10
 // Windows DIB export is deliberately independent of the host's image encoder.
 // The same bytes can be downloaded, written through Android SAF, or printed.
 static void user_le16(uint8_t *p, unsigned n) {
@@ -808,45 +798,44 @@ static bool user_imaging_call(dg_runtime_t *d, const char *name, unsigned argc,
   }
   return false;
 }
-#endif
 
 static bool user_files_call(dg_runtime_t *d, const char *name, unsigned argc,
                             const lv_t *a, lv_t *out, bool *yield) {
-#if DG_MODERN
-  if (user_file_io(d, name, argc, a, out, yield))
+  if (dg_p_modern(&d->profile) && user_file_io(d, name, argc, a, out, yield))
     return true;
-#endif
-#if DG_D10
-  if ((eq_full(name, "fileexists") || eq_full(name, "fx_fileexists")) && argc) {
-    unsigned base = lv_type(a[0]) == LV_XTRA ? 1 : 0;
-    user_file_t *file =
-        argc > base ? user_file_path(lv_cstr(d->values, a[base])) : NULL;
-    if (file) {
-      *out = lv_num(eq_full(name, "fileexists") ? (file->exists ? 0 : -1)
-                                                : file->exists);
+  if (dg_p_d10(&d->profile)) {
+    if ((eq_full(name, "fileexists") || eq_full(name, "fx_fileexists")) &&
+        argc) {
+      unsigned base = lv_type(a[0]) == LV_XTRA ? 1 : 0;
+      user_file_t *file =
+          argc > base ? user_file_path(lv_cstr(d->values, a[base])) : NULL;
+      if (file) {
+        *out = lv_num(eq_full(name, "fileexists") ? (file->exists ? 0 : -1)
+                                                  : file->exists);
+        return true;
+      }
+    }
+    if (user_print_call(d, name, argc, a, out, yield) ||
+        user_imaging_call(d, name, argc, a, out, yield))
+      return true;
+    if (eq_full(name, "deletefile") || eq_full(name, "fx_deletefile") ||
+        eq_full(name, "renamefile") || eq_full(name, "fx_renamefile")) {
+      unsigned base = argc && lv_type(a[0]) == LV_XTRA ? 1 : 0;
+      bool rename =
+          eq_full(name, "renamefile") || eq_full(name, "fx_renamefile");
+      bool ok = false;
+      if (argc >= base + (rename ? 2u : 1u)) {
+        const char *path = lv_cstr(d->values, a[base]);
+        ok = rename ? (d->platform.rename_file &&
+                       d->platform.rename_file(d->context, path,
+                                               lv_cstr(d->values, a[base + 1])))
+                    : (d->platform.remove_file &&
+                       d->platform.remove_file(d->context, path));
+      }
+      *out = lv_num(ok ? 0 : -1);
       return true;
     }
   }
-  if (user_print_call(d, name, argc, a, out, yield) ||
-      user_imaging_call(d, name, argc, a, out, yield))
-    return true;
-  if (eq_full(name, "deletefile") || eq_full(name, "fx_deletefile") ||
-      eq_full(name, "renamefile") || eq_full(name, "fx_renamefile")) {
-    unsigned base = argc && lv_type(a[0]) == LV_XTRA ? 1 : 0;
-    bool rename = eq_full(name, "renamefile") || eq_full(name, "fx_renamefile");
-    bool ok = false;
-    if (argc >= base + (rename ? 2u : 1u)) {
-      const char *path = lv_cstr(d->values, a[base]);
-      ok = rename ? (d->platform.rename_file &&
-                     d->platform.rename_file(d->context, path,
-                                             lv_cstr(d->values, a[base + 1])))
-                  : (d->platform.remove_file &&
-                     d->platform.remove_file(d->context, path));
-    }
-    *out = lv_num(ok ? 0 : -1);
-    return true;
-  }
-#endif
   (void)out;
   if (eq_full(name, "filesaveasdialog") ||
       eq_full(name, "fx_filesaveasdialog") ||

@@ -66,9 +66,7 @@ static bool transition_waiting(dg_runtime_t *d) {
       d->frame_deadline -= (uint64_t)(d->transition_duration - elapsed) * 1000000u;
     d->mouse_pressed = false;
     d->mouse_down = d->mouse_released = d->mouse_up_dispatch = false;
-#if DG_EXTENDED
     d->mouse_down_dispatch = false;
-#endif
   }
   return false;
 }

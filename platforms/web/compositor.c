@@ -2025,7 +2025,7 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
   bool driven = m && m->type == 2 && s == &d->sprites[i] && dg_film_driven(d, i);
   const dg_sprite_t *film_source = s;
   dg_sprite_t film_container;
-  if (dg_film_container_effects(m)) {
+  if (dg_film_container_effects(d, m)) {
     dg_film_container_sprite(&film_container, s);
     s = &film_container;
   }
@@ -2099,7 +2099,7 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
     const dg_film_frame_t *frame = resolve ? &driven_frame : &m->film_frames[dg_film_storage_pose(m, s)];
     dg_film_transform_t placement;
     dg_film_transform_init(d,s,m,ox,oy,1.0f,&placement);
-    if (dg_film_container_effects(m) &&
+    if (dg_film_container_effects(d, m) &&
         (c->film_transform_count || !dg_film_transform_raster_aligned(&placement) ||
          !dg_film_isolated_safe(d,i,m,frame,film_leaf_safe,c,0))) {
       if (!values->failed) draw_film_direct(c,d,i,s,m,frame,ox,oy);
