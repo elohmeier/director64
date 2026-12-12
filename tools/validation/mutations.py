@@ -38,7 +38,7 @@ def main() -> int:
          "source": "runtime/compositor/compositor.c", "compositor": True,
          "replace": [("c->revision == d->visual_revision &&", "")]},
         {"id": "opaque-popup", "test": "tests/native/test_director_d85_blend.c",
-         "source": "runtime/director/director.c", "compositor": False,
+         "source": "runtime/director/properties.c", "compositor": False,
          "replace": [("s->auto_mask |= DG_BLEND;", "")]},
         {"id": "full-film-scan", "test": "tests/native/test_web_film_work.c",
          "source": "runtime/compositor/compositor.c", "compositor": True,
@@ -87,7 +87,9 @@ def main() -> int:
             (tree / case["source"]).write_text(content)
             binary = tree / "contract"
             director = (tree if case["source"] == "runtime/director/director.c" else root)
+            properties = (tree if case["source"] == "runtime/director/properties.c" else root)
             sources = [tree / case["test"], director / "runtime/director/director.c",
+                       properties / "runtime/director/properties.c",
                        root / "runtime/director/d5.c",
                        root / "runtime/director/d6.c",
                        root / "runtime/director/d10.c",

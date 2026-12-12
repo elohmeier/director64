@@ -31,6 +31,7 @@ COMPARE_PATTERNS = [
 ]
 RUNTIME_SOURCES = [
     "runtime/director/director.c",
+    "runtime/director/properties.c",
     "runtime/director/d5.c",
     "runtime/director/d6.c",
     "runtime/director/d10.c",

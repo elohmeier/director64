@@ -63,8 +63,6 @@ unsigned dg_member_cast(dg_runtime_t *d, uint32_t id);
 lv_t dg_reference(lv_runtime_t *r, const char *kind, lv_t value, lv_t library);
 void dg_sprite_rect(dg_runtime_t *d, const dg_sprite_t *s, int *left, int *top,
                     int *right, int *bottom);
-const char *dg_basename(const char *path);
-unsigned dg_frame_number(dg_runtime_t *d, lv_t value);
 dg_runtime_t *dg_sound_host(dg_runtime_t *d);
 void dg_play_member(dg_runtime_t *d, unsigned channel, const dg_member_t *m);
 bool dg_sprite_event(dg_runtime_t *d, const char *event, unsigned channel,
@@ -73,6 +71,34 @@ unsigned dg_style_advance(const dg_text_style_t *style, unsigned cp);
 lv_t dg_behavior_property(dg_runtime_t *d, unsigned channel, const char *name);
 void dg_film_stop_action(const dg_member_t *m, dg_sprite_t *s);
 void dg_set_member(dg_sprite_t *s, uint32_t id);
+unsigned dg_native_xtra_count(const dg_profile_t *p);
+unsigned dg_native_xtra_index(const dg_profile_t *p, unsigned number);
+const char *dg_native_xtra_name(unsigned id);
+void dg_cancel_fade(dg_runtime_t *d, unsigned channel);
+void dg_start_fade(dg_runtime_t *d, unsigned channel, unsigned from,
+                   unsigned to, uint32_t ticks, bool restore);
+void dg_set_position(dg_runtime_t *d, dg_sprite_t *s, int x, int y);
+bool dg_palette_command(dg_runtime_t *d, uint32_t id, bool score_command);
+const lv_handler_t *dg_resolve_script(lv_runtime_t *r, lv_t script,
+                                      const char *name,
+                                      const lv_movie_t **owner);
+void dg_event_channel_changed(dg_runtime_t *d, unsigned i);
+void dg_cursor_set(dg_runtime_t *d, dg_cursor_t *target, lv_t value);
+lv_t dg_cursor_get(dg_runtime_t *d, dg_cursor_t value);
+void dg_apply_spec(dg_sprite_t *s, const dg_spec_t *v, unsigned mask);
+lv_t dg_get(lv_runtime_t *r, const char *name, lv_t owner);
+void dg_set(lv_runtime_t *r, const char *name, lv_t owner, lv_t value);
+bool dg_call(lv_runtime_t *r, const char *name, unsigned argc,
+             const lv_t *a, lv_t *out, bool *yield);
+void dg_trace(lv_runtime_t *r, lv_t value);
+
+// Lingo property and command bridge (properties.c).
+const char *dg_basename(const char *path);
+unsigned dg_frame_number(dg_runtime_t *d, lv_t value);
+lv_t dg_get_value(lv_runtime_t *r, const char *name, lv_t owner);
+void dg_set_value(lv_runtime_t *r, const char *name, lv_t owner, lv_t value);
+bool dg_call_value(lv_runtime_t *r, const char *name, unsigned argc,
+                   const lv_t *a, lv_t *out, bool *yield);
 
 // Text fields, text boxes, rich-text formats, and native buttons (text_fields.c).
 int dg_field(dg_runtime_t *d, uint32_t member);

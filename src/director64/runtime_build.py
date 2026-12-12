@@ -231,6 +231,7 @@ def runtime_sources(game: GameSpec) -> list[str]:
         *webp_decoder_sources(game.root),
         "runtime/lingo/lingo_runtime.c",
         "runtime/director/director.c",
+        "runtime/director/properties.c",
         "runtime/director/d5.c",
         "runtime/director/d6.c",
         "runtime/director/d10.c",
