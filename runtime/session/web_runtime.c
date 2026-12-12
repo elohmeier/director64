@@ -995,6 +995,8 @@ EMSCRIPTEN_KEEPALIVE const char *d64_render_work_json(void) {
   emit("{\"version\":2,\"inverse_scan_ratio\":%u,\"stage_pixels\":%u,\"image_budget\":%llu,\"frames\":%llu,\"scene_frames\":%llu,"
        "\"bitmap_calls\":%llu,\"bitmap_pixels\":%llu,\"inverse_pixels\":%llu,"
        "\"translated_pixels\":%llu,\"translated_bounds_pixels\":%llu,"
+       "\"mask_ink_pixels\":%llu,\"mask_ink_fallback_pixels\":%llu,\"per_pixel_film_pixels\":%llu,"
+       "\"damage_frames\":%llu,\"damage_pixels\":%llu,"
        "\"peak_frame_pixels\":%llu,\"peak_frame_inverse_pixels\":%llu,"
        "\"peak_frame_loads\":%u,\"peak_frame_evictions\":%u,"
        "\"peak_frame_pressure_evictions\":%u,\"peak_cache_pressure_run\":%u,"
@@ -1004,7 +1006,11 @@ EMSCRIPTEN_KEEPALIVE const char *d64_render_work_json(void) {
        (unsigned long long)w->frames,(unsigned long long)w->scene_frames,
        (unsigned long long)w->bitmap_calls,(unsigned long long)w->bitmap_pixels,
        (unsigned long long)w->inverse_pixels,(unsigned long long)w->translated_pixels,
-       (unsigned long long)w->translated_bounds_pixels,(unsigned long long)w->peak_frame_pixels,
+       (unsigned long long)w->translated_bounds_pixels,
+       (unsigned long long)w->mask_ink_pixels,(unsigned long long)w->mask_ink_fallback_pixels,
+       (unsigned long long)w->per_pixel_film_pixels,
+       (unsigned long long)w->damage_frames,(unsigned long long)w->damage_pixels,
+       (unsigned long long)w->peak_frame_pixels,
        (unsigned long long)w->peak_frame_inverse_pixels,w->peak_frame_loads,w->peak_frame_evictions,
        w->peak_frame_pressure_evictions,w->peak_cache_pressure_run,
        (unsigned long long)w->peak_image_bytes,(unsigned long long)w->render_us,

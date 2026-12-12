@@ -8,7 +8,9 @@ import math
 LIMITS = {"bitmap_screens": 16, "inverse_screens": 8, "inverse_scan_ratio": 4,
           "inverse_waste_screens": .25, "cache_pressure_run": 3}
 COUNTERS = ("frames", "scene_frames", "bitmap_calls", "bitmap_pixels", "inverse_pixels",
-            "translated_pixels", "translated_bounds_pixels", "render_us")
+            "translated_pixels", "translated_bounds_pixels", "mask_ink_pixels",
+            "mask_ink_fallback_pixels", "per_pixel_film_pixels", "damage_frames",
+            "damage_pixels", "render_us")
 PEAKS = ("peak_frame_pixels", "peak_frame_inverse_pixels", "peak_frame_loads",
          "peak_frame_evictions", "peak_frame_pressure_evictions", "peak_cache_pressure_run",
          "peak_image_bytes", "peak_render_us")
@@ -47,6 +49,10 @@ def findings(work: dict) -> list[str]:
                          ("peak_frame_inverse_pixels", limits["inverse_screens"])):
         if work[key] > stage * maximum:
             errors.append(f"{key}: {work[key] / stage:.2f} stage equivalents exceeds {maximum}")
+    if work["mask_ink_fallback_pixels"] > 0:
+        errors.append(
+            f"Mask9 hot path fell back to generic ink for {work['mask_ink_fallback_pixels']} pixels"
+        )
     if work["peak_cache_pressure_run"] >= limits["cache_pressure_run"]:
         errors.append(f"image cache churn: >32 pressure evictions for "
                       f"{work['peak_cache_pressure_run']} consecutive scene redraws")

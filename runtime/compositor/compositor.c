@@ -19,8 +19,16 @@
 #include "compositor_cache.h"
 #include "compositor_film.h"
 #include "compositor_prefix.h"
+#include "compositor_damage.h"
 
 static uint32_t *target(wc_t *c) { return c->target ? c->target : c->pixels; }
+static inline void wc_clip_rect(const wc_t *c, int *l, int *t, int *r, int *b) {
+  int cl = c->clip_l, ct = c->clip_t, cr = c->clip_r, cb = c->clip_b;
+  if (*l < cl) *l = cl;
+  if (*t < ct) *t = ct;
+  if (*r > cr) *r = cr;
+  if (*b > cb) *b = cb;
+}
 
 static inline uint32_t rgba(unsigned r, unsigned g, unsigned b, unsigned a) {
   return (uint32_t)r | (uint32_t)g << 8 | (uint32_t)b << 16 | (uint32_t)a << 24;
@@ -113,6 +121,10 @@ void wc_init_stage(wc_t *c, wc_host_t host, size_t image_budget,
   c->image_budget = image_budget;
   c->width = width && width <= WC_MAX_WIDTH ? width : 640u;
   c->height = height && height <= WC_MAX_HEIGHT ? height : 480u;
+  c->clip_l = 0;
+  c->clip_t = 0;
+  c->clip_r = (int)c->width;
+  c->clip_b = (int)c->height;
 }
 static void evict(wc_t *c, wc_image_t *image) {
   c->image_bytes -= image->bytes;
@@ -123,6 +135,10 @@ static void evict(wc_t *c, wc_image_t *image) {
 void wc_release(wc_t *c) {
   free(c->transition_previous); free(c->transition_next);
   c->transition_previous = c->transition_next = NULL;
+  free(c->damage_items); free(c->damage_scratch);
+  c->damage_items = c->damage_scratch = NULL;
+  c->damage_item_count = c->damage_item_cap = c->damage_scratch_cap = 0;
+  c->damage_valid = false;
   for (unsigned i=0;i<8;i++) { free(c->film_scratch[i]); c->film_scratch[i]=NULL; }
   c->target=NULL; c->film_depth=0;
   while (c->planes) plane_evict(c, c->planes);
@@ -141,6 +157,7 @@ void wc_release(wc_t *c) {
 }
 void wc_cache_enabled(wc_t *c, bool enabled) {
   c->cache_disabled = !enabled;
+  c->damage_valid = false;
   while (c->planes) plane_evict(c, c->planes);
   // Preserve retained scene/fade history: a validation switch must not erase
   // the previous frame needed by palette transitions and trails.
@@ -493,10 +510,7 @@ static bool film_leaf_safe(void *context, dg_runtime_t *d,
 static void film_destination_bounds(const wc_t *c, int *l, int *t, int *r, int *b) {
   if (c->film_transform_count)
     dg_film_transform_bounds(c->film_transform, l, t, r, b);
-  if (*l < 0) *l = 0;
-  if (*t < 0) *t = 0;
-  if (*r > (int)c->width) *r = (int)c->width;
-  if (*b > (int)c->height) *b = (int)c->height;
+  wc_clip_rect(c, l, t, r, b);
 }
 // Integer translations preserve the child raster. Clip its destination bounds
 // before entering the pixel loop, while keeping the original inverse mapping
@@ -535,10 +549,7 @@ static inline void blend(uint32_t *d, uint32_t s, unsigned alpha) {
   *d = dg_rgba_blend(*d,s,alpha);
 }
 static void fill(wc_t *c, int l, int t, int r, int b, uint32_t color) {
-  if (l < 0) l = 0;
-  if (t < 0) t = 0;
-  if (r > (int)c->width) r = (int)c->width;
-  if (b > (int)c->height) b = (int)c->height;
+  wc_clip_rect(c, &l, &t, &r, &b);
   for (int y = t; y < b; y++)
     for (int x = l; x < r; x++)
       target(c)[(size_t)y * c->width + (size_t)x] = color;
@@ -639,6 +650,8 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
       if(!c->film_clip_disabled) {cl=tl;ct=tt;cr=tr;cb=tb;}
     }
   }
+  wc_clip_rect(c, &cl, &ct, &cr, &cb);
+  if (cr <= cl || cb <= ct) return;
   unsigned w = image->source_width ? image->source_width : image->width;
   unsigned h = image->source_height ? image->source_height : image->height;
   unsigned stride = image->stride ? image->stride : image->width;
@@ -660,7 +673,7 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
   if (plain) {
     // The common case: each column's source mapped once, rows and columns
     // outside the image's covered rectangle skipped, opaque pixels stored.
-    static unsigned columns[WC_MAX_WIDTH];
+    unsigned columns[WC_MAX_WIDTH];
     int first = cr, last = cl;
     for (int x = cl; x < cr; x++) {
       unsigned sx = (unsigned)(((int64_t)(x - l) * 2 + 1) * w / (span_x * 2));
@@ -769,7 +782,9 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
     }
   uint32_t fore = modern ? opaque_rgb(s->value.flags & 16 ? s->value.fore_rgb : dg_stage_palette(d)[s->value.fore & 255]) : 0;
   uint32_t back = modern ? opaque_rgb(s->value.flags & 32 ? s->value.back_rgb : dg_stage_palette(d)[s->value.back & 255]) : 0;
-  WC_PARALLEL_ROWS(rect_area(cl, ct, cr, cb), reduction(+:scanned,sampled))
+  uint64_t mask_fast = 0, mask_fallback = 0, per_pixel_film = 0;
+  WC_PARALLEL_ROWS(rect_area(cl, ct, cr, cb),
+                   reduction(+:scanned,sampled,mask_fast,mask_fallback,per_pixel_film))
   for (int y = ct; y < cb; y++) {
     unsigned row_source = 0;
     if (mapped) {
@@ -802,6 +817,7 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
         float u = 0, v = 0;
         float sample_x = x + 0.5f, sample_y = y + 0.5f;
         if (d10 && c->film_transform_count) {
+          per_pixel_film++;
           if (!dg_film_transform_point(c->film_transform, c->film_transform_count,
                                        sample_x, sample_y, &sample_x, &sample_y)) continue;
           if (!transformed) {
@@ -853,9 +869,12 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
         // Full-stage Mask layers (Ghosts' rain) dominate D8.5 scenes.
         if (d85 && ink == 9 && opacity && (row[x] >> 24) == 255) {
           row[x] = dg_rgba_mask_ink(row[x], pixel, coverage, opacity, fore, back);
+          mask_fast++;
           continue;
         }
         if (arithmetic_ink(ink) || (d85 && (controlled || ink == 9))) {
+          if (d85 && ink == 9 && opacity && (row[x] >> 24) == 255)
+            mask_fallback++;
           arithmetic(d85, &row[x], pixel, ink, coverage, opacity, fore, back);
           continue;
         }
@@ -865,6 +884,9 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
       blend(&row[x], pixel & 0xffffffu, coverage * opacity / 100);
     }
   }
+  c->work.mask_ink_pixels += mask_fast;
+  c->work.mask_ink_fallback_pixels += mask_fallback;
+  c->work.per_pixel_film_pixels += per_pixel_film;
   bitmap_work(c,d,s,scanned,sampled,inverse,translated,translated_bounds);
 }
 
@@ -1006,10 +1028,10 @@ static bool draw_text(wc_t *c, const char *text, const wc_text_style_t *style,
     return true;
   }
   for (int y = 0; y < visible_height; y++) {
-    if (t + y < 0 || t + y >= (int)c->height)
+    if (t + y < c->clip_t || t + y >= c->clip_b)
       continue;
     for (int x = 0; x < width; x++) {
-      if (l + x < 0 || l + x >= (int)c->width)
+      if (l + x < c->clip_l || l + x >= c->clip_r)
         continue;
       unsigned coverage = slot->coverage[(y + scroll) * width + x];
       unsigned run = slot->runs ? slot->runs[(y + scroll) * width + x] : 0;
@@ -1255,8 +1277,8 @@ static bool draw_formatted_text(wc_t *c, const char *text,
     slot->key=key;slot->width=width;slot->height=height;
   }
   slot->last=c->serial;
-  int cl=l<0?0:l,ct=t<0?0:t,cr=r>(int)c->width?(int)c->width:r,cb=b>(int)c->height?(int)c->height:b;
-  if(c->film_transform_count)film_destination_bounds(c,&cl,&ct,&cr,&cb);
+  int cl=l,ct=t,cr=r,cb=b;
+  film_destination_bounds(c,&cl,&ct,&cr,&cb);
   for(int y=ct;y<cb;y++)for(int x=cl;x<cr;x++) {
     float px=x+0.5f,py=y+0.5f;
     if(c->film_transform_count && !dg_film_transform_point(c->film_transform,c->film_transform_count,px,py,&px,&py))continue;
@@ -1670,6 +1692,8 @@ static void draw_flash_field(wc_t *c, dg_runtime_t *d, unsigned parent,
   if (!plane || !saved) { free(plane); free(saved); lv_fail(d->values, "Flash field framebuffer allocation"); return; }
   memcpy(saved, target(c), stage_bytes);
   unsigned transforms=c->film_transform_count;
+  int prev_cl=c->clip_l,prev_ct=c->clip_t,prev_cr=c->clip_r,prev_cb=c->clip_b;
+  c->clip_l=0;c->clip_t=0;c->clip_r=(int)c->width;c->clip_b=(int)c->height;
   c->film_transform_count=0;
   dg_member_t local_member = *member;
   local_member.width = (uint16_t)layout.width; local_member.height = (uint16_t)layout.height;
@@ -1689,6 +1713,7 @@ static void draw_flash_field(wc_t *c, dg_runtime_t *d, unsigned parent,
     }
   memcpy(target(c), saved, stage_bytes); free(saved);
   c->film_transform_count=transforms;
+  c->clip_l=prev_cl;c->clip_t=prev_ct;c->clip_r=prev_cr;c->clip_b=prev_cb;
   if (!d->values->failed) {
     wc_image_t image = {.width = width, .height = height, .pixels = plane, .follow_alpha = true};
     image_coverage(&image);
@@ -1725,6 +1750,8 @@ static bool wc_flash_text(void *context,dg_flash_instance_t *instance,const dg_f
   if(!saved){free(out->pixels);out->pixels=NULL;lv_fail(d->values,"Flash text stage preservation allocation");return false;}
   memcpy(saved,target(c),stage_bytes);
   unsigned transforms=c->film_transform_count;
+  int prev_cl=c->clip_l,prev_ct=c->clip_t,prev_cr=c->clip_r,prev_cb=c->clip_b;
+  c->clip_l=0;c->clip_t=0;c->clip_r=(int)c->width;c->clip_b=(int)c->height;
   c->film_transform_count=0;
   dg_member_t member=*view.member;member.width=effective.width;member.height=effective.height;
   member.flash_fields=&effective;member.flash_field_count=1;
@@ -1740,6 +1767,7 @@ static bool wc_flash_text(void *context,dg_flash_instance_t *instance,const dg_f
     }
   memcpy(target(c),saved,stage_bytes);free(saved);
   c->film_transform_count=transforms;
+  c->clip_l=prev_cl;c->clip_t=prev_ct;c->clip_r=prev_cr;c->clip_b=prev_cb;
   return !d->values->failed;
 }
 bool wc_flash_field_hit(wc_t *c, dg_runtime_t *d, struct dg_flash_instance *instance,
@@ -1769,10 +1797,11 @@ static void draw_video(wc_t *c, dg_runtime_t *owner, unsigned sprite, const dg_s
   float quad[8];
   dg_sprite_quad(owner,s,quad);
   for (unsigned at = 0; at < 8; at += 2) { quad[at] += ox; quad[at + 1] += oy; }
-  int cl = l < 0 ? 0 : l, ct = t < 0 ? 0 : t;
-  int cr = r > (int)c->width ? (int)c->width : r, cb = b > (int)c->height ? (int)c->height : b;
+  int cl = l, ct = t, cr = r, cb = b;
   if (dg_p_d10(&owner->profile))
     film_destination_bounds(c, &cl, &ct, &cr, &cb);
+  else
+    wc_clip_rect(c, &cl, &ct, &cr, &cb);
   for (int y = ct; y < cb; y++) {
     for (int x = cl; x < cr; x++) {
       float u,v;
@@ -1818,6 +1847,8 @@ static void draw_transformed_text(wc_t *c, dg_runtime_t *d, unsigned channel,
   memcpy(saved, target(c), stage_bytes);
   flat.value.x -= left; flat.value.y -= top;
   unsigned transforms=c->film_transform_count;
+  int prev_cl=c->clip_l,prev_ct=c->clip_t,prev_cr=c->clip_r,prev_cb=c->clip_b;
+  c->clip_l=0;c->clip_t=0;c->clip_r=(int)c->width;c->clip_b=(int)c->height;
   c->film_transform_count=0;
   for (unsigned y = 0; y < height && !d->values->failed; y += c->height)
     for (unsigned x = 0; x < width && !d->values->failed; x += c->width) {
@@ -1831,6 +1862,7 @@ static void draw_transformed_text(wc_t *c, dg_runtime_t *d, unsigned channel,
     }
   memcpy(target(c), saved, stage_bytes); free(saved);
   c->film_transform_count=transforms;
+  c->clip_l=prev_cl;c->clip_t=prev_ct;c->clip_r=prev_cr;c->clip_b=prev_cb;
   if (!d->values->failed) {
     unsigned opacity = dg_sprite_opacity(d, sprite);
     for (size_t at = 0; at < (size_t)width * height; at++)
@@ -1933,6 +1965,10 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
       (!d10 || !c->film_transform_count) &&
       (r <= 0 || b <= 0 || l >= (int)c->width || t >= (int)c->height)))
     return;
+  if ((!d10 || !c->film_transform_count) &&
+      !(m && (m->type == 3 || m->type == 7 || m->flash_field_count)) &&
+      (r <= c->clip_l || b <= c->clip_t || l >= c->clip_r || t >= c->clip_b))
+    return;
   if (modern && m && (m->type == 3 || m->type == 7) &&
       (s->value.rotation || s->value.skew || s->flip_h || s->flip_v || s->custom_quad)) {
     draw_transformed_text(c,d,i,s,l,t,r,b,ox,oy); return;
@@ -1985,6 +2021,8 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
     }
     uint32_t *previous=c->target;
     unsigned previous_transforms=c->film_transform_count;
+    int prev_cl=c->clip_l,prev_ct=c->clip_t,prev_cr=c->clip_r,prev_cb=c->clip_b;
+    c->clip_l=0;c->clip_t=0;c->clip_r=(int)c->width;c->clip_b=(int)c->height;
     c->film_transform_count=0;
     c->target=c->film_scratch[c->film_depth++];
     for (unsigned top = 0; top < crop.height && !values->failed; top += c->height)
@@ -2028,6 +2066,7 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
       }
     c->film_depth--; c->target=previous;
     c->film_transform_count=previous_transforms;
+    c->clip_l=prev_cl;c->clip_t=prev_ct;c->clip_r=prev_cr;c->clip_b=prev_cb;
     if (!values->failed) {
       wc_image_t image = {.width = crop.width, .height = crop.height, .pixels = plane, .follow_alpha = true,
           .source_width=width, .source_height=height, .source_x=(int)crop.left, .source_y=(int)crop.top};
@@ -2070,9 +2109,12 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
       return;
     }
     unsigned transforms=c->film_transform_count;
+    int prev_cl=c->clip_l,prev_ct=c->clip_t,prev_cr=c->clip_r,prev_cb=c->clip_b;
+    c->clip_l=0;c->clip_t=0;c->clip_r=(int)c->width;c->clip_b=(int)c->height;
     c->film_transform_count=0;
     draw_scene(c, child, -m->linked_left, -m->linked_top, false);
     c->film_transform_count=transforms;
+    c->clip_l=prev_cl;c->clip_t=prev_ct;c->clip_r=prev_cr;c->clip_b=prev_cb;
     dg_linked_end(d);
     // The temporary plane now keeps the child while the parent's stage
     // returns to the live framebuffer. Shared decoded assets stay cached.
@@ -2276,14 +2318,16 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
           channels[component][value] = dg_shape_ink_channel_v(d85, rgb555_fg, true, value, s->value.ink,
               opacity, foreground >> (component * 8) & 255,
               background >> (component * 8) & 255) << (component * 8);
-      for (int y = t < 0 ? 0 : t; y < b && y < (int)c->height; y++) {
+      int sy0 = t < c->clip_t ? c->clip_t : t;
+      int sy1 = b > c->clip_b ? c->clip_b : b;
+      for (int y = sy0; y < sy1; y++) {
         int spans[4];
         unsigned count = dg_shape_spans(kind, r-l, b-t, y-t, line, filled,
                                         m && m->line_direction == 6, spans);
         for (unsigned span = 0; span < count; span++) {
           int left = l + spans[span*2], right = l + spans[span*2+1];
-          if (left < 0) left = 0;
-          if (right > (int)c->width) right = (int)c->width;
+          if (left < c->clip_l) left = c->clip_l;
+          if (right > c->clip_r) right = c->clip_r;
           for (int x = left; x < right; x++) {
             uint32_t *pixel = &target(c)[(size_t)y * c->width + (size_t)x], old = *pixel;
             *pixel = (old >> 24) == 255 ? 0xff000000u | channels[0][old & 255] |
@@ -2296,15 +2340,16 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
     }
     int shape_l=l,shape_t=t,shape_r=r,shape_b=b;
     if (d10) film_destination_bounds(c,&shape_l,&shape_t,&shape_r,&shape_b);
-    for (int y = shape_t < 0 ? 0 : shape_t; y < shape_b && y < (int)c->height; y++) {
+    else wc_clip_rect(c,&shape_l,&shape_t,&shape_r,&shape_b);
+    for (int y = shape_t; y < shape_b; y++) {
       int spans[4] = {shape_l-l, shape_r-l};
       bool mapped_shape = transformed || (d10 && c->film_transform_count);
       unsigned n = mapped_shape ? 1 : dg_shape_spans(kind, r - l, b - t, y - t, line, filled,
                                   m && m->line_direction == 6, spans);
       for (unsigned k = 0; k < n; k++) {
         int left = l + spans[k * 2], right = l + spans[k * 2 + 1];
-        if (left < 0) left = 0;
-        if (right > (int)c->width) right = (int)c->width;
+        if (left < c->clip_l) left = c->clip_l;
+        if (right > c->clip_r) right = c->clip_r;
         for (int x = left; x < right; x++) {
           int shape_x = x - l, shape_y = y - t;
           float sample_x=x+0.5f,sample_y=y+0.5f;
@@ -2388,16 +2433,26 @@ static void draw_scene(wc_t *c, dg_runtime_t *d, int ox, int oy, bool retained) 
   unsigned count = dg_draw_order(d, &order);
   unsigned first = 0;
   unsigned prefix_end = 0;
+  bool full_clip = c->clip_l == 0 && c->clip_t == 0 &&
+                   c->clip_r == (int)c->width && c->clip_b == (int)c->height;
   wc_film_key_t prefix = {0};
   if (d10 && retained && !ox && !oy && !c->target)
     prefix = prefix_key(c, d, order, count, &prefix_end);
   const wc_image_t *cached = prefix.valid ? plane_find(c, 3, prefix.data, prefix.count) : NULL;
   if (cached) {
-    memcpy(target(c), cached->pixels, wc_stage_bytes(c));
+    if (full_clip) {
+      memcpy(target(c), cached->pixels, wc_stage_bytes(c));
+    } else if (c->clip_r > c->clip_l) {
+      size_t row_bytes = (size_t)(c->clip_r - c->clip_l) * sizeof(uint32_t);
+      for (int y = c->clip_t; y < c->clip_b; y++)
+        memcpy(&target(c)[(size_t)y * c->width + (size_t)c->clip_l],
+               &cached->pixels[(size_t)y * c->width + (size_t)c->clip_l],
+               row_bytes);
+    }
     c->prefix_hits++;
     first = prefix_end;
   } else {
-    fill(c, 0, 0, (int)c->width, (int)c->height,
+    fill(c, c->clip_l, c->clip_t, c->clip_r, c->clip_b,
          modern ? opaque_rgb(d->stage_color) : 0xffffffffu);
   }
   for (unsigned direct=0;direct<2;direct++)
@@ -2417,7 +2472,7 @@ static void draw_scene(wc_t *c, dg_runtime_t *d, int ox, int oy, bool retained) 
       c->work_channel=i;
       draw_sprite(c, d, i, s, ox, oy);
     }
-    if (d10 && !direct && !cached && prefix.valid && draw + 1 == prefix_end && !values->failed)
+    if (d10 && full_clip && !direct && !cached && prefix.valid && draw + 1 == prefix_end && !values->failed)
       prefix_capture(c, &prefix, target(c));
   }
   free(prefix.data);
@@ -2646,49 +2701,117 @@ bool wc_render(wc_t *c, dg_runtime_t *d, int pointer_x, int pointer_y,
   } else {
     c->scene_renders++;
     c->work.scene_frames++;
-    if (d5 && d->native_dialog && d->suspended_stage) {
-      // The source dialog window (416x240) over the suspended stage.
-      static uint32_t stage[WC_MAX_WIDTH * WC_MAX_HEIGHT];
-      draw_scene(c, d->suspended_stage, 0, 0, false);
-      memcpy(stage, target(c), stage_bytes);
-      draw_scene(c, d, 112, 100, false);
-      for (unsigned y = 0; y < c->height; y++)
-        for (unsigned x = 0; x < c->width; x++)
-          if (x < 112 || x >= 528 || y < 100 || y >= 340)
-            target(c)[(size_t)y * c->width + x] = stage[(size_t)y * c->width + x];
-    } else {
-      draw_scene(c, d, 0, 0, true);
-    }
-    if (d10 && d->window_visible && d->window_runtime) {
-      uint32_t *plane = malloc(stage_bytes);
-      if (!plane) lv_fail(d->values, "window framebuffer allocation failed");
-      else {
-        uint32_t *previous = c->target;
-        dg_runtime_t *child = dg_window_begin(d);
-        if (child) {
-          c->target = plane;
-          draw_scene(c, child, 0, 0, false);
-          c->target = previous;
-          dg_window_end(d);
-          int left = d->window_rect[0], top = d->window_rect[1];
-          int width = d->window_rect[2] - left, height = d->window_rect[3] - top;
-          if (width > (int)c->width) width = (int)c->width;
-          if (height > (int)c->height) height = (int)c->height;
-          for (int y = 0; y < height; y++)
-            for (int x = 0; x < width; x++)
-              if (left + x >= 0 && left + x < (int)c->width && top + y >= 0 && top + y < (int)c->height)
-                target(c)[(size_t)(top + y) * c->width + (size_t)(left + x)] = plane[(size_t)y * c->width + (size_t)x];
+    c->clip_l = 0;
+    c->clip_t = 0;
+    c->clip_r = (int)c->width;
+    c->clip_b = (int)c->height;
+    bool damage_eligible = !c->cache_disabled && !d->trail_count &&
+        (!d10 || !dg_stage_image(d)) &&
+        !(d5 && d->native_dialog && d->suspended_stage) &&
+        !(d10 && d->window_visible && d->window_runtime) &&
+        !(d5 && d->ticks < d->alert_until) &&
+        !d->transition_active;
+    if (damage_eligible) {
+      const uint16_t *order;
+      unsigned count = dg_draw_order(d, &order);
+      unsigned cur_count = 0;
+      bool snap_ok = damage_snapshot(c, d, order, count, &c->damage_scratch,
+                                     &cur_count, &c->damage_scratch_cap);
+      const uint32_t *pal = dg_stage_palette(d);
+      bool pal_same = (pal != NULL) == c->damage_has_palette &&
+          (!pal || !memcmp(pal, c->damage_palette, sizeof(c->damage_palette)));
+      wc_rect_t rects[WC_DAMAGE_RECTS];
+      unsigned rect_count = 0;
+      if (snap_ok && !c->damage_disabled && c->damage_valid && c->drawn &&
+          c->owner == d && c->movie == d->movie && c->background == background &&
+          c->externals == externals && pal_same &&
+          damage_diff(c, c->damage_items, c->damage_item_count,
+                      c->damage_scratch, cur_count, rects, &rect_count)) {
+        memcpy(target(c), c->scene, stage_bytes);
+        uint64_t area = 0;
+        for (unsigned r = 0; r < rect_count && !d->values->failed; r++) {
+          c->clip_l = rects[r].l;
+          c->clip_t = rects[r].t;
+          c->clip_r = rects[r].r;
+          c->clip_b = rects[r].b;
+          draw_scene(c, d, 0, 0, true);
+          area += damage_rect_area(rects[r]);
+          size_t row_bytes = (size_t)(rects[r].r - rects[r].l) * sizeof(uint32_t);
+          for (int y = rects[r].t; y < rects[r].b; y++)
+            memcpy(&c->scene[(size_t)y * c->width + (size_t)rects[r].l],
+                   &target(c)[(size_t)y * c->width + (size_t)rects[r].l],
+                   row_bytes);
         }
-        free(plane);
+        c->clip_l = 0;
+        c->clip_t = 0;
+        c->clip_r = (int)c->width;
+        c->clip_b = (int)c->height;
+        c->work.damage_frames++;
+        c->work.damage_pixels += area;
+      } else {
+        draw_scene(c, d, 0, 0, true);
+        memcpy(c->scene, target(c), stage_bytes);
       }
+      if (snap_ok && !d->values->failed) {
+        wc_scene_item_t *swap_items = c->damage_items;
+        unsigned swap_cap = c->damage_item_cap;
+        c->damage_items = c->damage_scratch;
+        c->damage_item_cap = c->damage_scratch_cap;
+        c->damage_item_count = cur_count;
+        c->damage_scratch = swap_items;
+        c->damage_scratch_cap = swap_cap;
+        c->damage_has_palette = pal != NULL;
+        if (pal) memcpy(c->damage_palette, pal, sizeof(c->damage_palette));
+        c->damage_valid = true;
+      } else {
+        c->damage_valid = false;
+      }
+    } else {
+      c->damage_valid = false;
+      if (d5 && d->native_dialog && d->suspended_stage) {
+        // The source dialog window (416x240) over the suspended stage.
+        static uint32_t stage[WC_MAX_WIDTH * WC_MAX_HEIGHT];
+        draw_scene(c, d->suspended_stage, 0, 0, false);
+        memcpy(stage, target(c), stage_bytes);
+        draw_scene(c, d, 112, 100, false);
+        for (unsigned y = 0; y < c->height; y++)
+          for (unsigned x = 0; x < c->width; x++)
+            if (x < 112 || x >= 528 || y < 100 || y >= 340)
+              target(c)[(size_t)y * c->width + x] = stage[(size_t)y * c->width + x];
+      } else {
+        draw_scene(c, d, 0, 0, true);
+      }
+      if (d10 && d->window_visible && d->window_runtime) {
+        uint32_t *plane = malloc(stage_bytes);
+        if (!plane) lv_fail(d->values, "window framebuffer allocation failed");
+        else {
+          uint32_t *previous = c->target;
+          dg_runtime_t *child = dg_window_begin(d);
+          if (child) {
+            c->target = plane;
+            draw_scene(c, child, 0, 0, false);
+            c->target = previous;
+            dg_window_end(d);
+            int left = d->window_rect[0], top = d->window_rect[1];
+            int width = d->window_rect[2] - left, height = d->window_rect[3] - top;
+            if (width > (int)c->width) width = (int)c->width;
+            if (height > (int)c->height) height = (int)c->height;
+            for (int y = 0; y < height; y++)
+              for (int x = 0; x < width; x++)
+                if (left + x >= 0 && left + x < (int)c->width && top + y >= 0 && top + y < (int)c->height)
+                  target(c)[(size_t)(top + y) * c->width + (size_t)(left + x)] = plane[(size_t)y * c->width + (size_t)x];
+          }
+          free(plane);
+        }
+      }
+      if (d5 && d->ticks < d->alert_until && !d->values->failed) {
+        // A recovered script alert, in the builtin monospace font.
+        fill(c, 48, 180, 592, 290, 0xffffffffu);
+        if(!draw_text(c, d->alert_text, NULL, 0, 255, 64, 201, 574, 281, NULL, 0, 0))
+          lv_fail(d->values,"alert text rasterization failed");
+      }
+      memcpy(c->scene, target(c), stage_bytes);
     }
-    if (d5 && d->ticks < d->alert_until && !d->values->failed) {
-      // A recovered script alert, in the builtin monospace font.
-      fill(c, 48, 180, 592, 290, 0xffffffffu);
-      if(!draw_text(c, d->alert_text, NULL, 0, 255, 64, 201, 574, 281, NULL, 0, 0))
-        lv_fail(d->values,"alert text rasterization failed");
-    }
-    memcpy(c->scene, target(c), stage_bytes);
   }
   if(transition_new && c->transition_previous) {
     memcpy(c->transition_next,c->scene,stage_bytes);

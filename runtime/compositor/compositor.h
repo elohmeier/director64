@@ -93,6 +93,8 @@ typedef struct {
 typedef struct {
   uint64_t frames, scene_frames, bitmap_calls, bitmap_pixels, inverse_pixels;
   uint64_t translated_pixels, translated_bounds_pixels;
+  uint64_t mask_ink_pixels, mask_ink_fallback_pixels, per_pixel_film_pixels;
+  uint64_t damage_frames, damage_pixels;
   uint64_t peak_frame_pixels, peak_frame_inverse_pixels;
   uint64_t worst_inverse_pixels, worst_inverse_samples;
   unsigned worst_channel, worst_member, worst_frame;
@@ -148,6 +150,12 @@ typedef struct {
   bool drawn;
   bool cache_disabled; // Validation: recomposite scenes and derived planes.
   bool film_clip_disabled; // Validation: retain the original full-wrapper scan.
+  bool damage_disabled; // Validation: disable incremental damage-rect redraws.
+  int clip_l, clip_t, clip_r, clip_b;
+  struct wc_scene_item *damage_items, *damage_scratch;
+  unsigned damage_item_count, damage_item_cap, damage_scratch_cap;
+  uint32_t damage_palette[256];
+  bool damage_has_palette, damage_valid;
   const dg_runtime_t *owner;
   const dg_movie_t *movie;
   unsigned revision;
