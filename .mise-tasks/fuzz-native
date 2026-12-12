@@ -53,6 +53,7 @@ for profile in d6 d85; do
         tools/validation/fuzz-runtime.c runtime/compositor/compositor.c runtime/director/director.c \
         runtime/director/properties.c \
         runtime/director/d5.c runtime/director/d6.c runtime/director/d10.c \
+        runtime/director/media.c \
         runtime/director/text_fields.c runtime/director/film_children.c \
         runtime/director/linked_windows.c \
         runtime/director/imaging.c runtime/director/user_files.c runtime/director/shape.c \

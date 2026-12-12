@@ -35,7 +35,6 @@ RUNTIME_SOURCES = [
     "runtime/director/d5.c",
     "runtime/director/d6.c",
     "runtime/director/d10.c",
-    "runtime/director/text_fields.c",
     "runtime/director/film_children.c",
     "runtime/director/linked_windows.c",
     "runtime/director/user_files.c",

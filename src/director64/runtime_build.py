@@ -235,6 +235,7 @@ def runtime_sources(game: GameSpec) -> list[str]:
         "runtime/director/d5.c",
         "runtime/director/d6.c",
         "runtime/director/d10.c",
+        "runtime/director/media.c",
         "runtime/director/text_fields.c",
         "runtime/director/film_children.c",
         "runtime/director/linked_windows.c",

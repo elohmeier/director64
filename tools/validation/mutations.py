@@ -93,6 +93,7 @@ def main() -> int:
                        root / "runtime/director/d5.c",
                        root / "runtime/director/d6.c",
                        root / "runtime/director/d10.c",
+                       root / "runtime/director/media.c",
                        root / "runtime/director/text_fields.c",
                        root / "runtime/director/film_children.c",
                        root / "runtime/director/linked_windows.c",
