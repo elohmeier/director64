@@ -3,7 +3,7 @@
 import os
 import sys
 
-from director64.parity import difference, normalized, run_episode
+from director64.validate.parity import difference, normalized, run_episode
 
 
 def test_normalization_keeps_case_in_displayed_text_and_save_files():

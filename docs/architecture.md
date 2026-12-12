@@ -7,12 +7,13 @@ standalone per-game web app ([web.md](web.md)).
 
 | Directory | Responsibility |
 | --- | --- |
-| `src/director64/` | CLI, game manifests, disc extraction, the conversion driver (`convert.py`), media repair, the Android and web builds, fuzz/parity/journey drivers |
+| `src/director64/` | CLI, game manifests, disc extraction, conversion (`convert.py`), shared C build metadata (`runtime_build.py`), platform builds (`android.py`, `web.py`), plus `repair/` and `validate/` subpackages |
 | `compiler/` | The Rust converter `director64-aot`: ISO/ZIP reading, analysis and source audit, score recovery, media conversion, the Lingo compiler, the package writer, per-port corrections (`ports.rs`) |
 | `tools/director/` | ProjectorRays dump driver (Node) and the package validator |
 | `tools/convert/` | Host tools the converter builds: the WebP packer and the font measurer |
 | `runtime/lingo/` | Values, heap, bytecode VM; `family.h` names each Director family's capabilities |
-| `runtime/director/` | Score, sprites, inks, film loops, Flash, shapes, events, sound and video services |
+| `runtime/director/` | Score, sprites, inks, film loops, imaging (`imaging.c`), user files (`user_files.c`), shapes (`shape.c`), events, sound and video services |
+| `runtime/flash/` | Embedded Flash runtime (`flash_runtime.c`), AVM1 VM and natives (`avm1.c`, `avm1_native.c`), Lingo/AVM1 bridge (`flash_bridge.c`), Flash rendering and audio |
 | `runtime/interaction/` | One logical controller and pointer |
 | `runtime/storage/saves.c` | The game's files and save image, configured by `[player]` |
 | `runtime/package/` | Package loader ([package-format.md](package-format.md)) and packed asset decompression |

@@ -9,7 +9,7 @@ from itertools import product
 import pytest
 
 from director64.project import GameSpec
-from director64.reference import (
+from director64.validate.reference import (
     compatibility_plan,
     layout_for,
     optical_metadata,

@@ -19,8 +19,9 @@ import time
 import uuid
 from pathlib import Path
 
-from . import android, android_pacing, journeys, runtime_build
-from .project import GameSpec
+from .. import android, runtime_build
+from ..project import GameSpec
+from . import android_pacing, journeys
 
 
 def png_size(data: bytes) -> tuple[int, int]:

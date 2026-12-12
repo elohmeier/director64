@@ -28,8 +28,8 @@ import time
 from pathlib import Path
 
 from director64 import android
-from director64.android_pacing import FIELDS, MARKER
-from director64.android_validation import Adb
+from director64.validate.android_pacing import FIELDS, MARKER
+from director64.validate.android_validation import Adb
 from director64.project import GameSpec
 
 TOOLS = ("simpleperf/bin/android/arm/simpleperf", "simpleperf/bin/android/arm64/simpleperf",

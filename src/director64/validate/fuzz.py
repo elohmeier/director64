@@ -49,7 +49,7 @@ FEATURES = {
 
 
 def game_features(game) -> dict:
-    from .runtime_build import native_stage
+    from ..runtime_build import native_stage
 
     port = game.data["port"]
     return FEATURES | {
@@ -844,7 +844,7 @@ def main(game, argv: list[str]) -> int:
     if args.require_model_coverage and not args.model:
         parser.error("--require-model-coverage needs --model")
 
-    from .web import probe_path
+    from ..web import probe_path
 
     executable = args.probe or probe_path(game)
     env = os.environ | {

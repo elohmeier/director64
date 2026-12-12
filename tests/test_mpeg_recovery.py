@@ -2,7 +2,7 @@ import hashlib
 
 import pytest
 
-from director64.mpeg_recovery import prepare
+from director64.repair.mpeg_recovery import prepare
 
 
 def test_padding_recovery_is_bounded_pinned_and_retains_unselected_bytes():

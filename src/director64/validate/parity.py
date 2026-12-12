@@ -205,7 +205,7 @@ def main(game, argv: list[str]) -> int:
     parser.add_argument("--movie", action="append", help="entry movie (repeatable)")
     parser.add_argument("--output", type=Path, help="artifact directory")
     args = parser.parse_args(argv)
-    from .web import probe_path, write_probe
+    from ..web import probe_path, write_probe
 
     output = args.output or game.work / "parity"
     output.mkdir(parents=True, exist_ok=True)

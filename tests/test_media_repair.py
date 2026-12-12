@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from director64 import media_repair
 from director64.iso import Entry, Layout
+from director64.repair import media_repair
 
 
 def sha(data):

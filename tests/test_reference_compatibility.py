@@ -9,7 +9,7 @@ import struct
 import pytest
 
 from director64.project import repository
-from director64.reference import runner as load_runner
+from director64.validate.reference import runner as load_runner
 
 runner = load_runner(repository())
 

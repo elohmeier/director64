@@ -14,7 +14,8 @@ import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
-from director64 import android, journeys, web
+from director64 import android, web
+from director64.validate import journeys
 from director64.project import GameSpec, repository
 
 

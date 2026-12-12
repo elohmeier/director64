@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from .iso import Layout, file_sha256, layout_inventory
+from ..iso import Layout, file_sha256, layout_inventory
 
 
 def digest(data: bytes) -> str:

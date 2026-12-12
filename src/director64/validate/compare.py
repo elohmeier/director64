@@ -33,9 +33,9 @@ from pathlib import Path
 
 import numpy as np
 
+from ..web import probe_path
 from .fuzz import Probe
 from .visual import write_png
-from .web import probe_path
 
 BLOCK = 4  # Persistence is judged per 4x4 block, ignoring isolated pixels.
 MIN_FRAMES = 10  # Fewer sampled frames of a movie give no verdict.

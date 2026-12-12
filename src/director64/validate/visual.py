@@ -895,7 +895,7 @@ def capture_game(
     if not (site / "validation.js").is_file():
         raise ValueError("web player lacks validation hooks; rebuild it with director64 web")
     build = json.loads((site / "build.json").read_text())
-    from .web import runtime_inputs
+    from ..web import runtime_inputs
 
     if build.get("runtime", {}).get("inputs_sha256") != runtime_inputs(game):
         raise ValueError("web runtime inputs are stale or unrecorded; rebuild with director64 web")

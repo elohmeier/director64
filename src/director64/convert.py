@@ -148,7 +148,7 @@ def source_digest(root: Path) -> str:
         "tools/director/afterburner.mjs",
         str(WEBP / "src"), str(FREETYPE),
         "runtime/compositor/webp_image.c", "src/director64/convert.py",
-        "src/director64/mpeg_recovery.py",
+        "src/director64/repair/mpeg_recovery.py",
         "src/director64/system_fonts.py", "runtime/director/director.h",
         "runtime/package/package.h", "runtime/lingo/names.txt",
         "runtime/lingo/lingo_bytecode.h", str(DROID_SANS), "package-lock.json",
@@ -321,7 +321,7 @@ class Converter:
             if path.endswith(".MPG"):
                 recovery = self.table.get("mpeg_recovery", {}).get(path)
                 if recovery:
-                    from .mpeg_recovery import prepare
+                    from .repair.mpeg_recovery import prepare
                     repaired, receipt = prepare(source_path.read_bytes(), recovery)
                     source_path = self.work / "port" / (source[:24] + ".mpg")
                     source_path.write_bytes(repaired)

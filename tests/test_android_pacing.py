@@ -1,6 +1,6 @@
 import pytest
 
-from director64.android_pacing import analyze, assert_pacing, main
+from director64.validate.android_pacing import analyze, assert_pacing, main
 
 
 def marker(sequence, *, ticks=60, renders=12, window_us=1_000_000, dropped_us=0, alerts=0):

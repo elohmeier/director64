@@ -19,7 +19,7 @@ from unittest.mock import patch
 from director64 import android, convert
 from director64.lingo import parse_movie
 from director64.project import GameSpec, converter, repository
-from director64.visual import write_png
+from director64.validate.visual import write_png
 
 CAR_NAME = "Äuto Straße €.car"
 CAR_TEXT = '[#name:"Müller Straße €",#parts:[1,2,3]]'

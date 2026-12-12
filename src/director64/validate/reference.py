@@ -22,7 +22,7 @@ def optical_metadata(iso: Path, *, layout: tuple[int, int] | list[int] = (2048, 
     those facts, not copied Wine code. Reference: wine-8.0 mountmgr.sys/device.c,
     VOLUME_FindCdRomDataBestVoldesc and VOLUME_GetSuperblockSerial.
     """
-    from .iso import Layout
+    from ..iso import Layout
 
     if not isinstance(letter, str) or not re.fullmatch(r"[D-Y]", letter):
         raise ValueError("optical drive letter must be D..Y (C and Z are reserved)")
@@ -147,7 +147,7 @@ def pe32_gui_launcher(path: Path) -> bool:
 def layout_for(game, source: Path, *, iso: Path | None = None,
                windows_version: str = "win95", inventory: dict | None = None,
                unmodified: bool = False) -> dict:
-    from .runtime_build import native_stage
+    from ..runtime_build import native_stage
 
     stage = [800, 600] if native_stage(game) else [640, 480]
     if game.slug == "findus-workshop":

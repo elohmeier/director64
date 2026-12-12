@@ -104,7 +104,7 @@ def observe(probe: RecordingProbe, commands: list[str]) -> dict:
 
 def compare_session(game, commands: list[str], output: Path, relation: str,
                     timeout: float = 600) -> dict:
-    from .web import probe_path
+    from ..web import probe_path
 
     output.mkdir(parents=True, exist_ok=True)
     environment = os.environ | {"DIRECTOR64_PROBE_OBSERVATIONS": "1",

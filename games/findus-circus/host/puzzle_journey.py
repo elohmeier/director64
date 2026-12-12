@@ -7,9 +7,9 @@ import json
 import os
 import re
 
-from director64.fuzz import Probe
-from director64.journeys import expect, plans
 from director64.project import GameSpec
+from director64.validate.fuzz import Probe
+from director64.validate.journeys import expect, plans
 
 
 def run(executable, output):

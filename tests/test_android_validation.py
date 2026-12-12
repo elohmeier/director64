@@ -7,9 +7,9 @@ from types import SimpleNamespace
 import pytest
 
 from director64 import android, runtime_build
-from director64 import android_validation as validation
 from director64.project import GameSpec
-from director64.visual import assess_capture, write_png
+from director64.validate import android_validation as validation
+from director64.validate.visual import assess_capture, write_png
 
 
 def test_validation_apk_identity_and_receipt_are_separate(tmp_path, monkeypatch):

@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from director64.compare import BLOCK, best_offset, closest, overlaps, panel, regions
+from director64.validate.compare import BLOCK, best_offset, closest, overlaps, panel, regions
 
 H, W = 96, 128
 
@@ -73,7 +73,7 @@ def test_panel_shapes():
 
 
 def test_journey_becomes_the_same_timed_input():
-    from director64.compare import journey_replay, replay_commands
+    from director64.validate.compare import journey_replay, replay_commands
 
     record = {
         "commands": ["step 600 400 300 0", "step 12 120 80 0", "step 4 120 80 1",

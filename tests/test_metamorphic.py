@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from director64 import metamorphic
+from director64.validate import metamorphic
 
 
 def test_replay_rejects_injected_state_and_preserves_sessions(tmp_path):

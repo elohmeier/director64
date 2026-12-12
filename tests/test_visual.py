@@ -7,7 +7,7 @@ import zlib
 
 import pytest
 
-from director64.visual import (
+from director64.validate.visual import (
     approve_capture,
     assess_capture,
     audio_findings,
@@ -279,7 +279,7 @@ def test_port_capture_cannot_claim_original_even_with_unrelated_engine_metadata(
 
 
 def reference_fixture(tmp_path):
-    from director64.visual import sha256
+    from director64.validate.visual import sha256
 
     port, reference = tmp_path / "port", tmp_path / "reference"
     report = capture(port)
@@ -332,7 +332,7 @@ def reference_fixture(tmp_path):
 
 
 def test_original_import_binds_actual_reference_artifacts_and_reviewed_mapping(tmp_path):
-    from director64.visual import import_original_reference
+    from director64.validate.visual import import_original_reference
 
     port, reference, alignment, *_ = reference_fixture(tmp_path)
     baseline = tmp_path / "baseline"
@@ -351,7 +351,7 @@ def test_original_import_binds_actual_reference_artifacts_and_reviewed_mapping(t
                                   "compatibility-kind", "compatibility-layout",
                                   "compatibility-capture", "modified-flag"])
 def test_original_import_rejects_unrelated_or_unverified_evidence(tmp_path, fault):
-    from director64.visual import import_original_reference
+    from director64.validate.visual import import_original_reference
 
     port, reference, alignment, provenance, original, mapping = reference_fixture(tmp_path)
     if fault == "source":
@@ -403,7 +403,7 @@ def test_silence_contract_and_unknown_audio_rules_cannot_silently_pass(tmp_path)
 
 @pytest.mark.parametrize("fault", ["launcher-only", "wrong-playback-version"])
 def test_original_import_rejects_thin_launcher_version_as_engine_evidence(tmp_path, fault):
-    from director64.visual import import_original_reference
+    from director64.validate.visual import import_original_reference
 
     port, reference, alignment, provenance, original, _ = reference_fixture(tmp_path)
     if fault == "launcher-only":
@@ -418,7 +418,7 @@ def test_original_import_rejects_thin_launcher_version_as_engine_evidence(tmp_pa
 
 
 def test_wine_artifact_binding_cannot_be_relabelled_native_windows(tmp_path):
-    from director64.visual import import_original_reference
+    from director64.validate.visual import import_original_reference
 
     port, reference, alignment, *_ = reference_fixture(tmp_path)
     baseline = tmp_path / "baseline"

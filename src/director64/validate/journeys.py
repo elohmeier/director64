@@ -17,8 +17,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from ..project import GameSpec, repository
 from .fuzz import Probe, ProbeFailure
-from .project import GameSpec, repository
 from .render_work import summarize as summarize_render_work
 
 
@@ -78,7 +78,7 @@ def expect(state: dict, expected: dict) -> None:
 
 
 def run_script(game: GameSpec, plan: dict, output: Path) -> dict:
-    from .web import probe_path
+    from ..web import probe_path
 
     output.mkdir(parents=True, exist_ok=True)
     probe = Probe(probe_path(game), game.data["port"]["entry_movie"],
@@ -364,7 +364,7 @@ def run_case(game, plan, output, timeout, baseline, slowdown, memory_growth):
 
 
 def main(game: GameSpec | None, argv: list[str]) -> int:
-    from .cli import legacy_journey
+    from ..cli import legacy_journey
 
     parser = argparse.ArgumentParser(prog="director64 journey")
     parser.add_argument("name", nargs="?", default="suite")

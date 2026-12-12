@@ -13,7 +13,7 @@ from pathlib import Path
 from pointer_fixture import fixture_game
 
 from director64 import android
-from director64.android_validation import Adb, Session
+from director64.validate.android_validation import Adb, Session
 from director64.project import repository
 
 

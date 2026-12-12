@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 from time import time_ns
 
-from director64.probe import state_line
+from director64.validate.probe import state_line
 
 # Deterministic spine for the perf sweep: boot through the login screen to
 # the house hub, then into the bedroom's train station — the scene with the

@@ -6,7 +6,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from director64.probe import state_line
+from director64.validate.probe import state_line
 
 ROUTES = {
     "bedroom-inventions": ([14, 17], "UFAP.DXR"),

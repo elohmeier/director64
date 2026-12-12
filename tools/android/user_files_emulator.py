@@ -22,9 +22,9 @@ from pathlib import Path
 from user_files_fixture import CAR_NAME, CAR_TEXT, fixture_game
 
 from director64 import android
-from director64.android_validation import Adb, Session
+from director64.validate.android_validation import Adb, Session
 from director64.project import repository
-from director64.visual import read_png
+from director64.validate.visual import read_png
 
 
 def run(output: Path, timeout: float, snapshot: Path | None = None) -> dict:

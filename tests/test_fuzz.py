@@ -13,7 +13,8 @@ import pytest
 from hypothesis import settings
 from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
 
-from director64.fuzz import (
+from director64.project import GameSpec
+from director64.validate.fuzz import (
     FEATURES,
     InvariantModel,
     Outcome,
@@ -28,7 +29,6 @@ from director64.fuzz import (
     pointer_bounds,
     read_prelude,
 )
-from director64.project import GameSpec
 
 FAKE_PROBE = r'''#!/usr/bin/env python3
 """Protocol double for director-probe: mode is selected by the movie name."""
@@ -461,7 +461,7 @@ def test_model_requires_explicit_supported_expectations():
 @pytest.mark.parametrize("option", ["--duration", "--episode-timeout"])
 @pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
 def test_cli_rejects_nonfinite_time_limits(option, value):
-    from director64.fuzz import main
+    from director64.validate.fuzz import main
 
     with pytest.raises(SystemExit) as error:
         main(GameSpec.load("findus-workshop"), [option + "=" + value])
@@ -552,7 +552,7 @@ for line in sys.stdin: print(json.dumps({{"movie":"START"}}), flush=True)
 
 
 def test_replay_rejects_a_failure_from_a_different_source_edition(fake_probe, tmp_path):
-    from director64.fuzz import main
+    from director64.validate.fuzz import main
 
     case = tmp_path / "case"
     case.mkdir()
@@ -565,7 +565,7 @@ def test_replay_rejects_a_failure_from_a_different_source_edition(fake_probe, tm
 
 
 def test_replaying_a_known_script_alert_returns_failure_when_it_recurs(fake_probe, tmp_path):
-    from director64.fuzz import main
+    from director64.validate.fuzz import main
 
     case = tmp_path / "case"
     case.mkdir()
@@ -577,7 +577,7 @@ def test_replaying_a_known_script_alert_returns_failure_when_it_recurs(fake_prob
 
 
 def test_plain_input_replay_uses_the_selected_games_entry_movie(tmp_path):
-    from director64.fuzz import main
+    from director64.validate.fuzz import main
 
     executable = tmp_path / "entry-probe"
     executable.write_text(f'''#!{os.sys.executable}

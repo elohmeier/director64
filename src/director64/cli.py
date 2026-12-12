@@ -114,7 +114,7 @@ def main(argv=None):
         if args.command == "extract" and remaining:
             parser.error("unexpected arguments: " + " ".join(remaining))
         if args.command == "journey" and args.game == "all":
-            from .journeys import main as journeys
+            from .validate.journeys import main as journeys
 
             if args.source:
                 raise ValueError("--source requires one selected game")
@@ -127,7 +127,7 @@ def main(argv=None):
             print(extract_source(game))
             return 0
         if args.command == "repair-media":
-            from .media_repair import main as repair_media
+            from .repair.media_repair import main as repair_media
 
             return repair_media(game, remaining)
         game.require_port()
@@ -143,35 +143,35 @@ def main(argv=None):
 
             return web(game, remaining)
         if args.command == "fuzz":
-            from .fuzz import main as fuzz
+            from .validate.fuzz import main as fuzz
 
             return fuzz(game, remaining)
         if args.command == "parity":
-            from .parity import main as parity
+            from .validate.parity import main as parity
 
             return parity(game, remaining)
         if args.command == "journey":
-            from .journeys import main as journeys
+            from .validate.journeys import main as journeys
 
             return journeys(game, remaining)
         if args.command == "visual":
-            from .visual import main as visual
+            from .validate.visual import main as visual
 
             return visual(game, remaining)
         if args.command == "metamorphic":
-            from .metamorphic import main as metamorphic
+            from .validate.metamorphic import main as metamorphic
 
             return metamorphic(game, remaining)
         if args.command == "android-validate":
-            from .android_validation import main as android_validate
+            from .validate.android_validation import main as android_validate
 
             return android_validate(game, remaining)
         if args.command == "compare":
-            from .compare import main as compare
+            from .validate.compare import main as compare
 
             return compare(game, remaining)
         if args.command == "reference":
-            from .reference import main as reference
+            from .validate.reference import main as reference
 
             return reference(game, remaining)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:

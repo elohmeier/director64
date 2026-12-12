@@ -261,7 +261,7 @@ def capture(args: argparse.Namespace) -> int:
     # deliberately has no access to the repository's host conversion package.
     from director64.media import extract_source
     from director64.project import GameSpec
-    from director64.reference import layout_for
+    from director64.validate.reference import layout_for
 
     game_spec = GameSpec.load(args.game, args.edition)
     game_spec.activate()
@@ -466,7 +466,7 @@ def capture(args: argparse.Namespace) -> int:
         )
     print(output / "capture.json")
     if args.experiment and not result.returncode:
-        from director64.reference import compare_experiment
+        from director64.validate.reference import compare_experiment
 
         return compare_experiment(game_spec, args.experiment, output)
     return result.returncode

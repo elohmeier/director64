@@ -6,8 +6,8 @@ from dataclasses import replace
 
 import pytest
 
-from director64.mpeg_picture import HoldPicture, reconstruct_hold
 from director64.project import repository
+from director64.repair.mpeg_picture import HoldPicture, reconstruct_hold
 
 PREFIX = b"\0\0\1"
 SPEC = HoldPicture(3, 2, 2, 16, 16, 25)

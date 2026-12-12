@@ -10,7 +10,7 @@ node tools/validation/user-files-selftest.mjs build/validation/browser/user-file
 uv run --locked python - <<'PY'
 import json
 from pathlib import Path
-from director64.visual import assess_capture, audio_findings, audio_metrics
+from director64.validate.visual import assess_capture, audio_findings, audio_metrics
 folder=Path('build/validation/browser/selftest')
 report=assess_capture(folder)
 if report['findings']:

@@ -9,8 +9,8 @@ import re
 import subprocess
 from pathlib import Path
 
-from director64.probe import state_line
 from director64.project import selected_game
+from director64.validate.probe import state_line
 
 DOOR = (309, 270)
 RIGHT = (610, 240)

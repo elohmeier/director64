@@ -4,8 +4,8 @@ import runpy
 
 import pytest
 
-from director64 import journeys, render_work
 from director64.project import repository
+from director64.validate import journeys, render_work
 
 
 def work():

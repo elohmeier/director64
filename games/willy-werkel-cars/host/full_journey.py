@@ -5,8 +5,8 @@ import json
 import os
 import subprocess
 
-from director64.probe import state_line
 from director64.project import selected_game
+from director64.validate.probe import state_line
 
 
 def validate_state(state):

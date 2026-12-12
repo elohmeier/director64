@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from director64 import reference_runner as runner
+from director64.validate import reference_runner as runner
 
 REPLAY = {
     "schema_version": 1,

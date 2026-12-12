@@ -6,8 +6,8 @@ import os
 import subprocess
 from contextlib import suppress
 
-from director64.probe import state_line
 from director64.project import selected_game
+from director64.validate.probe import state_line
 
 # The scripted journey in authored 800x600 coordinates: boot to the login
 # screen, open the first profile line, type a name through the text-entry

@@ -9,8 +9,8 @@ from dataclasses import replace
 
 import pytest
 
-from director64 import journeys
 from director64.project import GameSpec, repository
+from director64.validate import journeys
 
 
 def test_every_port_has_registered_journeys():

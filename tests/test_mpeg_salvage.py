@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from director64.mpeg_salvage import _audio, _mux, _probe_video, _stamp, reconstruct
+from director64.repair.mpeg_salvage import _audio, _mux, _probe_video, _stamp, reconstruct
 
 PREFIX = b"\0\0\1"
 FIRST = 19800

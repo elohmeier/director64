@@ -1,6 +1,6 @@
 """Judge Android worker pacing from logcat's active-time report windows.
 
-Run ``uv run python -m director64.android_pacing LOGFILE`` after capturing
+Run ``uv run python -m director64.validate.android_pacing LOGFILE`` after capturing
 ``DIRECTOR64 ANDROID_PACING`` lines. A package build cannot qualify device
 performance; this command deliberately rejects empty or incomplete captures.
 """
