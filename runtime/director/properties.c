@@ -157,6 +157,8 @@ lv_t dg_get_value(lv_runtime_t *r, const char *name, lv_t owner) {
     lv_t d10_result={0};if(d10_get(d,name,owner,&d10_result))return d10_result;
   }
   if (lv_type(owner) == LV_VOID) {
+    if (ln == LN_IDLEHANDLERPERIOD)
+      return lv_num(d->idle_handler_period);
     if (dg_p_cap_text_box(&d->profile) && ln==LN_MOUSELINE)
       return lv_num(text_mouse_line(d));
     if ((ln == LN_LONGDATE) && d->platform.long_date)
@@ -669,6 +671,10 @@ void dg_set_value(lv_runtime_t *r, const char *name, lv_t owner, lv_t value) {
   if (dg_p_d5(&d->profile) && d5_set(d,name,owner,value)) return;
   if (d10 && (swa_set(d,name,owner,value) || d10_set(d,name,owner,value))) return;
   if (lv_type(owner) == LV_VOID) {
+    if (ln == LN_IDLEHANDLERPERIOD) {
+      d->idle_handler_period = (int32_t)lv_integer(r, value);
+      return;
+    }
     if (modern) {
       if (ln == LN_EXITLOCK) {
         d->exit_lock = lv_truth(r, value);
@@ -2243,8 +2249,9 @@ bool dg_call_value(lv_runtime_t *r, const char *name, unsigned argc,
   }
   if (ln == LN_OPENXLIB || eq(name, "closexlib")) {
     ARITY(1);
-    if (!eq(basename_(lv_cstr(r, a[0])), "fileio") &&
-        !eq(basename_(lv_cstr(r, a[0])), "filextra"))
+    const char *lib = basename_(lv_cstr(r, a[0]));
+    if (!eq(lib, "fileio") && !eq(lib, "fileio.x32") && !eq(lib, "fileio.dll") &&
+        !eq(lib, "filextra") && !eq(lib, "filextra.x32") && !eq(lib, "filextra.dll"))
       error(d, "unsupported external library", lv_cstr(r, a[0]));
     return true;
   }

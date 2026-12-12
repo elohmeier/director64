@@ -75,6 +75,7 @@ DEFAULT_ORACLES: tuple[OracleSpec, ...] = (
         game="loewenzahn-2",
         director_version=600,
         windows_version="win95",
+        extended_d6=True,
         notes="Director 6 raw byte-string length and charToNum semantics",
     ),
     OracleSpec(
@@ -119,6 +120,27 @@ DEFAULT_ORACLES: tuple[OracleSpec, ...] = (
         windows_version="win7",
         kind="ink-precision",
         notes="Director 8.5 exact 448-input ink 40/41 arithmetic grid",
+    ),
+    OracleSpec(
+        name="idle-handler-defaults",
+        game="lernerfolg-deutsch-1-2",
+        director_version=1000,
+        windows_version="win7",
+        notes="Director 10.1 default idleHandlerPeriod=1 and signed integer readback",
+    ),
+    OracleSpec(
+        name="list-relations",
+        game="lernerfolg-deutsch-1-2",
+        director_version=1000,
+        windows_version="win7",
+        notes="Director 10.1 scalar/list relational operators",
+    ),
+    OracleSpec(
+        name="chunk-expansion",
+        game="lernerfolg-deutsch-1-2",
+        director_version=1000,
+        windows_version="win7",
+        notes="Director 10.1 out-of-range line/item/char/word gap writes",
     ),
 )
 
@@ -680,6 +702,7 @@ def main(game: GameSpec | None, argv: list[str]) -> int:
                     game=game.slug,
                     director_version=game.data["port"]["director_version"],
                     windows_version=args.windows_version or "win7",
+                    extended_d6=bool(game.data["port"].get("extended_d6", False)),
                     kind="ink-precision" if name == "ink-precision" else "lingo",
                 )
                 for name in args.probe
@@ -734,6 +757,8 @@ def main(game: GameSpec | None, argv: list[str]) -> int:
             )
 
     passing_statuses = {"exact-match", "format-only-diff", "port-ok"}
+    if args.port_only:
+        passing_statuses.add("skipped")
     failed = [r for r in results if r["status"] not in passing_statuses]
     report = {
         "schema_version": 1,

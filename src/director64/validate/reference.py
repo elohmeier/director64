@@ -214,7 +214,11 @@ def layout_for(game, source: Path, *, iso: Path | None = None,
                 or iso is None):
             raise ValueError("optical drive recipe needs the pinned ISO and letter/raw_image only")
         with iso.open("rb") as handle:
-            if hashlib.file_digest(handle, "sha256").hexdigest() != game.source["sha256"]:
+            expected_iso = getattr(game, "image", game.source)["sha256"]
+            if hashlib.file_digest(handle, "sha256").hexdigest() not in {
+                game.source["sha256"],
+                expected_iso,
+            }:
                 raise ValueError("optical metadata image differs from the selected source")
         result["optical_drive"] = optical_metadata(
             iso, layout=inventory.get("layout", (2048, 0)) if inventory else (2048, 0),

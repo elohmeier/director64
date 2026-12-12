@@ -59,16 +59,22 @@ def test_probe_source_wrapping_hoists_globals_and_spaces_compact_syntax():
 
 def test_real_port_executes_tools_reference_probes_end_to_end():
     root = repository()
-    for probe_name in (
-        "list-relations",
-        "list-relations-extra",
-        "chunk-expansion",
-        "idle-handler-defaults",
-    ):
+    cases = (
+        ("string-bytes-dsix", 600, True),
+        ("idle-handler-defaults", 700, False),
+        ("idle-handler-defaults", 850, False),
+        ("idle-handler-defaults", 1000, False),
+        ("list-relations", 850, False),
+        ("list-relations-extra", 850, False),
+        ("chunk-expansion", 850, False),
+    )
+    for probe_name, version, extended_d6 in cases:
         source = (root / "tools/reference" / f"{probe_name}.lingo").read_text(encoding="ascii")
-        result = run_probe_in_port(source, director_version=850, root=root)
-        assert result["ok"], f"{probe_name} failed: {result['error']}"
-        assert result["complete"], f"{probe_name} missing completion sentinel"
+        result = run_probe_in_port(
+            source, director_version=version, extended_d6=extended_d6, root=root
+        )
+        assert result["ok"], f"{probe_name} (D{version}) failed: {result['error']}"
+        assert result["complete"], f"{probe_name} (D{version}) missing completion sentinel"
         assert len(result["output"].splitlines()) >= 6
 
 

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "source_sha256": "b1d146c2f036109c56dbf52b739b8571dd7681618d7ba4f5ed0906bc2a7cc15c",
+  "launcher": "SETUP/WINROOT/TERZIO/LWENZAHN/LOEWE_7.EXE",
+  "launcher_sha256": "b09786596649f64a6acb6612a3f275ccc89f5f871ee120bab7d485771387d1a4",
+  "cwd": "SETUP/WINROOT/TERZIO/LWENZAHN",
+  "optical_drive": {
+    "letter": "D",
+    "raw_image": false
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "source_sha256": "47cce9143e6fcc4c1026d75fd39c7804e8e0c281cdfc8ee92791f0a25f78d4e4",
+  "launcher": "SETUP/WINROOT/TERZIO/LWENZAHN/LWENZAHN.EXE",
+  "launcher_sha256": "549236a78fa82febd52384f26325923a434021f3162ab946d7deeb31a4803b6b",
+  "cwd": "SETUP/WINROOT/TERZIO/LWENZAHN",
+  "optical_drive": {
+    "letter": "D",
+    "raw_image": false
+  }
+}

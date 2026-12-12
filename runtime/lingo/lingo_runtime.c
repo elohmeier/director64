@@ -887,10 +887,10 @@ static inline lv_t numeric_binary(lv_runtime_t *r, unsigned op, double x, double
   // A float result stays a float even when it is integral.
   return integral ? lv_num(result) : lv_float(result);
 }
-// Original 8.5.1r104, measured under Wine with the synthetic list-relations
-// probes: first unequal values decide, then list length. A scalar is reused
-// against every element of the other operand; an empty list has no unequal
-// element in that case. ScummVM 41ac2b3's compareArrays differs for this engine.
+// Original 8.5.1r104 and 10.1.1r16, measured under Wine with the synthetic
+// list-relations probes: first unequal values decide, then list length. A
+// scalar is reused against every element of the other operand; an empty list
+// has no unequal element in that case. ScummVM 41ac2b3's compareArrays differs.
 static int list_order_d85(lv_runtime_t *r, lv_t a, lv_t b, unsigned depth) {
   if (depth >= 64) {
     lv_script_fail(r, "recursive list comparison");
@@ -1004,7 +1004,7 @@ static lv_t binary_op(lv_runtime_t *r, unsigned op, lv_t a, lv_t b) {
   if ((lv_type(a) == LV_LIST || lv_type(b) == LV_LIST ||
        lv_type(a) == LV_PROPLIST || lv_type(b) == LV_PROPLIST) &&
       (op == LB_BIN_LT || op == LB_BIN_GT || op == LB_BIN_LE || op == LB_BIN_GE)) {
-    if (dg_p_d85(&r->profile)) {
+    if (dg_p_d85(&r->profile) || r->profile.version >= 850) {
       int order = list_order_d85(r, a, b, 0);
       return lv_num(op == LB_BIN_LT ? order < 0 : op == LB_BIN_GT ? order > 0
                     : op == LB_BIN_LE ? order <= 0 : order >= 0);

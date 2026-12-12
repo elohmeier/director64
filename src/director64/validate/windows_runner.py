@@ -157,6 +157,37 @@ def vm_status(vm_name: str = DEFAULT_VM_NAME) -> dict:
     }
 
 
+def vm_check(vm_name: str = DEFAULT_VM_NAME) -> dict:
+    """Inspect guest readiness: Session 1 runner health, Python, FFmpeg, audio, display."""
+    base = vm_status(vm_name)
+    if not base.get("available"):
+        return {**base, "ready": False}
+    probe = _lima_powershell(
+        vm_name,
+        f"$health = $null; try {{ $health = Invoke-RestMethod -Uri "
+        f"'http://127.0.0.1:{GUEST_RUNNER_PORT}/health' -TimeoutSec 3 }} catch {{}}; "
+        "$os = Get-CimInstance Win32_OperatingSystem; "
+        "$audio = @(Get-CimInstance Win32_SoundDevice | ForEach-Object Name); "
+        "$gpu = @(Get-CimInstance Win32_VideoController | ForEach-Object Name); "
+        "$py = (Get-Command python -ErrorAction SilentlyContinue).Source; "
+        "$ff = (Get-Command ffmpeg -ErrorAction SilentlyContinue).Source; "
+        "@{ os = ($os.Caption + ' ' + $os.Version); audio = $audio; gpu = $gpu; "
+        "python = $py; ffmpeg = $ff; runner_health = $health } | ConvertTo-Json -Compress",
+        timeout=30.0,
+    )
+    if probe.returncode != 0 or not probe.stdout.strip():
+        return {**base, "ready": False, "error": (probe.stderr or probe.stdout).strip()}
+    lines = [ln.strip() for ln in probe.stdout.splitlines() if ln.strip().startswith("{")]
+    guest = json.loads(lines[-1]) if lines else {}
+    ready = bool(
+        guest.get("python")
+        and guest.get("ffmpeg")
+        and isinstance(guest.get("runner_health"), dict)
+        and guest["runner_health"].get("ok")
+    )
+    return {**base, "ready": ready, "guest": guest}
+
+
 def _lima_powershell(
     vm_name: str, script: str, *, timeout: float = 120.0
 ) -> subprocess.CompletedProcess:

@@ -181,11 +181,11 @@ int main(int argc,char **argv){
 """, version=version, extended=True)
 
 
-@pytest.mark.parametrize("version, expected", [(600, 0), (850, 1), (1000, 0)])
+@pytest.mark.parametrize("version, expected", [(600, 0), (850, 1), (1000, 1)])
 def test_versioned_list_guard_allocates_a_channel(tmp_path, version, expected):
     # Source-free reproduction of a channel allocator guarded by list > 0.
-    # 8.5 expected output was measured by list-relations.lingo under Wine;
-    # the other profiles protect their existing behavior, not original evidence.
+    # 8.5 (8.5.1r104) and 10 (10.1.1r16) expected outputs were measured by
+    # list-relations.lingo under Wine; 600 protects existing D6 behavior.
     source = """-- cast: Internal; member: 1; type: MovieScript; name: fixture
 on start
   global selected

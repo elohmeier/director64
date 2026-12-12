@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "source_sha256": "d13f26cf91cfeb02e7ae2df796f70916986aa186ad4a724b4e19fd1cecc1a311",
+  "launcher": "Petterson/START32.EXE",
+  "launcher_sha256": "9662707b76de4b407898393bb9d229fe9652c1c04fa6ac1ab8da5ddc98903588",
+  "cwd": "Petterson"
+}

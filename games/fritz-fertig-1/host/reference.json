@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "source_sha256": "d3a2ac348afa513e224001190b94220dfb54d3a0d32f27c81f9787bbd245e7c0",
+  "launcher": "SETUP/WINROOT/TERZIO/FRITZ_UN/FRITZ_UN/FRITZ_UN.EXE",
+  "launcher_sha256": "b72b50dc96fabe0d6c9aa6683c1261dcfd657df6f8e322cc066ef2ba5cf71eae",
+  "cwd": "SETUP/WINROOT/TERZIO/FRITZ_UN/FRITZ_UN",
+  "optical_drive": {
+    "letter": "D",
+    "raw_image": false
+  }
+}

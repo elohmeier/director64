@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "source_sha256": "ad4c7afb4b19339c45c2a69756b522b59ba4869199740fd528527f190a806925",
+  "launcher": "DATA/FINDUS4.EXE",
+  "launcher_sha256": "450e0ec1b487b2faa8386b0c2734614e27ac1c6f65cecbf874fae8546af6a283",
+  "cwd": "DATA"
+}

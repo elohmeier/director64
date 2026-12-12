@@ -1,6 +1,6 @@
 # Parameterized Lima template for the dedicated `director64-windows` reference VM.
 #
-# Render with `director64 reference --vm-render-config` or substitute:
+# Render with `director64 windows-vm render-config --iso /path/to/windows.iso` or substitute:
 #   {{WINDOWS_ISO}}  - local path to Windows Server 2025 Desktop Experience or Win10/11 x64 ISO
 #   {{VIRTIO_ISO}}   - virtio-win ISO URL or local path
 #   {{VM_CPUS}}      - vCPU count (e.g. 6)
@@ -27,6 +27,7 @@ osOpts:
     virtioWin:
     - location: "{{VIRTIO_ISO}}"
       arch: "x86_64"
+      digest: "sha256:bbe6166ad86a490caefad438fef8aa494926cb0a1b37fa1212925cfd81656429"
 
 plain: true
 
@@ -36,7 +37,7 @@ video:
   display: vnc
 
 audio:
-  # Null-backed virtual HDA device so WASAPI loopback captures lossless game
+  # Null-backed virtual audio device so WASAPI loopback captures lossless game
   # PCM audio headlessly without requiring host speakers.
   device: "qemu"
 
@@ -48,41 +49,113 @@ provision:
     New-Item -Path $dir -ItemType Directory -Force | Out-Null
     Start-Transcript -Path "$dir\provision.log" -Append | Out-Null
 
-    function Set-Reg($path, $name, $value, $type = 'DWord') {
-        if (-not (Test-Path $path)) { New-Item -Path $path -Force | Out-Null }
-        Set-ItemProperty -Path $path -Name $name -Value $value -Type $type
+    $user = $env:USERNAME
+    $server = (Get-CimInstance Win32_OperatingSystem).ProductType -ne 1
+
+    function Set-Reg([string]$Path, [string]$Name, $Value, [string]$Type = 'DWord') {
+        if (-not (Test-Path $Path)) { New-Item -Path $Path -Force | Out-Null }
+        New-ItemProperty -Path $Path -Name $Name -Value $Value -PropertyType $Type -Force | Out-Null
+    }
+
+    # Persistent console auto-logon on every boot (Lima's default logs on once only).
+    $pwFile = "$env:USERPROFILE\password.txt"
+    if (Test-Path $pwFile) {
+        $password = (Get-Content -Raw $pwFile).Trim()
+        $wl = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+        Set-Reg $wl AutoAdminLogon '1' String
+        Set-Reg $wl DefaultUserName $user String
+        Set-Reg $wl DefaultDomainName $env:COMPUTERNAME String
+        Set-Reg $wl DefaultPassword $password String
+        Remove-ItemProperty $wl -Name AutoLogonCount -ErrorAction Ignore
     }
 
     # Keep console Session 1 awake, unlocked, at 96 DPI (100% scaling), with no dialogs.
+    $policies = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+    Set-Reg $policies DisableCAD 1
+    Set-Reg $policies InactivityTimeoutSecs 0
+    Set-Reg $policies ConsentPromptBehaviorAdmin 0
+    Set-Reg $policies PromptOnSecureDesktop 0
     Set-Reg 'HKCU:\Control Panel\Desktop' LogPixels 96
     Set-Reg 'HKCU:\Control Panel\Desktop' Win8DpiScaling 1
+    Set-Reg 'HKCU:\Control Panel\Desktop' ScreenSaveActive '0' String
+    Set-Reg 'HKCU:\Control Panel\Desktop' ScreenSaverIsSecure '0' String
     Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Personalization' NoLockScreen 1
+    Set-Reg 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\System' DisableLockWorkstation 1
     Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' NoAutoUpdate 1
     Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' NoAutoRebootWithLoggedOnUsers 1
-    Set-Reg 'HKLM:\SOFTWARE\Microsoft\ServerManager' DoNotOpenServerManagerAtLogon 1
-    Set-Reg 'HKLM:\SOFTWARE\Microsoft\ServerManager' DoNotPopWACConsoleAtSMLaunch 1
+    Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' HideFirstRunExperience 1
+    New-Item -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Network\NewNetworkWindowOff' -Force | Out-Null
+    if ($server) {
+        Set-Reg 'HKLM:\SOFTWARE\Microsoft\ServerManager' DoNotOpenServerManagerAtLogon 1
+        Set-Reg 'HKLM:\SOFTWARE\Microsoft\ServerManager' DoNotPopWACConsoleAtSMLaunch 1
+        Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Reliability' ShutdownReasonOn 0
+        Get-ScheduledTask -TaskPath '\Microsoft\Windows\Server Manager\' -TaskName ServerManager -ErrorAction Ignore |
+            Disable-ScheduledTask | Out-Null
+        Get-Process ServerManager -ErrorAction Ignore | Stop-Process -Force
+    }
     powercfg /change monitor-timeout-ac 0 | Out-Null
     powercfg /change standby-timeout-ac 0 | Out-Null
+    powercfg /change hibernate-timeout-ac 0 | Out-Null
+    powercfg /hibernate off | Out-Null
+    powercfg /setacvalueindex SCHEME_CURRENT SUB_NONE CONSOLELOCK 0 | Out-Null
+    powercfg /setactive SCHEME_CURRENT | Out-Null
 
     # Ensure Windows Audio service starts automatically so WASAPI loopback is active.
     Set-Service -Name Audiosrv -StartupType Automatic -ErrorAction SilentlyContinue
     Start-Service -Name Audiosrv -ErrorAction SilentlyContinue
 
     # Install VirtIO GPU display driver if the virtio-win ISO is attached.
+    $osKey = if ($server) { '2k25' } else { 'w11' }
     $inf = Get-PSDrive -PSProvider FileSystem | ForEach-Object {
-        Join-Path $_.Root 'viogpudo\2k25\amd64\viogpudo.inf'
+        Join-Path $_.Root "viogpudo\$osKey\amd64\viogpudo.inf"
     } | Where-Object { Test-Path $_ } | Select-Object -First 1
-    if (-not $inf) {
-        $inf = Get-PSDrive -PSProvider FileSystem | ForEach-Object {
-            Join-Path $_.Root 'viogpudo\w11\amd64\viogpudo.inf'
-        } | Where-Object { Test-Path $_ } | Select-Object -First 1
-    }
     if ($inf) { pnputil /add-driver $inf /install | Out-Null }
+
+    # Set a fixed 1024x768 desktop at logon so 640x480 and 800x600 stages fit unclipped.
+    $resScript = Join-Path $dir 'resolution.ps1'
+    Set-Content -Path $resScript -Encoding ascii -Value @'
+    Add-Type @'
+    using System;
+    using System.Runtime.InteropServices;
+    public static class Display {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct DEVMODE {
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+            public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+            public int dmFields, dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;
+            public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+            public short dmLogPixels;
+            public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+            public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
+        }
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern bool EnumDisplaySettings(string device, int mode, ref DEVMODE dm);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int ChangeDisplaySettings(ref DEVMODE dm, int flags);
+        public static int Set(int w, int h) {
+            DEVMODE dm = new DEVMODE();
+            dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
+            if (!EnumDisplaySettings(null, -1, ref dm)) return -100;
+            if (dm.dmPelsWidth == w && dm.dmPelsHeight == h) return 0;
+            dm.dmPelsWidth = w; dm.dmPelsHeight = h; dm.dmFields = 0x80000 | 0x100000;
+            return ChangeDisplaySettings(ref dm, 1);
+        }
+    }
+    '@
+    [Display]::Set(1024, 768) | Out-Null
+    '@
+    $resAction = New-ScheduledTaskAction -Execute 'powershell.exe' `
+        -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$resScript`""
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
+    Register-ScheduledTask -TaskName 'Resolution' -TaskPath '\Director64VM\' `
+        -Action $resAction -Trigger $trigger -Principal $principal -Force | Out-Null
+    Start-ScheduledTask -TaskName 'Resolution' -TaskPath '\Director64VM\' -ErrorAction Ignore
 
     # Register an Interactive Session 1 Scheduled Task for the guest runner daemon.
     # SSH (`limactl shell`) runs in Session 0, where GUI/DirectDraw/GDI capture fails;
     # this daemon executes captures inside console Session 1 and listens on 127.0.0.1:18640.
-    $user = "$env:COMPUTERNAME\$env:USERNAME"
     $launcher = Join-Path $dir 'start-runner.ps1'
     Set-Content -Path $launcher -Encoding ascii -Value @"
     `$py = (Get-Command python -ErrorAction SilentlyContinue).Source
@@ -92,8 +165,6 @@ provision:
     "@
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' `
         -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$launcher`""
-    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
-    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
     Register-ScheduledTask -TaskName 'GuestRunner' -TaskPath '\Director64VM\' `
         -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
 

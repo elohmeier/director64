@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "source_sha256": "ebdb5a53bb2488e0f255ff7c91f6b7f3ae51064538773ef0a193ab1bdabc62d3",
+  "launcher": "SETUP/WINROOT/TERZIO/LOEWENZA/LOEWE_8.EXE",
+  "launcher_sha256": "c991dc78209bbd4bd3eccc07b63ac4fd913cf95ea7ce5eee4088ef2c657ace3e",
+  "cwd": "SETUP/WINROOT/TERZIO/LOEWENZA",
+  "optical_drive": {
+    "letter": "D",
+    "raw_image": false
+  }
+}

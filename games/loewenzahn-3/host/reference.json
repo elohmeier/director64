@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "source_sha256": "6ba4732f45f503b561f68bc681d4c76610a599b497bf367a98ebee0aff83350e",
+  "launcher": "SETUP/WIN95/LOEWE95.EXE",
+  "launcher_sha256": "004324c0c78f2b3ac5fe8a852f758ece8eefc0ff2a72de95dd96957d40bd03ab",
+  "cwd": "SETUP/WIN95",
+  "optical_drive": {
+    "letter": "D",
+    "raw_image": false
+  }
+}

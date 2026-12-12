@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "source_sha256": "00ae07ac7e3cfba27bcc76e76c62cec73b3ab33c614652b9786795c3b1b5a980",
+  "launcher": "SETUP/WINROOT/TERZIO/LOEWENZA/LZADVENT.EXE",
+  "launcher_sha256": "cee977d7a36d4d045f41e513b3eda1e98b6c3ab32f0e548503cd9625a363f4bf",
+  "cwd": "SETUP/WINROOT/TERZIO/LOEWENZA",
+  "optical_drive": {
+    "letter": "D",
+    "raw_image": false
+  }
+}
