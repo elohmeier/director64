@@ -58,12 +58,62 @@ typedef struct {
                       unsigned *width, unsigned *height);
 } wc_host_t;
 
+typedef struct {
+  uint32_t tex_id; // >0 for cached images/planes; 0 for transient uploads
+  const uint32_t *pixels;
+  unsigned width, height, stride;
+  unsigned source_width, source_height;
+  int source_x, source_y;
+  int dst_l, dst_t, dst_r, dst_b;
+  int clip_l, clip_t, clip_r, clip_b;
+  unsigned ink; // 0, 8, 9, 32, 36, 40, 41
+  unsigned opacity; // 0..100
+  uint32_t fore_rgb; // 0x00BBGGRR
+  uint32_t back_rgb; // 0x00BBGGRR
+  uint32_t ink36_key_rgb; // 0x00BBGGRR
+  uint32_t ink36_fore_rgb; // 0x00BBGGRR
+  unsigned depth;
+  bool d85;
+  bool force_opaque;
+  bool is_ink36;
+  bool colorize;
+  bool flip_h, flip_v;
+  bool has_quad;
+  float quad[8]; // TL, TR, BR, BL in stage coordinates
+} wc_gpu_bitmap_t;
+
+// Software cursor overlay descriptor for GPU presentation.
+// Pixel alpha encodes: 0 = transparent, 255 = opaque RGB, 128 = invert stage RGB.
+typedef struct {
+  bool active;
+  int x, y;
+  unsigned width, height;
+  uint64_t key;
+  uint32_t pixels[64 * 64];
+} wc_gpu_cursor_t;
+
+// Optional GPU compositor callbacks (OpenGL ES 3.0 on Android).
+// When unset (NULL callbacks), the compositor runs purely on CPU.
+typedef struct {
+  void *ctx;
+  bool (*begin_scene)(void *ctx, unsigned width, unsigned height);
+  void (*clear_rect)(void *ctx, int l, int t, int r, int b, uint32_t rgba);
+  bool (*draw_bitmap)(void *ctx, const wc_gpu_bitmap_t *cmd);
+  void (*upload_rect)(void *ctx, const uint32_t *stage_pixels, unsigned stage_w,
+                      int l, int t, int r, int b);
+  bool (*readback_rect)(void *ctx, uint32_t *stage_pixels, unsigned stage_w,
+                        int l, int t, int r, int b);
+  void (*evict_texture)(void *ctx, uint32_t tex_id);
+  void (*end_scene)(void *ctx);
+} wc_gpu_t;
+
 // A decoded image: linear RGBA8888 (r in the low byte), the ink's coverage
 // already applied to alpha.
 typedef struct {
   char name[40];
   unsigned ink, width, height, depth;
   unsigned stride; // pixels per row, zero for tightly packed images
+  uint32_t gpu_id; // nonzero unique key for GPU texture cache; 0 for transient images
   // A cropped plane keeps the original sampling space. Offsets locate the
   // stored pixels inside it; zero source dimensions mean an uncropped image.
   unsigned source_width, source_height;
@@ -169,6 +219,17 @@ typedef struct {
   int cursor_rect[4];
   bool cursor_rect_valid;
   bool pixels_synced;
+  int dirty_rect[4];
+  bool dirty_rect_valid;
+  // Optional GPU compositor backend (OpenGL ES 3.0 on Android).
+  wc_gpu_t gpu;
+  uint32_t next_gpu_id;
+  bool gpu_scene_open;
+  bool gpu_has_scene;
+  bool cpu_scene_valid;
+  bool gpu_cpu_dirty;
+  int gpu_cpu_rect[4];
+  wc_gpu_cursor_t gpu_cursor;
   uint32_t background;
   // What else the composite shows that the stage revision does not track:
   // the host's decoded video frames, a D5 alert or source dialog.
@@ -211,6 +272,9 @@ static inline void wc_init(wc_t *c, wc_host_t host, size_t image_budget) {
   wc_init_stage(c, host, image_budget, WC_WIDTH, WC_HEIGHT);
 }
 void wc_release(wc_t *);
+void wc_set_gpu(wc_t *, wc_gpu_t);
+bool wc_gpu_rendered(const wc_t *);
+bool wc_dirty_rect(const wc_t *, int rect[4]);
 // Keep immutable decoded assets; bypass scene/derived-plane reuse for an
 // independent rendering comparison without changing playback or trails.
 void wc_cache_enabled(wc_t *, bool enabled);

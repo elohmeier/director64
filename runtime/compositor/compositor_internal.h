@@ -87,6 +87,8 @@ bool wc_film_leaf_safe(void *context, dg_runtime_t *d,
 // Software cursor decoding and compositing (compositor_cursor.c).
 void wc_draw_cursor(wc_t *c, dg_runtime_t *d, dg_cursor_t cursor,
                     int pointer_x, int pointer_y);
+void wc_gpu_cursor_build(wc_t *c, dg_runtime_t *d, dg_cursor_t cursor,
+                         int pointer_x, int pointer_y, wc_gpu_cursor_t *out);
 
 // Text, rich-text, text-box chrome, selection, and native button rendering
 // (compositor_text.c).

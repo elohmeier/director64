@@ -11,6 +11,9 @@
 #include "packs.h"
 #include "video.h"
 #include "web_runtime.h"
+#if defined(DIRECTOR64_ANDROID_GL) && DIRECTOR64_ANDROID_GL
+#include "gl_renderer.h"
+#endif
 #include <android/asset_manager_jni.h>
 #include <android/log.h>
 #include <android/trace.h>
@@ -152,6 +155,9 @@ static _Atomic float volume = 1.0f;
 // The game thread's own.
 static pack_t images = {.fd = -1}, sounds = {.fd = -1}, streams = {.fd = -1},
               data = {.fd = -1}, videos = {.fd = -1};
+#if defined(DIRECTOR64_ANDROID_GL) && DIRECTOR64_ANDROID_GL
+static d64_gl_t *gl_ctx;
+#endif
 static bool using_pads;
 static unsigned entry_sprite, entry_token, next_entry_token;
 // The open entry types into a key field (Mucklas' name) as keys.
@@ -437,6 +443,28 @@ static bool load(char *error, size_t cap) {
   return true;
 }
 
+#if defined(DIRECTOR64_ANDROID_GL) && DIRECTOR64_ANDROID_GL
+static void gl_sync_surface(void) {
+  if (!gl_ctx)
+    return;
+  pthread_mutex_lock(&state);
+  ANativeWindow *target = window;
+  unsigned generation = surface_generation;
+  if (target)
+    ANativeWindow_acquire(target);
+  pthread_mutex_unlock(&state);
+  if (!target) {
+    d64_gl_detach(gl_ctx);
+    return;
+  }
+  bool ok = d64_gl_prepare(gl_ctx, target, generation,
+                           (unsigned)stage_w(), (unsigned)stage_h());
+  ANativeWindow_release(target);
+  if (!ok)
+    d64_gl_detach(gl_ctx);
+}
+#endif
+
 static bool present(const uint32_t *pixels) {
   // A surface can stall in the compositor. Never hold the UI state lock
   // while waiting for Android's producer/consumer buffers.
@@ -449,6 +477,27 @@ static bool present(const uint32_t *pixels) {
   if (!target)
     return false;
   int width = stage_w(), height = stage_h();
+#if defined(DIRECTOR64_ANDROID_GL) && DIRECTOR64_ANDROID_GL
+  if (gl_ctx &&
+      d64_gl_prepare(gl_ctx, target, generation, (unsigned)width, (unsigned)height)) {
+    int dirty[4];
+    const int *dirty_ptr = d64_dirty_rect(dirty) ? dirty : NULL;
+    bool posted = d64_gl_present(gl_ctx, d64_gpu_rendered(), pixels, dirty_ptr,
+                                 d64_gpu_cursor());
+    pthread_mutex_lock(&state);
+    posted = posted && window == target && surface_generation == generation;
+    if (posted)
+      displayed_generation = generation;
+    pthread_mutex_unlock(&state);
+    ANativeWindow_release(target);
+    return posted;
+  }
+  if (d64_gpu_rendered()) {
+    // Surface/EGL failed after a GPU-only render; retry once on CPU path.
+    ANativeWindow_release(target);
+    return false;
+  }
+#endif
   static unsigned configured;
   if (configured != generation) {
     if (ANativeWindow_setBuffersGeometry(target, width, height,
@@ -749,6 +798,11 @@ static void *game(void *arg) {
     stopped(1, failure);
     goto done;
   }
+#if defined(DIRECTOR64_ANDROID_GL) && DIRECTOR64_ANDROID_GL
+  gl_ctx = d64_gl_create((size_t)WEB_IMAGE_BUDGET);
+  if (gl_ctx)
+    d64_set_gpu(d64_gl_gpu(gl_ctx));
+#endif
   if (save_migrated) { host_save_commit(NULL, true); save_migrated = false; }
   double last = now(), phase = 0, dropped = 0, window_start = last;
   double service_cost = 0, render_cost = 0, present_cost = 0;
@@ -775,6 +829,14 @@ static void *game(void *arg) {
       }
       if (fresh_surface || cursor_dirty)
         break;
+#if defined(DIRECTOR64_ANDROID_GL) && DIRECTOR64_ANDROID_GL
+      if (!window && d64_gl_ready(gl_ctx)) {
+        pthread_mutex_unlock(&state);
+        d64_gl_detach(gl_ctx);
+        pthread_mutex_lock(&state);
+        continue;
+      }
+#endif
       if(redraw && window) {
         struct timespec retry;
         clock_gettime(CLOCK_REALTIME,&retry);
@@ -832,6 +894,9 @@ static void *game(void *arg) {
     audio_poll();
     if (hold_now) {
       if (redraw || cursor_redraw) {
+#if defined(DIRECTOR64_ANDROID_GL) && DIRECTOR64_ANDROID_GL
+        gl_sync_surface();
+#endif
         d64_render(0, 0, 0);
         post_cursor_frame(env,d64_pixels(),false,HOST_CURSOR_HIDDEN,&redraw);
 #ifdef DIRECTOR64_ANDROID_VALIDATION
@@ -954,6 +1019,9 @@ static void *game(void *arg) {
     bool show_cursor = inside && host_cursor_software(&cursor_policy);
     pthread_mutex_unlock(&state);
     ATrace_beginSection("d64 render");
+#if defined(DIRECTOR64_ANDROID_GL) && DIRECTOR64_ANDROID_GL
+    gl_sync_surface();
+#endif
     uint32_t *pixels = d64_render(px, py, show_cursor);
     ATrace_endSection();
     render_cost += now() - render_start;
@@ -1020,6 +1088,11 @@ done:
   // Dispose runtime objects before their host services and mapped asset packs.
   // A non-finishing Activity recreation reuses this native library/process.
   d64_shutdown();
+#if defined(DIRECTOR64_ANDROID_GL) && DIRECTOR64_ANDROID_GL
+  d64_set_gpu((wc_gpu_t){0});
+  d64_gl_destroy(gl_ctx);
+  gl_ctx = NULL;
+#endif
   video_close_all();
   audio_shutdown();
   pack_t *packs[] = {&images, &sounds, &streams, &data, &videos};

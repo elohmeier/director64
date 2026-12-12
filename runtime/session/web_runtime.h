@@ -68,6 +68,10 @@ typedef struct {
 } web_host_t;
 
 void web_runtime_host(web_host_t);
+void d64_set_gpu(wc_gpu_t);
+bool d64_gpu_rendered(void);
+bool d64_dirty_rect(int rect[4]);
+const wc_gpu_cursor_t *d64_gpu_cursor(void);
 // Release the running engine and package while host services/assets are alive.
 // Idempotent; a new host and package can then be installed in the same process.
 void d64_shutdown(void);

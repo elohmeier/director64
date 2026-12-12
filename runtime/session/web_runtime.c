@@ -44,6 +44,7 @@ static input_state_t pointer;
 static input_sample_t pad;
 static uint32_t pad_arrow_owned[4];
 static wc_t compositor;
+static wc_gpu_t gpu_backend;
 static web_host_t host;
 static bool booted;
 static bool probe_render;
@@ -631,6 +632,8 @@ EMSCRIPTEN_KEEPALIVE int d64_boot(unsigned random_seed) {
                             .rich_layout = modern ? rich_layout : NULL,
                             .video_frame = video_frame},
                 (size_t)WEB_IMAGE_BUDGET, profile.stage_width, profile.stage_height);
+  if (gpu_backend.begin_scene)
+    wc_set_gpu(&compositor, gpu_backend);
   dg_platform_t platform = {
       .nth_file = game_nth_file, .directory = game_directory, .long_date = game_long_date,
 #ifdef GAME_SAVE_PATHS
@@ -961,6 +964,13 @@ EMSCRIPTEN_KEEPALIVE int d64_user_reply(unsigned id,const char *name,const uint8
 EMSCRIPTEN_KEEPALIVE int d64_user_cancel(unsigned id) {return dg_user_cancel(id);}
 EMSCRIPTEN_KEEPALIVE int d64_user_complete(unsigned id,int success) {return dg_user_complete(id,success!=0);}
 EMSCRIPTEN_KEEPALIVE uint32_t *d64_pixels(void) { return compositor.pixels; }
+void d64_set_gpu(wc_gpu_t gpu) {
+  gpu_backend = gpu;
+  wc_set_gpu(&compositor, gpu);
+}
+bool d64_gpu_rendered(void) { return wc_gpu_rendered(&compositor); }
+bool d64_dirty_rect(int rect[4]) { return wc_dirty_rect(&compositor, rect); }
+const wc_gpu_cursor_t *d64_gpu_cursor(void) { return &compositor.gpu_cursor; }
 // The stage the page presents: 640x480, or the authored 800x600 (ink.h).
 EMSCRIPTEN_KEEPALIVE unsigned d64_stage_width(void) { return stage_width(); }
 EMSCRIPTEN_KEEPALIVE unsigned d64_stage_height(void) { return stage_height(); }

@@ -178,6 +178,58 @@ void wc_draw_cursor(wc_t *c, dg_runtime_t *d, dg_cursor_t cursor,
     }
 }
 
+void wc_gpu_cursor_build(wc_t *c, dg_runtime_t *d, dg_cursor_t cursor,
+                         int pointer_x, int pointer_y, wc_gpu_cursor_t *out) {
+  out->active = false;
+  if (!cursor.image && cursor.resource == 200)
+    return;
+  if (!cursor.image && cursor.resource >= 0 && cursor.resource < 32 &&
+      (d->profile.source_cursor_mask & (UINT32_C(1) << (unsigned)cursor.resource))) {
+    const wc_resource_cursor_t *source =
+        wc_source_cursor(c, d->values, (unsigned)cursor.resource);
+    if (!source || source->width > 64 || source->height > 64)
+      return;
+    out->active = true;
+    out->x = pointer_x - (int)source->hot_x;
+    out->y = pointer_y - (int)source->hot_y;
+    out->width = source->width;
+    out->height = source->height;
+    uint64_t key = UINT64_C(0x100000000) | (uint64_t)wc_resource_cursor_hash(source);
+    if (out->key != key) {
+      out->key = key;
+      for (unsigned i = 0; i < source->width * source->height; i++) {
+        uint8_t m = source->pixels[i];
+        out->pixels[i] = m == 0 ? 0xff000000u
+                         : m == 1 ? 0xffffffffu
+                         : m == 3 ? 0x80000000u
+                                  : 0u;
+      }
+    }
+    return;
+  }
+  const dg_cursor_bitmap_t *bitmap = cursor_bitmap(c, d, cursor);
+  if (!bitmap)
+    return;
+  out->active = true;
+  out->x = pointer_x - bitmap->hot_x;
+  out->y = pointer_y - bitmap->hot_y;
+  out->width = DG_CURSOR_SIZE;
+  out->height = DG_CURSOR_SIZE;
+  uint16_t raw[256];
+  dg_cursor_pixels(bitmap, raw);
+  uint64_t key = UINT64_C(14695981039346656037);
+  for (unsigned i = 0; i < 256; i++) {
+    key ^= raw[i];
+    key *= UINT64_C(1099511628211);
+  }
+  if (!key) key = 1;
+  if (out->key != key) {
+    out->key = key;
+    for (unsigned i = 0; i < 256; i++)
+      out->pixels[i] = (raw[i] & 1u) ? from5551(raw[i]) : 0u;
+  }
+}
+
 
 // ---- The probe state's cursor (platforms/native/image.c) ----
 

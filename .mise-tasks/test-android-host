@@ -28,6 +28,14 @@ jdk=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")
     -I"$jdk/include" -I"$jdk/include/linux" -Itests/native/android_stubs \
     -Iruntime/director -Iruntime/flash -Iruntime/lingo -Iruntime/storage -Iruntime/interaction -Iruntime/compositor -Iruntime/session \
     -include "$out/jni/org_director64_tv_Native.h" -fsyntax-only platforms/android/jni/main.c
+"${CC:-cc}" -std=c17 -D_POSIX_C_SOURCE=200809L -DDIRECTOR64_ANDROID_GL=1 -Wall -Wextra -Werror -pedantic \
+    -I"$jdk/include" -I"$jdk/include/linux" -Itests/native/android_stubs -Iplatforms/android/jni \
+    -Iruntime/director -Iruntime/flash -Iruntime/lingo -Iruntime/storage -Iruntime/interaction -Iruntime/compositor -Iruntime/session \
+    -include "$out/jni/org_director64_tv_Native.h" -fsyntax-only platforms/android/jni/main.c
+"${CC:-cc}" -std=c17 -Wall -Wextra -Werror -pedantic \
+    -Itests/native/android_stubs -Iplatforms/android/jni \
+    -Iruntime/director -Iruntime/flash -Iruntime/lingo -Iruntime/storage -Iruntime/interaction -Iruntime/compositor -Iruntime/session \
+    -fsyntax-only platforms/android/jni/gl_renderer.c
 
 "${CC:-cc}" -std=c17 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -pedantic \
     -I"$jdk/include" -I"$jdk/include/linux" -Itests/native/android_stubs \

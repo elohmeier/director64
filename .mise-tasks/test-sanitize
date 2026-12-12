@@ -46,3 +46,6 @@ done
 "$cc" "${flags[@]}" "${profile[@]}" -DDIRECTOR64_SAVE_SLOT_BYTES=16777216 \
     tests/native/test_cast_images.c build/sanitize/libdirector64.a -lm -o build/sanitize/cast_images
 build/sanitize/cast_images
+"$cc" "${flags[@]}" "${profile[@]}" -Itests/native/android_stubs -Iplatforms/android/jni \
+    tests/native/test_android_gl.c build/sanitize/libdirector64.a -lm -o build/sanitize/android_gl
+build/sanitize/android_gl

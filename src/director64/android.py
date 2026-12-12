@@ -45,13 +45,14 @@ TARGET_SDK = 34
 IMAGE_BUDGET = 96 * 1024 * 1024
 HOST_SOURCES = (
     "platforms/android/jni/main.c",
+    "platforms/android/jni/gl_renderer.c",
     "platforms/android/jni/packs.c",
     "platforms/android/jni/json.c",
     "platforms/android/jni/mixer.c",
     "platforms/android/jni/decode.c",
     "platforms/android/jni/video.c",
 )
-LIBS = ("-landroid", "-llog", "-lz", "-laaudio", "-lmediandk", "-lm")
+LIBS = ("-landroid", "-lEGL", "-lGLESv3", "-llog", "-lz", "-laaudio", "-lmediandk", "-lm")
 KEYSTORE = (
     Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "director64/android.keystore"
 )
@@ -110,6 +111,7 @@ def makefile(game: GameSpec, output: Path, abis: list[str], *, validation: bool 
     flags = runtime_build.runtime_flags(game, output) + [
         "-O3",
         "-flto=thin",
+        "-DDIRECTOR64_ANDROID_GL=1",
         "-Iplatforms/android/jni",
         f"-DWEB_IMAGE_BUDGET={IMAGE_BUDGET}u",
         "-fPIC",

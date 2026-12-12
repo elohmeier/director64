@@ -171,16 +171,19 @@ sampled interval. simpleperf and llvm-symbolizer are copied from the toolchain
 image under `build/tools/android-profiling/` on first use. Emulator profiles rank
 hot paths; only the TV measures its own frame cost.
 
-Large bitmap draws split their rows across cores with OpenMP (`-fopenmp`,
-statically linked); the workers sleep between draws (`KMP_BLOCKTIME=0`).
-The web build stays single-threaded. `mise run test-native` repeats the
-compositor pixel contracts with four threads.
+Stage compositing and presentation run on OpenGL ES 3.0 (`jni/gl_renderer.c`)
+with VRAM texture caching, hardware scaling, and automatic CPU fallback; CPU
+fallback and offscreen plane draws split large bitmaps across cores with OpenMP
+(`-fopenmp`, statically linked, `KMP_BLOCKTIME=2`). The web build stays
+single-threaded. `mise run test-native` repeats the compositor pixel contracts
+with four threads.
 
 ## Source layout
 
 | Piece | Responsibility |
 | --- | --- |
 | `jni/main.c` | JNI bridge and game thread: clock, holds, pads and mouse, text entry, saves, presentation |
+| `jni/gl_renderer.c` | OpenGL ES 3.0 scene compositor, VRAM texture cache, GPU cursor overlay and EGL presenter |
 | `jni/packs.c`, `jni/json.c` | Asset packs mapped from the APK |
 | `jni/mixer.c`, `jni/decode.c` | Sound through AAudio; Opus and MP3 via MediaCodec |
 | `jni/video.c` | Video via MediaCodec |

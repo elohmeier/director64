@@ -134,10 +134,18 @@ static uint64_t plane_key_hash(const void *key, size_t bytes) {
   return h;
 }
 
+static uint32_t alloc_gpu_id(wc_t *c) {
+  uint32_t id = ++c->next_gpu_id;
+  if (!id) id = ++c->next_gpu_id;
+  return id;
+}
+
 void wc_evict_image(wc_t *c, wc_image_t *image) {
   unsigned slot = (unsigned)(image - c->images);
   if (slot < WC_IMAGE_SLOTS && image->pixels)
     image_hash_remove(c, slot);
+  if (image->gpu_id && c->gpu.evict_texture)
+    c->gpu.evict_texture(c->gpu.ctx, image->gpu_id);
   c->image_bytes -= image->bytes;
   free(image->pixels);
   memset(image, 0, sizeof(*image));
@@ -151,6 +159,8 @@ void wc_plane_evict(wc_t *c, wc_cached_plane_t *plane) {
   if (!*link)
     return;
   *link = plane->next;
+  if (plane->image.gpu_id && c->gpu.evict_texture)
+    c->gpu.evict_texture(c->gpu.ctx, plane->image.gpu_id);
   c->image_bytes -= plane->image.bytes;
   free(plane->image.pixels);
   free(plane);
@@ -205,6 +215,7 @@ const wc_image_t *wc_plane_keep(wc_t *c, unsigned kind, const void *key,
       .key_bytes = bytes, .kind = kind};
   p->image.last = c->serial;
   p->image.bytes = total;
+  p->image.gpu_id = alloc_gpu_id(c);
   memcpy(p->key, key, bytes);
   c->planes = p;
   c->image_bytes += total;
@@ -488,6 +499,7 @@ const wc_image_t *wc_image(wc_t *c, lv_runtime_t *values, const char *asset,
   image->follow_alpha = follow;
   image->pixels = pixels;
   image->bytes = bytes;
+  image->gpu_id = alloc_gpu_id(c);
   image->last = c->serial;
   image->reg_x = reg_x;
   image->reg_y = reg_y;

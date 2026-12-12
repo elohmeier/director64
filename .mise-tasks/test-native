@@ -130,6 +130,9 @@ compile_standalone android_validation_audio -DDIRECTOR64_DIRECTOR_VERSION=5 \
 compile_standalone android_audio_output -DDIRECTOR64_DIRECTOR_VERSION=5 \
     -Itests/native/android_stubs -ffunction-sections -fdata-sections -Wl,--gc-sections \
     -pthread tests/native/test_android_audio_output.c
+compile android_gl -DDIRECTOR64_NATIVE_STAGE=1 -DDIRECTOR64_DIRECTOR_VERSION=10 \
+    -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 \
+    -Itests/native/android_stubs -Iplatforms/android/jni tests/native/test_android_gl.c
 for profile in d5 d10 d85; do
     options=(-DDIRECTOR64_NATIVE_STAGE=1)
     if [ "$profile" = d5 ]; then
