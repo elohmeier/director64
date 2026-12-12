@@ -640,7 +640,7 @@ static bool load_scene(loader_t *l, dg_movie_t *movie, unsigned movies) {
     for (unsigned f = 0; ff && f < film_frames; f++) {
       ff[f].count = u16(r);
       if (ff[f].count >= DG_SPRITES) return fail(r, "too many runtime film layers");
-      if (!need(r, (size_t)ff[f].count * (92u + (DG_EXTENDED ? 1u : 0u)))) return false;
+      if (!need(r, (size_t)ff[f].count * (92u + (dg_p_extended(prof) ? 1u : 0u)))) return false;
       dg_film_layer_t *layers = ff[f].count ? allocate(l, ff[f].count, sizeof(*layers)) : NULL;
       ff[f].layers = layers;
       for (unsigned k = 0; layers && k < ff[f].count; k++) {
