@@ -1,3 +1,31 @@
+// Director 5 extensions: media clock, packed casts, waits, and input.
+#include "director_internal.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static inline bool eq(const char *a, const char *b) { return dg_eq(a, b); }
+static inline void error(dg_runtime_t *d, const char *op, const char *name) {
+  dg_error(d, op, name);
+}
+static inline void script_error(dg_runtime_t *d, const char *op, const char *name) {
+  dg_script_error(d, op, name);
+}
+static inline dg_sprite_t *sprite(dg_runtime_t *d, lv_t owner) {
+  return dg_sprite(d, owner);
+}
+static inline const char *basename_(const char *path) { return dg_basename(path); }
+static inline unsigned frame_number(dg_runtime_t *d, lv_t value) {
+  return dg_frame_number(d, value);
+}
+static inline unsigned member_cast(dg_runtime_t *d, uint32_t id) {
+  return dg_member_cast(d, id);
+}
+static inline void play_member(dg_runtime_t *d, unsigned ch, const dg_member_t *m) {
+  dg_play_member(d, ch, m);
+}
+
 // Director 5 services used by Löwenzahn. Score records remain versioned;
 // Lingo's default video time scale is 60 ticks per second. Converted media and
 // the host's decoder use 600 units per second internally; convert at the API.
@@ -5,7 +33,7 @@ static unsigned d5_number(dg_runtime_t *d, uint32_t id) {
   unsigned cast = member_cast(d, id);
   return (cast > 1 ? (cast - 1) << 17 : 0) | (id & 65535);
 }
-static void d5_media_init(dg_runtime_t *d, dg_sprite_t *s) {
+void d5_media_init(dg_runtime_t *d, dg_sprite_t *s) {
   if (s->media_member == s->value.member)
     return;
   const dg_member_t *m = dg_member(d, s->value.member);
@@ -18,7 +46,7 @@ static void d5_media_init(dg_runtime_t *d, dg_sprite_t *s) {
   s->video_serial++;
   s->video_rate = m && m->type == 10 && !(m->video_flags & 256) ? 1 : 0;
 }
-static bool d5_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
+bool d5_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
   unsigned ln = lv_name_id(d->values, name);
   lv_runtime_t *r = d->values;
   if (lv_type(owner) == LV_VOID) {
@@ -98,7 +126,7 @@ static bool d5_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
   }
   return false;
 }
-static bool d5_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value) {
+bool d5_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value) {
   unsigned ln = lv_name_id(d->values, name);
   lv_runtime_t *r = d->values;
   if (lv_type(owner) == LV_WINDOW) {
@@ -197,7 +225,7 @@ static const dg_member_t *d5_external_sound(dg_runtime_t *d, const char *filenam
   }
   return NULL;
 }
-static bool d5_call(dg_runtime_t *d, const char *name, unsigned argc,
+bool d5_call(dg_runtime_t *d, const char *name, unsigned argc,
                     const lv_t *a, lv_t *out) {
   unsigned ln = lv_name_id(d->values, name);
   lv_runtime_t *r = d->values;
@@ -372,7 +400,7 @@ static bool d5_call(dg_runtime_t *d, const char *name, unsigned argc,
   }
   return false;
 }
-static bool d5_input(dg_runtime_t *d) {
+bool d5_input(dg_runtime_t *d) {
   if (!d->input_event)
     return false;
   if (!d->pass_event) {
@@ -424,7 +452,7 @@ static bool d5_input(dg_runtime_t *d) {
   d->input_event = 0;
   return false;
 }
-static void d5_score_sounds(dg_runtime_t *d) {
+void d5_score_sounds(dg_runtime_t *d) {
   for (unsigned ch = 0; ch < 2; ch++) {
     if (d->sound_puppet[ch])
       continue;
@@ -448,7 +476,7 @@ static void d5_score_sounds(dg_runtime_t *d) {
     play_member(d, ch, m);
   }
 }
-static void d5_media_tick(dg_runtime_t *d) {
+void d5_media_tick(dg_runtime_t *d) {
   for (unsigned i = 1; i < DG_SPRITES; i++) {
     dg_sprite_t *s = &d->sprites[i];
     const dg_member_t *m = dg_member(d, s->value.member);
@@ -482,7 +510,7 @@ static void d5_media_tick(dg_runtime_t *d) {
   d5_score_sounds(d);
 }
 
-static bool d5_waiting(dg_runtime_t *d) {
+bool d5_waiting(dg_runtime_t *d) {
   unsigned wait = d->score_wait;
   if (!wait || d->puppet_tempo)
     return false;

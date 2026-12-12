@@ -56,6 +56,7 @@ static inline unsigned dg_utf8_next(const char **text) {
 
 // Core Director helpers implemented in director.c.
 void dg_error(dg_runtime_t *d, const char *operation, const char *name);
+void dg_script_error(dg_runtime_t *d, const char *operation, const char *name);
 dg_sprite_t *dg_sprite(dg_runtime_t *d, lv_t owner);
 bool dg_member_looping(dg_runtime_t *d, const dg_member_t *m);
 unsigned dg_member_cast(dg_runtime_t *d, uint32_t id);
@@ -65,8 +66,13 @@ void dg_sprite_rect(dg_runtime_t *d, const dg_sprite_t *s, int *left, int *top,
 const char *dg_basename(const char *path);
 unsigned dg_frame_number(dg_runtime_t *d, lv_t value);
 dg_runtime_t *dg_sound_host(dg_runtime_t *d);
+void dg_play_member(dg_runtime_t *d, unsigned channel, const dg_member_t *m);
 bool dg_sprite_event(dg_runtime_t *d, const char *event, unsigned channel,
                      unsigned mask);
+unsigned dg_style_advance(const dg_text_style_t *style, unsigned cp);
+lv_t dg_behavior_property(dg_runtime_t *d, unsigned channel, const char *name);
+void dg_film_stop_action(const dg_member_t *m, dg_sprite_t *s);
+void dg_set_member(dg_sprite_t *s, uint32_t id);
 
 // Text fields, text boxes, rich-text formats, and native buttons (text_fields.c).
 int dg_field(dg_runtime_t *d, uint32_t member);
@@ -112,9 +118,62 @@ void window_pointer(dg_runtime_t *d, int *x, int *y, bool *down);
 bool window_key(dg_runtime_t *d, unsigned code, unsigned character, bool down);
 bool window_update(dg_runtime_t *d, unsigned budget);
 
-// D10/D8.5 helpers used by linked_windows.c.
+// Director 5 extensions (d5.c).
+void d5_media_init(dg_runtime_t *d, dg_sprite_t *s);
+bool d5_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out);
+bool d5_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value);
+bool d5_call(dg_runtime_t *d, const char *name, unsigned argc,
+             const lv_t *a, lv_t *out);
+bool d5_input(dg_runtime_t *d);
+void d5_score_sounds(dg_runtime_t *d);
+void d5_media_tick(dg_runtime_t *d);
+bool d5_waiting(dg_runtime_t *d);
+
+// Director 6 extensions, SWA audio, and transitions (d6.c).
+void d6_erase_field(dg_runtime_t *d, uint32_t id);
+const char *d6_text(dg_runtime_t *d, const dg_member_t *m);
+bool d6_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out);
+bool d6_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value);
+bool d6_save_cast(dg_runtime_t *d, const dg_cast_t *cast);
+void d6_restore_cast_file(dg_runtime_t *d, const dg_cast_t *cast,
+                          const char *filename);
+void d6_restore_casts(dg_runtime_t *d);
+bool d6_call(dg_runtime_t *d, const char *name, unsigned argc,
+             const lv_t *a, lv_t *out);
+bool swa_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out);
+bool swa_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value);
+bool swa_call(dg_runtime_t *d, const char *name, unsigned argc,
+              const lv_t *args, lv_t *out);
+bool queue_transition(dg_runtime_t *d, unsigned type, unsigned milliseconds,
+                      unsigned chunk, unsigned area);
+bool puppet_transition(dg_runtime_t *d, unsigned argc, const lv_t *args);
+bool begin_transition(dg_runtime_t *d);
+bool transition_waiting(dg_runtime_t *d);
+
+// Director 8.5 / 10 extensions (d10.c).
+const char *d10_path_base(const char *path);
+const dg_movie_t *d10_cast_target(dg_runtime_t *d, const char *cast_name);
+uint32_t d10_swap_member(dg_runtime_t *d, uint32_t id);
+const dg_cast_t *d10_castlib(dg_runtime_t *d, int32_t id);
+int32_t d10_castlib_id(dg_runtime_t *d, const char *name);
+const char *d10_cast_store(dg_runtime_t *d, uint32_t file);
 void d10_window_share(dg_runtime_t *d);
 bool d10_stage_uses(const dg_runtime_t *d, const dg_movie_t *m);
+bool d10_window_only(const dg_runtime_t *d, const dg_movie_t *m);
+int d10_window_member(dg_runtime_t *d, const char *cast_name,
+                      lv_t value, uint32_t *id);
+bool d10_timeouts(dg_runtime_t *d);
+bool d10_flash_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out);
+bool d10_flash_property_get(lv_runtime_t *r, lv_t object,
+                            const char *name, lv_t *out);
+void d10_flash_property_changed(lv_runtime_t *r, lv_t object, const char *name);
+void d10_video_tick(dg_runtime_t *d);
+bool d85_idle_timeout(dg_runtime_t *d);
+void d85_sound_service(dg_runtime_t *d);
+bool d10_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out);
+bool d10_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value);
+bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
+              const lv_t *a, lv_t *out);
 
 // Owned Imaging Lingo surfaces implemented in imaging.c.
 typedef struct dg_image_entry {

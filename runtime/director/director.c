@@ -13,12 +13,6 @@
 #include "film_render.h"
 
 static void apply(dg_sprite_t *, const dg_spec_t *, unsigned);
-static const dg_movie_t *d10_cast_target(dg_runtime_t *, const char *);
-static int d10_window_member(dg_runtime_t *, const char *, lv_t, uint32_t *);
-static const char *d10_cast_store(dg_runtime_t *, uint32_t);
-static const dg_cast_t *d10_castlib(dg_runtime_t *, int32_t);
-static int32_t d10_castlib_id(dg_runtime_t *, const char *);
-static lv_t behavior_property(dg_runtime_t *, unsigned, const char *);
 static inline int field(dg_runtime_t *d, uint32_t member) { return dg_field(d, member); }
 static inline const char *basename_(const char *path) { return dg_basename(path); }
 static inline lv_t reference(lv_runtime_t *r, const char *kind, lv_t value, lv_t lib) {
@@ -31,6 +25,12 @@ static inline void sprite_rect(dg_runtime_t *d, const dg_sprite_t *s, int *l,
 static inline bool sprite_event(dg_runtime_t *d, const char *event,
                                 unsigned channel, unsigned mask) {
   return dg_sprite_event(d, event, channel, mask);
+}
+static inline unsigned frame_number(dg_runtime_t *d, lv_t value) {
+  return dg_frame_number(d, value);
+}
+static inline lv_t behavior_property(dg_runtime_t *d, unsigned channel, const char *name) {
+  return dg_behavior_property(d, channel, name);
 }
 
 _Static_assert(DG_FIELD_COLOR_ROOT + DG_FIELDS <= LV_ROOTS,
@@ -85,13 +85,16 @@ const char *dg_film_asset(const dg_member_t *m, const dg_sprite_t *s) {
   if (!m || !m->film_count || !m->film_assets) return NULL;
   return m->film_assets[dg_film_storage_pose(m,s)];
 }
-static void film_stop_action(const dg_member_t *m, dg_sprite_t *s) {
+void dg_film_stop_action(const dg_member_t *m, dg_sprite_t *s) {
   if (!m) return;
   for (unsigned i = 0; i < m->flash_stop_count; i++)
     if (m->flash_stops[i] == dg_film_pose(m, s) + 1)
       s->film_paused = true;
 }
-static void set_member(dg_sprite_t *s, uint32_t id) {
+static inline void film_stop_action(const dg_member_t *m, dg_sprite_t *s) {
+  dg_film_stop_action(m, s);
+}
+void dg_set_member(dg_sprite_t *s, uint32_t id) {
   if (s->value.member != id) {
     s->film_frame = 0;
     s->film_paused = false;
@@ -100,6 +103,9 @@ static void set_member(dg_sprite_t *s, uint32_t id) {
     s->flash_settings = 0;
   }
   s->value.member = id;
+}
+static inline void set_member(dg_sprite_t *s, uint32_t id) {
+  dg_set_member(s, id);
 }
 
 static inline bool eq(const char *a, const char *b) { return dg_eq(a, b); }
@@ -114,7 +120,7 @@ const dg_flash_field_t *dg_flash_field_find(const dg_member_t *m,
 }
 // A measured advance where the table covers the codepoint; half an em per
 // character is the recorded metrics fallback everywhere else.
-static unsigned dg_style_advance(const dg_text_style_t *style, unsigned cp) {
+unsigned dg_style_advance(const dg_text_style_t *style, unsigned cp) {
   if (style && style->advances && cp >= 32 && cp - 32 < style->advance_count &&
       style->advances[cp - 32])
     return style->advances[cp - 32];
@@ -178,11 +184,15 @@ static inline void error(dg_runtime_t *d, const char *operation, const char *nam
   dg_error(d, operation, name);
 }
 // Failures the original raises as a script alert before playing on.
-static void script_error(dg_runtime_t *d, const char *operation,
-                         const char *name) {
+void dg_script_error(dg_runtime_t *d, const char *operation,
+                     const char *name) {
   char text[100];
   snprintf(text, sizeof(text), "%.40s: %.56s", operation, name);
   lv_script_fail(d->values, text);
+}
+static inline void script_error(dg_runtime_t *d, const char *operation,
+                                const char *name) {
+  dg_script_error(d, operation, name);
 }
 static bool recover_script_error(dg_runtime_t *d) {
   lv_runtime_t *r = d->values;
@@ -314,8 +324,8 @@ dg_runtime_t *dg_sound_host(dg_runtime_t *d) {
   return d;
 }
 static inline dg_runtime_t *sound_host(dg_runtime_t *d) { return dg_sound_host(d); }
-static void play_member(dg_runtime_t *d, unsigned channel,
-                        const dg_member_t *m) {
+void dg_play_member(dg_runtime_t *d, unsigned channel,
+                    const dg_member_t *m) {
   d->sound_paused[channel] = false;
   if (!d->platform.sound)
     return;
@@ -334,6 +344,10 @@ static void play_member(dg_runtime_t *d, unsigned channel,
     return;
   }
   d->platform.sound(d->context, channel, m);
+}
+static inline void play_member(dg_runtime_t *d, unsigned channel,
+                               const dg_member_t *m) {
+  dg_play_member(d, channel, m);
 }
 static void d10_score_sounds(dg_runtime_t *d) {
   for (unsigned ch = 0; ch < 2; ch++) {
@@ -421,8 +435,6 @@ const char *dg_shape_texture(const dg_runtime_t *d, const dg_member_t *m, unsign
   }
   return pattern==m->pattern ? m->asset : NULL;
 }
-#include "transitions.inc"
-
 static bool palette_command(dg_runtime_t *d, uint32_t id, bool score_command) {
   if(!id)return true;
   int number=(int16_t)(id&65535u);
@@ -1322,14 +1334,7 @@ dg_sprite_t *dg_sprite(dg_runtime_t *d, lv_t owner) {
 static inline dg_sprite_t *sprite(dg_runtime_t *d, lv_t owner) {
   return dg_sprite(d, owner);
 }
-#include "d6.inc"
-static inline unsigned frame_number(dg_runtime_t *d, lv_t value) {
-  return dg_frame_number(d, value);
-}
-#include "d5.inc"
-#include "d10.inc"
-#include "swa.inc"
-static lv_t behavior_property(dg_runtime_t *d, unsigned channel, const char *name) {
+lv_t dg_behavior_property(dg_runtime_t *d, unsigned channel, const char *name) {
   lv_runtime_t *r = d->values;
   lv_t list = r->roots[DG_BEHAVIOR_ROOT + channel];
   if (lv_type(list) == LV_LIST) for (unsigned i = 1; i <= lv_count(r, list); i++) {
@@ -4993,7 +4998,95 @@ static bool advance_frame(dg_runtime_t *d, unsigned next, bool timed) {
   return true;
 }
 
-#include "d6_events.inc"
+// Outgoing behavior lists live on a native continuation frame until endSprite
+// and stopMovie finish. Nothing unloads their code or applies a new score early.
+static lv_flow_t d6_cleanup_step(lv_runtime_t *r, lv_frame_t *f) {
+  dg_runtime_t *d = r->context;
+  lv_t pairs = f->locals[0];
+  unsigned count = lv_count(r, pairs);
+  while (f->pc < count) {
+    unsigned channel = (unsigned)lv_integer(r, lv_at(r, pairs, f->pc + 1));
+    lv_t list = lv_at(r, pairs, f->pc + 2);
+    unsigned index = (unsigned)lv_integer(r, f->locals[5]);
+    if (index < lv_count(r, list)) {
+      f->locals[5] = lv_num(index + 1);
+      d->current_event_sprite = channel;
+      if (lv_start_method(r, lv_at(r, list, index + 1), "endsprite", 0, NULL)) return LV_CALL;
+    } else {
+      f->pc += 2;
+      f->locals[5] = lv_num(0);
+    }
+  }
+  d->ending_sprites = false;
+  bool movie = lv_truth(r, f->locals[4]);
+  if (f->pc == count) {
+    f->pc++;
+    d->current_event_sprite = 0;
+    if (movie && dg_event(d, "stopmovie", 0)) return LV_CALL;
+  }
+  d->current_event_sprite = (unsigned)lv_integer(r, f->locals[6]);
+  if (movie) {
+    d->movie_ready = true;
+    if (d->quit_requested) d->quit = true;
+  } else if (lv_truth(r, f->locals[2])) {
+    advance_frame(d, (unsigned)lv_integer(r, f->locals[1]), lv_truth(r, f->locals[3]));
+  } else {
+    seek_now(d, (unsigned)lv_integer(r, f->locals[1]));
+  }
+  d->cleanup_active = false;
+  r->result = f->locals[7];
+  return LV_RETURN;
+}
+static const lv_handler_t d6_cleanup_handler = {
+  .name="cleanup", .kind="MovieScript", .arguments=8, .locals=8, .step=d6_cleanup_step
+};
+static const lv_movie_t d6_cleanup_movie = {"<D6 cleanup>", 1, &d6_cleanup_handler, NULL, NULL, NULL, NULL, 0};
+static bool d6_queue_cleanup(dg_runtime_t *d, unsigned frame, bool advance,
+                              bool timed, bool movie) {
+  if (d->cleanup_active || !d->frame || (!movie && frame == d->frame)) return false;
+  const dg_behavior_t *target[DG_SPRITES] = {0};
+  if (!movie) {
+    if (!frame || frame > d->movie->frame_count) return false;
+    if (frame > d->frame)
+      for (unsigned i=1;i<DG_SPRITES;i++) target[i]=d->score[i+5].behaviors;
+    for (unsigned f=frame>d->frame?d->frame+1:1;f<=frame;f++) {
+      const dg_frame_t *source=&d->movie->frames[f-1];
+      for (unsigned n=0;n<source->count;n++) {
+        const dg_delta_t *delta=&d->movie->deltas[source->first+n];
+        if (delta->channel>=6 && delta->channel<DG_SCORE_CHANNELS)
+          target[delta->channel-5]=delta->value.behaviors;
+      }
+    }
+  }
+  lv_runtime_t *r=d->values;
+  lv_t pairs={0}; unsigned entries=0;
+  for (unsigned i=1;i<DG_SPRITES;i++) {
+    lv_t list=r->roots[DG_BEHAVIOR_ROOT+i];
+    if ((!movie && d->sprites[i].value.behaviors==target[i]) || lv_type(list)!=LV_LIST) continue;
+    bool ending=false;
+    for (unsigned n=1;n<=lv_count(r,list) && !ending;n++) {
+      lv_t script=lv_get(r,NULL,"script",lv_at(r,list,n));
+      const lv_movie_t *owner=NULL;
+      ending=resolve_script(r,script,"endsprite",&owner)!=NULL;
+    }
+    if (!ending) continue;
+    if (lv_type(pairs)==LV_VOID) pairs=lv_list(r,0,NULL,false);
+    lv_set_at(r,pairs,++entries,lv_num(i));
+    // Copy the attachment list so a callback cannot discard later receivers.
+    unsigned size=lv_count(r,list);
+    lv_t snapshot=lv_list(r,0,NULL,false);
+    for (unsigned n=1;n<=size;n++) lv_set_at(r,snapshot,n,lv_at(r,list,n));
+    lv_set_at(r,pairs,++entries,snapshot);
+  }
+  if (!entries && !movie) return false;
+  if (lv_type(pairs)==LV_VOID) pairs=lv_list(r,0,NULL,false);
+  lv_t args[]={pairs,lv_num(frame),lv_num(advance),lv_num(timed),lv_num(movie),
+               lv_num(0),lv_num(d->current_event_sprite),r->result};
+  d->cleanup_active=d->ending_sprites=true;
+  lv_start(r,&d6_cleanup_movie,"cleanup",0,8,args);
+  return true;
+}
+
 bool dg_transition_ready(const dg_runtime_t *d) {
   return d->next_movie[0] && !d->values->depth &&
          (!dg_p_extended(&d->profile) || d->movie_ready);

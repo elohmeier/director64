@@ -1,8 +1,52 @@
+// Director 8.5 / 10 extensions: Flash bags, XML Parser Xtra, QuickTime,
+// timeouts, sound queues, cast swaps, and modern Lingo APIs.
+#include "director_internal.h"
+#include "flash_runtime.h"
+#include "user_files.h"
+#include <ctype.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+static inline bool eq(const char *a, const char *b) { return dg_eq(a, b); }
+static inline void error(dg_runtime_t *d, const char *op, const char *name) {
+  dg_error(d, op, name);
+}
+static inline void script_error(dg_runtime_t *d, const char *op, const char *name) {
+  dg_script_error(d, op, name);
+}
+static inline dg_sprite_t *sprite(dg_runtime_t *d, lv_t owner) {
+  return dg_sprite(d, owner);
+}
+static inline unsigned member_cast(dg_runtime_t *d, uint32_t id) {
+  return dg_member_cast(d, id);
+}
+static inline bool member_looping(dg_runtime_t *d, const dg_member_t *m) {
+  return dg_member_looping(d, m);
+}
+static inline dg_runtime_t *sound_host(dg_runtime_t *d) {
+  return dg_sound_host(d);
+}
+static inline void play_member(dg_runtime_t *d, unsigned ch, const dg_member_t *m) {
+  dg_play_member(d, ch, m);
+}
+static inline lv_t behavior_property(dg_runtime_t *d, unsigned ch, const char *name) {
+  return dg_behavior_property(d, ch, name);
+}
+static inline void film_stop_action(const dg_member_t *m, dg_sprite_t *s) {
+  dg_film_stop_action(m, s);
+}
+static inline void set_member(dg_sprite_t *s, uint32_t id) {
+  dg_set_member(s, id);
+}
+
 /* The selected D10 game authors one independent controller window. Its
  * score/context lives in window.inc; its code and globals remain accessible
  * from the stage as required by the recovered controller interfaces. */
 #include "stream_path.h"
-static const char *d10_path_base(const char *path) {
+const char *d10_path_base(const char *path) {
   const char *base = path;
   for (const char *p = path; *p; p++)
     if (*p == '\\' || *p == '/' || *p == ':') base = p + 1;
@@ -121,7 +165,7 @@ static void d10_window_share_one(dg_runtime_t *d, const dg_movie_t *movie) {
   d->loaded[d->loaded_count++] = movie;
   r->shared[r->shared_count++] = movie->code;
 }
-static const dg_movie_t *d10_cast_target(dg_runtime_t *d, const char *cast_name) {
+const dg_movie_t *d10_cast_target(dg_runtime_t *d, const char *cast_name) {
   for (unsigned i = 0; i < d->cast_swap_count; i++)
     if (eq(d->cast_swaps[i].name, cast_name)) return d->cast_swaps[i].target;
   return NULL;
@@ -129,7 +173,7 @@ static const dg_movie_t *d10_cast_target(dg_runtime_t *d, const char *cast_name)
 // A score-placed member of a swapped library: the score names the authored
 // archive's member, which plays as the same number in the swapped one
 // (Löwenzahn's "video" cast, pointed at videoW).
-static uint32_t d10_swap_member(dg_runtime_t *d, uint32_t id) {
+uint32_t d10_swap_member(dg_runtime_t *d, uint32_t id) {
   if (!d->cast_swap_count || !id)
     return id;
   for (unsigned c = 0; c < d->movie->cast_count; c++) {
@@ -144,7 +188,7 @@ static uint32_t d10_swap_member(dg_runtime_t *d, uint32_t id) {
 // castLib values 1..cast_count index the stage movie's castlist; resident
 // controller-window casts encode as 256+i (home) and 512+i (window movie)
 // so window code can address its own libraries from any stage.
-static const dg_cast_t *d10_castlib(dg_runtime_t *d, int32_t id) {
+const dg_cast_t *d10_castlib(dg_runtime_t *d, int32_t id) {
   if (id >= 1 && (unsigned)id <= d->movie->cast_count)
     return &d->movie->casts[id - 1];
   const dg_movie_t *w = NULL;
@@ -154,7 +198,7 @@ static const dg_cast_t *d10_castlib(dg_runtime_t *d, int32_t id) {
   if (w && index < w->cast_count) return &w->casts[index];
   return NULL;
 }
-static int32_t d10_castlib_id(dg_runtime_t *d, const char *name) {
+int32_t d10_castlib_id(dg_runtime_t *d, const char *name) {
   for (unsigned i = 0; i < d->movie->cast_count; i++)
     if (eq(d->movie->casts[i].name, name)) return (int32_t)i + 1;
   const dg_movie_t *w[2] = {d->window_home, d->window_movie};
@@ -166,7 +210,7 @@ static int32_t d10_castlib_id(dg_runtime_t *d, const char *name) {
   }
   return 0;
 }
-static const char *d10_cast_store(dg_runtime_t *d, uint32_t file) {
+const char *d10_cast_store(dg_runtime_t *d, uint32_t file) {
   for (unsigned i = 0; i < d->cast_store_count; i++)
     if (d->cast_stores[i].file == file) return d->cast_stores[i].name;
   return NULL;
@@ -235,7 +279,7 @@ bool d10_stage_uses(const dg_runtime_t *d, const dg_movie_t *m) {
 // Movies resident only for the controller window (its code and its cast
 // archives) never receive another movie's event broadcast. A cast archive
 // the stage also references keeps broadcasting.
-static bool d10_window_only(const dg_runtime_t *d, const dg_movie_t *m) {
+bool d10_window_only(const dg_runtime_t *d, const dg_movie_t *m) {
   if (d10_stage_uses(d, m)) return false;
   const dg_movie_t *w[2] = {d->window_home, d->window_movie};
   for (unsigned n = 0; n < 2; n++) {
@@ -282,7 +326,7 @@ void dg_window_loaded(dg_runtime_t *d) {
 // NULL searches the whole window castlist in authored order. Returns 0 when
 // no such cast exists, 1 with *id set on a hit, and 2 when a named cast
 // exists but holds no member of that name (an authored #empty probe).
-static int d10_window_member(dg_runtime_t *d, const char *cast_name,
+int d10_window_member(dg_runtime_t *d, const char *cast_name,
                              lv_t value, uint32_t *id) {
   lv_runtime_t *r = d->values;
   bool cast_seen = false;
@@ -322,7 +366,7 @@ static int d10_window_member(dg_runtime_t *d, const char *cast_name,
   return cast_seen ? 2 : 0;
 }
 // Fire at most one due timeout per service pass, on the 60 Hz tick clock.
-static bool d10_timeouts(dg_runtime_t *d) {
+bool d10_timeouts(dg_runtime_t *d) {
   lv_runtime_t *r = d->values;
   for (unsigned n = 0; n < DG_TIMEOUTS; n++) {
     unsigned i = (d->timeout_cursor + n) % DG_TIMEOUTS;
@@ -388,7 +432,7 @@ static const dg_film_layer_t *d10_flash_layer(const dg_member_t *m,
       return &frame->layers[i];
   return NULL;
 }
-static bool d10_flash_get(dg_runtime_t *d, const char *name, lv_t owner,
+bool d10_flash_get(dg_runtime_t *d, const char *name, lv_t owner,
                           lv_t *out) {
   if (lv_type(owner) != LV_SPRITE || lv_id(owner) < 1 || lv_id(owner) >= DG_SPRITES)
     return false;
@@ -495,7 +539,7 @@ static unsigned d10_flash_property_bit(const char *name) {
     if (eq(name, names[i])) return 1u << i;
   return 0;
 }
-static bool d10_flash_property_get(lv_runtime_t *r, lv_t object,
+bool d10_flash_property_get(lv_runtime_t *r, lv_t object,
     const char *name, lv_t *out) {
   if(dg_d10_avm_property_get(r,object,name,out))return true;
   dg_runtime_t *d = r->context;
@@ -544,7 +588,7 @@ static bool d10_flash_property_get(lv_runtime_t *r, lv_t object,
   *out = lv_num(value);
   return true;
 }
-static void d10_flash_property_changed(lv_runtime_t *r, lv_t object, const char *name) {
+void d10_flash_property_changed(lv_runtime_t *r, lv_t object, const char *name) {
   dg_runtime_t *d = r->context;
   unsigned slot = d10_flash_slot(d, object);
   if (!slot) return;
@@ -711,7 +755,7 @@ static void d10_video_init(dg_runtime_t *d, dg_sprite_t *s) {
   s->video_serial++;
   s->video_rate = dg_is_video(m) && m->samples && !(m->video_flags & 256) ? 1 : 0;
 }
-static void d10_video_tick(dg_runtime_t *d) {
+void d10_video_tick(dg_runtime_t *d) {
   for (unsigned i = 1; i < DG_SPRITES; i++) {
     dg_sprite_t *s = &d->sprites[i];
     if (!s->value.type && !s->media_member)
@@ -759,7 +803,7 @@ static lv_t d85_system_date(lv_runtime_t *r) {
 // the timeoutScript: once timeoutLength ticks pass without a click or a
 // key, the named movie handler runs, and the wait starts over (Löwenzahn
 // 8's yeti game nudges an idle player this way).
-static bool d85_idle_timeout(dg_runtime_t *d) {
+bool d85_idle_timeout(dg_runtime_t *d) {
   if (!d->timeout_script[0] || !d->timeout_length || d->ticks - d->last_input_tick < d->timeout_length)
     return false;
   d->last_input_tick = d->ticks;
@@ -842,14 +886,14 @@ static void d85_sound_next(dg_runtime_t *d, unsigned channel) {
   d85_sound_start(d, channel, id);
 }
 // A playing channel moves on to its next queued sound once one ends.
-static void d85_sound_service(dg_runtime_t *d) {
+void d85_sound_service(dg_runtime_t *d) {
   for (unsigned ch = 0; ch < DG_SOUND_CHANNELS; ch++) {
     if (!d->sound_chain[ch] || d85_sound_busy(d, ch)) continue;
     if (d->sound_queue_count[ch]) d85_sound_next(d, ch);
     else d->sound_chain[ch] = false;
   }
 }
-static bool d10_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
+bool d10_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
   if (dg_flash_playback_property(d,name,owner,out,false)) return true;
   if (linked_get(d, name, owner, out)) return true;
   unsigned ln = lv_name_id(d->values, name);
@@ -1274,7 +1318,7 @@ static bool d10_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
   }
   return false;
 }
-static bool d10_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value) {
+bool d10_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value) {
   if (dg_flash_playback_property(d,name,owner,&value,true)) return true;
   unsigned ln = lv_name_id(d->values, name);
   lv_runtime_t *r = d->values;
@@ -1453,7 +1497,7 @@ static bool d10_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value) {
     return true;
   return false;
 }
-static bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
+bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
                      const lv_t *a, lv_t *out) {
   if(dg_d10_avm_call(d,name,argc,a,out))return true;
   if (linked_call(d, name, argc, a, out)) return true;

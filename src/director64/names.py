@@ -31,13 +31,12 @@ COMPARE_PATTERNS = [
 ]
 RUNTIME_SOURCES = [
     "runtime/director/director.c",
+    "runtime/director/d5.c",
+    "runtime/director/d6.c",
+    "runtime/director/d10.c",
     "runtime/director/text_fields.c",
     "runtime/director/film_children.c",
     "runtime/director/linked_windows.c",
-    "runtime/director/d5.inc",
-    "runtime/director/d6.inc",
-    "runtime/director/d6_events.inc",
-    "runtime/director/d10.inc",
     "runtime/director/user_files.c",
     "runtime/lingo/lingo_runtime.c",
 ]
