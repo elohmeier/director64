@@ -365,11 +365,27 @@ static inline unsigned dg_sprite_coverage_channel(unsigned source, unsigned dest
                                                    unsigned coverage, unsigned ink) {
   return dg_sprite_coverage_channel_v(DIRECTOR64_D85 != 0, source, destination, coverage, ink);
 }
+// Fast exact alpha blend over an opaque destination (destination >> 24 == 255).
+// For any channel sum x = s*a + d*(255-a) + 127 in [127, 65152],
+// ((x + 1 + (x >> 8)) >> 8) equals x / 255 identically with zero divisions,
+// and R/B fit in two non-overlapping 16-bit lanes without carry.
+__attribute__((always_inline)) static inline uint32_t dg_rgba_blend_opaque(
+    uint32_t destination, uint32_t source, unsigned alpha) {
+  unsigned inv = 255u - alpha;
+  uint32_t rb = (source & 0xff00ffu) * alpha +
+                (destination & 0xff00ffu) * inv + 0x007f007fu;
+  rb = ((rb + 0x00010001u + ((rb >> 8) & 0x00ff00ffu)) >> 8) & 0x00ff00ffu;
+  uint32_t g = ((source >> 8) & 0xffu) * alpha +
+               ((destination >> 8) & 0xffu) * inv + 127u;
+  g = (g + 1u + (g >> 8)) & 0xff00u;
+  return 0xff000000u | rb | g;
+}
 // Straight RGBA surfaces (red in the low byte). Transparent film planes need
 // coverage independent of RGB until the final RGB555 display quantization.
 static inline uint32_t dg_rgba_blend(uint32_t destination,uint32_t source,unsigned alpha) {
   if (!alpha) return destination;
   if (alpha==255) return source|0xff000000u;
+  if ((destination>>24)==255u) return dg_rgba_blend_opaque(destination,source,alpha);
   unsigned remaining=(destination>>24)*(255-alpha);
   unsigned output_alpha=alpha+(remaining+127)/255;
   if (!output_alpha) return destination;
@@ -397,6 +413,10 @@ static inline uint32_t dg_rgba_ink(uint32_t destination,uint32_t source,unsigned
   return dg_rgba_ink_v(DIRECTOR64_D85 != 0, destination, source, ink, coverage,
                        opacity, foreground, background);
 }
+// Exact unsigned integer division by 255 for x in [0, 65534].
+__attribute__((always_inline)) static inline unsigned dg_div255(unsigned x) {
+  return (x + 1u + (x >> 8)) >> 8;
+}
 // 256-step mix of two pixels' color channels at once. Red/blue and green sit
 // in separate 16-bit lanes: each lane's sum is at most 255*256, so no carry
 // crosses into the next channel and every channel rounds as on its own.
@@ -408,11 +428,20 @@ __attribute__((always_inline)) static inline uint32_t dg_rgb_mix256(uint32_t sou
 // dg_rgba_ink for Mask9 over an opaque destination, with nonzero coverage
 // and opacity: colorize, the sprite blend weight (opacity < 100 only) and the
 // 256-step coverage mix, channel for channel the same integers.
+__attribute__((always_inline)) static inline uint32_t dg_rgba_mask_ink_w(
+    uint32_t destination, uint32_t source, unsigned coverage, unsigned op_weight,
+    bool identity_color, uint32_t foreground, uint32_t background) {
+  uint32_t value = identity_color
+                       ? (source & 0xffffffu)
+                       : (((source & background) | (~source & foreground)) & 0xffffffu);
+  if (op_weight < 256u) value = dg_rgb_mix256(value, destination, op_weight);
+  return dg_rgb_mix256(value, destination, coverage + (coverage == 255u)) | 0xff000000u;
+}
 __attribute__((always_inline)) static inline uint32_t dg_rgba_mask_ink(uint32_t destination,uint32_t source,
     unsigned coverage,unsigned opacity,uint32_t foreground,uint32_t background) {
-  uint32_t value=((source&background)|(~source&foreground))&0xffffffu;
-  if(opacity<100) value=dg_rgb_mix256(value,destination,(opacity*255+49)/100);
-  return dg_rgb_mix256(value,destination,coverage+(coverage==255))|0xff000000u;
+  unsigned op_weight = opacity < 100u ? (opacity * 255u + 49u) / 100u : 256u;
+  bool identity_color = (foreground & 0xffffffu) == 0u && (background & 0xffffffu) == 0xffffffu;
+  return dg_rgba_mask_ink_w(destination, source, coverage, op_weight, identity_color, foreground, background);
 }
 static inline uint32_t dg_rgba_sprite_v(bool d85, uint32_t destination,uint32_t source,unsigned ink,
     unsigned coverage,unsigned opacity,uint32_t foreground,uint32_t background) {
@@ -461,8 +490,8 @@ static inline bool dg_fdi_rich_text(const uint8_t header[32]) {
 static inline unsigned dg_mask_alpha_v(bool d85, uint32_t mask, unsigned source_alpha, bool follow_alpha) {
   unsigned luminance = (mask & 255) * 77 + (mask >> 8 & 255) * 151 + (mask >> 16 & 255) * 28;
   if (d85) {
-    unsigned coverage = (mask >> 24) ? 255 - luminance / 256 : 0;
-    return (follow_alpha ? source_alpha : 255) * coverage / 255;
+    unsigned coverage = (mask >> 24) ? 255u - (luminance >> 8) : 0u;
+    return follow_alpha ? dg_div255(source_alpha * coverage) : coverage;
   }
   return luminance >= 32768 ? 0 : follow_alpha ? source_alpha : 255;
 }
@@ -480,7 +509,7 @@ static inline uint32_t dg_rich_pixel32(uint32_t pixel, const uint8_t header[32],
     unsigned shift = 24 - component * 8;
     unsigned color = pixel >> shift & 255;
     unsigned background = header[24 + component];
-    out |= ((color * alpha + background * (255 - alpha) + 127) / 255) << shift;
+    out |= dg_div255(color * alpha + background * (255u - alpha) + 127u) << shift;
   }
   return out;
 }

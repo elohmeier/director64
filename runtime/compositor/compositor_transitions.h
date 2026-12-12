@@ -117,6 +117,47 @@ static void transition_compose(wc_t *c,const dg_runtime_t *d) {
   }
   memcpy(target(c),c->transition_next,stage_bytes);
   unsigned dx=transition_extent(w,step,steps),dy=transition_extent(h,step,steps);
+  // Fast row-memcpy paths for the common axis-aligned wipes (types 1..10).
+  if (type >= 1 && type <= 10) {
+    int rx0 = l, ry0 = t, rx1 = r, ry1 = b;
+    bool invert = false;
+    if (type == 1) { rx1 = l + (int)dx; }
+    else if (type == 2) { rx0 = r - (int)dx; }
+    else if (type == 3) { ry1 = t + (int)dy; }
+    else if (type == 4) { ry0 = b - (int)dy; }
+    else if (type == 5 || type == 6) {
+      rx0 = l + (int)((w - dx) / 2); rx1 = l + (int)((w + dx) / 2);
+      invert = (type == 6);
+    } else if (type == 7 || type == 8) {
+      ry0 = t + (int)((h - dy) / 2); ry1 = t + (int)((h + dy) / 2);
+      invert = (type == 8);
+    } else {
+      rx0 = l + (int)((w - dx) / 2); rx1 = l + (int)((w + dx) / 2);
+      ry0 = t + (int)((h - dy) / 2); ry1 = t + (int)((h + dy) / 2);
+      invert = (type == 10);
+    }
+    if (!invert) {
+      // Reveal inside [rx0,rx1) x [ry0,ry1); keep previous outside.
+      for (int y = t; y < b; y++) {
+        uint32_t *dst = target(c) + (size_t)y * c->width;
+        const uint32_t *prev = c->transition_previous + (size_t)y * c->width;
+        if (y < ry0 || y >= ry1) {
+          memcpy(dst + l, prev + l, (size_t)w * 4);
+        } else {
+          if (rx0 > l) memcpy(dst + l, prev + l, (size_t)(rx0 - l) * 4);
+          if (r > rx1) memcpy(dst + rx1, prev + rx1, (size_t)(r - rx1) * 4);
+        }
+      }
+    } else {
+      // Keep previous inside [rx0,rx1) x [ry0,ry1); reveal outside.
+      if (rx1 > rx0)
+        for (int y = ry0; y < ry1; y++)
+          memcpy(target(c) + (size_t)y * c->width + rx0,
+                 c->transition_previous + (size_t)y * c->width + rx0,
+                 (size_t)(rx1 - rx0) * 4);
+    }
+    return;
+  }
   int old_dx=0,old_dy=0,new_dx=0,new_dy=0;
   bool slide_old=type>=11 && type<=22,slide_new=(type>=11 && type<=14)||(type>=29 && type<=36);
   if(slide_old) {

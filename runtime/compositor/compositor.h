@@ -37,6 +37,9 @@ typedef struct {
 
 typedef struct {
   uint32_t (*read)(void *ctx, const char *name, uint8_t *out, uint32_t cap);
+  // Optional zero-copy view into immutable stored asset bytes (e.g. mmap'd APK pack).
+  // Returns NULL if the asset requires decompression/copying or is missing.
+  const uint8_t *(*view)(void *ctx, const char *name, uint32_t *length);
   bool (*text)(void *ctx, const char *utf8, int width, int height,
                const wc_text_style_t *style, uint8_t *coverage);
   // Where `text` set each character of the same box: x, y, width, height
@@ -79,7 +82,7 @@ typedef struct {
   unsigned cover_l, cover_t, cover_r, cover_b;
 } wc_image_t;
 
-enum { WC_IMAGE_SLOTS = 512, WC_TEXT_SLOTS = 32, WC_CURSOR_SLOTS = 16 };
+enum { WC_IMAGE_SLOTS = 512, WC_IMAGE_HASH_SLOTS = 1024, WC_TEXT_SLOTS = 32, WC_CURSOR_SLOTS = 16 };
 enum { WC_INVERSE_SCAN_RATIO = 4 };
 
 typedef struct {
@@ -140,6 +143,7 @@ typedef struct {
   uint32_t pixels[WC_MAX_WIDTH * WC_MAX_HEIGHT];
   uint32_t *target; // temporary film target; NULL selects the stage
   wc_image_t images[WC_IMAGE_SLOTS];
+  uint16_t image_hash[WC_IMAGE_HASH_SLOTS]; // 0=empty, 0xffff=tombstone, else slot+1
   struct wc_cached_plane *planes;
   size_t image_bytes, image_budget;
   wc_text_t texts[WC_TEXT_SLOTS];
@@ -162,6 +166,9 @@ typedef struct {
   dg_cursor_t cursor;
   int pointer_x, pointer_y;
   bool pointer_shown;
+  int cursor_rect[4];
+  bool cursor_rect_valid;
+  bool pixels_synced;
   uint32_t background;
   // What else the composite shows that the stage revision does not track:
   // the host's decoded video frames, a D5 alert or source dialog.

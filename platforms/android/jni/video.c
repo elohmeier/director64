@@ -7,6 +7,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#include <arm_neon.h>
+#define D64_VIDEO_NEON 1
+#endif
 
 #define LOG(...)                                                               \
   __android_log_print(ANDROID_LOG_INFO, "director64", __VA_ARGS__)
@@ -184,21 +188,105 @@ static bool convert(player_t *p, AImage *image) {
     if (last >= (unsigned)lengths[i])
       return false;
   }
+  const int y_stride = pixels[0], u_stride = pixels[1], v_stride = pixels[2];
   for (int y = 0; y < height; y++) {
     const uint8_t *yrow =
-        planes[0] + (crop.top + y) * rows[0] + crop.left * pixels[0];
+        planes[0] + (crop.top + y) * rows[0] + crop.left * y_stride;
     int cy = (crop.top + y) / 2;
     const uint8_t *urow = planes[1] + cy * rows[1];
     const uint8_t *vrow = planes[2] + cy * rows[2];
     uint32_t *out = p->pixels + (size_t)y * (size_t)width;
-    for (int x = 0; x < width; x++) {
+    if (y_stride == 1) {
+      int x = 0;
+      if ((crop.left & 1) && x < width) {
+        int cx = crop.left / 2;
+        int c = ((int)yrow[0] - 16) * 298;
+        int d = (int)urow[cx * u_stride] - 128;
+        int e = (int)vrow[cx * v_stride] - 128;
+        out[0] = (uint32_t)clamp8((c + 409 * e + 128) >> 8) |
+                 (uint32_t)clamp8((c - 100 * d - 208 * e + 128) >> 8) << 8 |
+                 (uint32_t)clamp8((c + 516 * d + 128) >> 8) << 16 |
+                 0xff000000u;
+        x = 1;
+      }
       int cx = (crop.left + x) / 2;
-      int c = (yrow[x * pixels[0]] - 16) * 298;
-      int d = urow[cx * pixels[1]] - 128, e = vrow[cx * pixels[2]] - 128;
-      unsigned r = clamp8((c + 409 * e + 128) >> 8);
-      unsigned g = clamp8((c - 100 * d - 208 * e + 128) >> 8);
-      unsigned b = clamp8((c + 516 * d + 128) >> 8);
-      out[x] = r | g << 8 | b << 16 | 0xffu << 24;
+      const uint8_t *up = urow + cx * u_stride;
+      const uint8_t *vp = vrow + cx * v_stride;
+#ifdef D64_VIDEO_NEON
+      if (u_stride == 1 && v_stride == 1) {
+        const int16x8_t v_16 = vdupq_n_s16(16);
+        const int16x4_t v_128_4 = vdup_n_s16(128);
+        const uint8x8_t v_ff = vdup_n_u8(255);
+        for (; x + 8 <= width; x += 8, up += 4, vp += 4) {
+          int16x8_t yv = vreinterpretq_s16_u16(vmovl_u8(vld1_u8(yrow + x)));
+          int16x8_t c_lo_hi = vmulq_n_s16(vsubq_s16(yv, v_16), 298);
+          // Load 4 U and 4 V samples and duplicate each for the 2 horizontal Y pixels.
+          uint32_t u4, v4;
+          memcpy(&u4, up, 4);
+          memcpy(&v4, vp, 4);
+          uint8x8_t u8 = vreinterpret_u8_u32(vdup_n_u32(u4));
+          uint8x8_t v8 = vreinterpret_u8_u32(vdup_n_u32(v4));
+          int16x4_t d4 = vsub_s16(vreinterpret_s16_u16(vget_low_u16(vmovl_u8(u8))), v_128_4);
+          int16x4_t e4 = vsub_s16(vreinterpret_s16_u16(vget_low_u16(vmovl_u8(v8))), v_128_4);
+          int16x4x2_t d_dup = vzip_s16(d4, d4);
+          int16x4x2_t e_dup = vzip_s16(e4, e4);
+          int16x8_t dv = vcombine_s16(d_dup.val[0], d_dup.val[1]);
+          int16x8_t ev = vcombine_s16(e_dup.val[0], e_dup.val[1]);
+          // Use 32-bit lanes to match exact 32-bit int arithmetic without 16-bit overflow.
+          int32x4_t c0 = vmovl_s16(vget_low_s16(c_lo_hi));
+          int32x4_t c1 = vmovl_s16(vget_high_s16(c_lo_hi));
+          int32x4_t d0 = vmovl_s16(vget_low_s16(dv));
+          int32x4_t d1 = vmovl_s16(vget_high_s16(dv));
+          int32x4_t e0 = vmovl_s16(vget_low_s16(ev));
+          int32x4_t e1 = vmovl_s16(vget_high_s16(ev));
+          int32x4_t r0 = vshrq_n_s32(vaddq_s32(vmlaq_n_s32(c0, e0, 409), vdupq_n_s32(128)), 8);
+          int32x4_t r1 = vshrq_n_s32(vaddq_s32(vmlaq_n_s32(c1, e1, 409), vdupq_n_s32(128)), 8);
+          int32x4_t g0 = vshrq_n_s32(vaddq_s32(vmlsq_n_s32(vmlsq_n_s32(c0, d0, 100), e0, 208), vdupq_n_s32(128)), 8);
+          int32x4_t g1 = vshrq_n_s32(vaddq_s32(vmlsq_n_s32(vmlsq_n_s32(c1, d1, 100), e1, 208), vdupq_n_s32(128)), 8);
+          int32x4_t b0 = vshrq_n_s32(vaddq_s32(vmlaq_n_s32(c0, d0, 516), vdupq_n_s32(128)), 8);
+          int32x4_t b1 = vshrq_n_s32(vaddq_s32(vmlaq_n_s32(c1, d1, 516), vdupq_n_s32(128)), 8);
+          uint8x8x4_t rgba;
+          rgba.val[0] = vqmovun_s16(vcombine_s16(vqmovn_s32(r0), vqmovn_s32(r1)));
+          rgba.val[1] = vqmovun_s16(vcombine_s16(vqmovn_s32(g0), vqmovn_s32(g1)));
+          rgba.val[2] = vqmovun_s16(vcombine_s16(vqmovn_s32(b0), vqmovn_s32(b1)));
+          rgba.val[3] = v_ff;
+          vst4_u8((uint8_t *)(out + x), rgba);
+        }
+      }
+#endif
+      for (; x + 1 < width; x += 2, up += u_stride, vp += v_stride) {
+        int d = (int)*up - 128, e = (int)*vp - 128;
+        int r_add = 409 * e + 128;
+        int g_add = -100 * d - 208 * e + 128;
+        int b_add = 516 * d + 128;
+        int c0 = ((int)yrow[x] - 16) * 298;
+        int c1 = ((int)yrow[x + 1] - 16) * 298;
+        out[x] = (uint32_t)clamp8((c0 + r_add) >> 8) |
+                 (uint32_t)clamp8((c0 + g_add) >> 8) << 8 |
+                 (uint32_t)clamp8((c0 + b_add) >> 8) << 16 | 0xff000000u;
+        out[x + 1] = (uint32_t)clamp8((c1 + r_add) >> 8) |
+                     (uint32_t)clamp8((c1 + g_add) >> 8) << 8 |
+                     (uint32_t)clamp8((c1 + b_add) >> 8) << 16 | 0xff000000u;
+      }
+      if (x < width) {
+        int d = (int)*up - 128, e = (int)*vp - 128;
+        int c0 = ((int)yrow[x] - 16) * 298;
+        out[x] = (uint32_t)clamp8((c0 + 409 * e + 128) >> 8) |
+                 (uint32_t)clamp8((c0 - 100 * d - 208 * e + 128) >> 8) << 8 |
+                 (uint32_t)clamp8((c0 + 516 * d + 128) >> 8) << 16 |
+                 0xff000000u;
+      }
+    } else {
+      for (int x = 0; x < width; x++) {
+        int cx = (crop.left + x) / 2;
+        int c = ((int)yrow[x * y_stride] - 16) * 298;
+        int d = (int)urow[cx * u_stride] - 128;
+        int e = (int)vrow[cx * v_stride] - 128;
+        unsigned r = clamp8((c + 409 * e + 128) >> 8);
+        unsigned g = clamp8((c - 100 * d - 208 * e + 128) >> 8);
+        unsigned b = clamp8((c + 516 * d + 128) >> 8);
+        out[x] = r | g << 8 | b << 16 | 0xff000000u;
+      }
     }
   }
   return true;

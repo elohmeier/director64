@@ -284,6 +284,10 @@ static uint32_t read_asset(void *ctx, const char *name, uint8_t *out,
   (void)ctx;
   return host.asset ? host.asset(host.ctx, name, out, cap) : 0;
 }
+static const uint8_t *view_asset(void *ctx, const char *name, uint32_t *length) {
+  (void)ctx;
+  return host.asset_view ? host.asset_view(host.ctx, name, length) : NULL;
+}
 static bool video_frame(void *ctx, const dg_runtime_t *owner, unsigned sprite, uint32_t *out, uint32_t cap,
                         unsigned *width, unsigned *height) {
   (void)ctx;
@@ -620,7 +624,9 @@ EMSCRIPTEN_KEEPALIVE int d64_boot(unsigned random_seed) {
   const bool extended = dg_p_extended(&profile);
   const bool text_box = dg_p_cap_text_box(&profile);
   wc_init_stage(&compositor,
-                (wc_host_t){.read = read_asset, .text = rasterize, .layout = layout,
+                (wc_host_t){.read = read_asset,
+                            .view = host.asset_view ? view_asset : NULL,
+                            .text = rasterize, .layout = layout,
                             .rich_text = modern ? rich_text : NULL,
                             .rich_layout = modern ? rich_layout : NULL,
                             .video_frame = video_frame},

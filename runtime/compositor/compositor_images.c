@@ -77,7 +77,67 @@ bool wc_decode_v(bool d85, bool d7, bool modern, const uint8_t *data,
 }
 
 
+static unsigned image_hash_key(const char *asset, unsigned ink) {
+  uint32_t h = 2166136261u ^ ink;
+  for (const unsigned char *p = (const unsigned char *)asset; *p; p++)
+    h = (h ^ *p) * 16777619u;
+  return h & (WC_IMAGE_HASH_SLOTS - 1u);
+}
+
+static void image_hash_insert(wc_t *c, unsigned slot) {
+  unsigned mask = WC_IMAGE_HASH_SLOTS - 1u;
+  unsigned idx = image_hash_key(c->images[slot].name, c->images[slot].ink);
+  while (c->image_hash[idx])
+    idx = (idx + 1u) & mask;
+  c->image_hash[idx] = (uint16_t)(slot + 1u);
+}
+
+static void image_hash_remove(wc_t *c, unsigned slot) {
+  unsigned mask = WC_IMAGE_HASH_SLOTS - 1u;
+  unsigned idx = image_hash_key(c->images[slot].name, c->images[slot].ink);
+  while (c->image_hash[idx]) {
+    if (c->image_hash[idx] == (uint16_t)(slot + 1u)) {
+      unsigned hole = idx;
+      for (unsigned next = (hole + 1u) & mask; c->image_hash[next];
+           next = (next + 1u) & mask) {
+        unsigned s = c->image_hash[next] - 1u;
+        unsigned home = image_hash_key(c->images[s].name, c->images[s].ink);
+        if (((next - home) & mask) >= ((next - hole) & mask)) {
+          c->image_hash[hole] = c->image_hash[next];
+          hole = next;
+        }
+      }
+      c->image_hash[hole] = 0;
+      return;
+    }
+    idx = (idx + 1u) & mask;
+  }
+}
+
+static wc_image_t *image_hash_find(wc_t *c, const char *asset, unsigned ink) {
+  unsigned mask = WC_IMAGE_HASH_SLOTS - 1u;
+  unsigned idx = image_hash_key(asset, ink);
+  while (c->image_hash[idx]) {
+    wc_image_t *image = &c->images[c->image_hash[idx] - 1u];
+    if (image->ink == ink && !strcmp(image->name, asset))
+      return image;
+    idx = (idx + 1u) & mask;
+  }
+  return NULL;
+}
+
+static uint64_t plane_key_hash(const void *key, size_t bytes) {
+  const uint8_t *p = (const uint8_t *)key;
+  uint64_t h = UINT64_C(14695981039346656037);
+  for (size_t i = 0; i < bytes; i++)
+    h = (h ^ p[i]) * UINT64_C(1099511628211);
+  return h;
+}
+
 void wc_evict_image(wc_t *c, wc_image_t *image) {
+  unsigned slot = (unsigned)(image - c->images);
+  if (slot < WC_IMAGE_SLOTS && image->pixels)
+    image_hash_remove(c, slot);
   c->image_bytes -= image->bytes;
   free(image->pixels);
   memset(image, 0, sizeof(*image));
@@ -100,8 +160,9 @@ void wc_plane_evict(wc_t *c, wc_cached_plane_t *plane) {
 const wc_image_t *wc_plane_find(wc_t *c, unsigned kind, const void *key,
                                     size_t bytes) {
   if (c->cache_disabled) return NULL;
+  uint64_t hash = plane_key_hash(key, bytes);
   for (wc_cached_plane_t *p = c->planes; p; p = p->next)
-    if (p->kind == kind && p->key_bytes == bytes &&
+    if (p->kind == kind && p->key_bytes == bytes && p->key_hash == hash &&
         !memcmp(p->key, key, bytes)) {
       p->image.last = c->serial;
       c->plane_hits++;
@@ -140,7 +201,8 @@ const wc_image_t *wc_plane_keep(wc_t *c, unsigned kind, const void *key,
   if (!p)
     return NULL;
   *p = (wc_cached_plane_t){
-      .next = c->planes, .image = *image, .key_bytes = bytes, .kind = kind};
+      .next = c->planes, .image = *image, .key_hash = plane_key_hash(key, bytes),
+      .key_bytes = bytes, .kind = kind};
   p->image.last = c->serial;
   p->image.bytes = total;
   memcpy(p->key, key, bytes);
@@ -218,37 +280,152 @@ void wc_image_coverage(wc_image_t *image) {
     }
 }
 
+#if defined(DIRECTOR64_WEBP) && DIRECTOR64_WEBP
+static bool wc_decode_webp_direct(bool d85, bool d7, bool modern,
+                                  const uint8_t *raw, uint32_t raw_length,
+                                  const uint8_t *header, uint32_t stored_length,
+                                  unsigned width, unsigned height, unsigned ink,
+                                  uint32_t *out, bool *follow_alpha) {
+  if (stored_length < 32 || !width || !height || width > UINT16_MAX ||
+      height > UINT16_MAX)
+    return false;
+  bool rgba32 = !memcmp(header, "FDI2", 4);
+  bool planes = !memcmp(header, "FDIA", 4);
+  bool plain = !memcmp(header, "FDI1", 4);
+  uint32_t alpha_offset = 0;
+  uint64_t plane_pixels = bitmap_plane_pixels(width, height);
+  bool valid;
+  if (planes)
+    valid = dg_fdia_valid(header, stored_length, width, height, &alpha_offset);
+  else
+    valid = (plain || rgba32) &&
+            32u + plane_pixels * (rgba32 ? 4u : 2u) == (uint64_t)stored_length &&
+            dg_fdi_be32(header + 4) == stored_length &&
+            dg_fdi_be16(header + 8) == width && dg_fdi_be16(header + 10) == height;
+  if (!valid)
+    return false;
+  if (!dg_webp_decode_rgba(raw, raw_length, (uint8_t *)out, width, height))
+    return false;
+  bool follow = dg_fdi_follow_alpha(header);
+  bool rich = dg_fdi_rich_text(header);
+  if (!modern) follow = false;
+  if (rich) follow = ink == 36;
+  *follow_alpha = follow;
+  if (d7 && !rich && ink == 32 && header[19] > 1) ink = 8;
+  size_t count = (size_t)width * height;
+  if (rgba32 && !rich) {
+    bool whole = dg_ink_whole_rect_v(d85, ink) && !follow;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    if (ink != 36 && !whole)
+      return true;
+    if (ink != 36 && whole) {
+      for (size_t i = 0; i < count; i++)
+        out[i] |= 0xff000000u;
+      return true;
+    }
+#endif
+    const uint8_t *bytes = (const uint8_t *)out;
+    for (size_t i = 0; i < count; i++) {
+      const uint8_t *p = bytes + i * 4;
+      uint32_t raw32 = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 |
+                       (uint32_t)p[2] << 8 | p[3];
+      out[i] = from8888(dg_bitmap_ink32_v(d85, raw32, ink, follow));
+    }
+    return true;
+  }
+  const uint8_t *bytes = (const uint8_t *)out;
+  for (size_t i = 0; i < count; i++) {
+    const uint8_t *p = bytes + i * 4;
+    uint32_t pixel;
+    if (rgba32) {
+      uint32_t raw32 = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 |
+                       (uint32_t)p[2] << 8 | p[3];
+      pixel = from8888(raw32);
+    } else if (planes) {
+      uint16_t word = (uint16_t)((unsigned)(p[0] >> 3) << 11 |
+                                 (unsigned)(p[1] >> 3) << 6 |
+                                 (unsigned)(p[2] >> 3) << 1 | (p[3] > 0));
+      uint8_t alpha = rich ? p[3] : dg_bitmap_alpha16(word, p[3], ink);
+      pixel = (from5551(word) & 0xffffffu) | (uint32_t)alpha << 24;
+    } else {
+      uint16_t word = (uint16_t)((unsigned)(p[0] >> 3) << 11 |
+                                 (unsigned)(p[1] >> 3) << 6 |
+                                 (unsigned)(p[2] >> 3) << 1 | (p[3] > 0));
+      pixel = from5551(rich ? word : dg_bitmap_ink16_v(d85, word, ink, follow));
+    }
+    if (rich) {
+      uint32_t packed = (pixel & 255) << 24 | (pixel & 0xff00) << 8 |
+                        (pixel >> 16 & 255) << 8 | pixel >> 24;
+      pixel = from8888(dg_rich_pixel32(packed, header, ink));
+    }
+    out[i] = pixel;
+  }
+  return true;
+}
+#endif
+
 const wc_image_t *wc_image(wc_t *c, lv_runtime_t *values, const char *asset,
                            unsigned width, unsigned height, unsigned ink) {
   if (!asset || !*asset || strlen(asset) >= sizeof(c->images[0].name)) {
     lv_fail(values, "missing native image file");
     return NULL;
   }
+  wc_image_t *hit = image_hash_find(c, asset, ink);
+  if (hit) {
+    hit->last = c->serial;
+    return hit;
+  }
   wc_image_t *free_slot = NULL;
   for (unsigned i = 0; i < WC_IMAGE_SLOTS; i++) {
-    wc_image_t *image = &c->images[i];
-    if (!image->pixels) {
-      if (!free_slot)
-        free_slot = image;
-      continue;
-    }
-    if (image->ink == ink && !strcmp(image->name, asset)) {
-      image->last = c->serial;
-      return image;
+    if (!c->images[i].pixels) {
+      free_slot = &c->images[i];
+      break;
     }
   }
-  // A pose cut to its coverage (film.rs trim) gives its own size.
-  uint8_t *data = NULL;
-  uint32_t length = 0;
-  if (!width && !height) {
-    data = wc_read_image_bytes(c, asset, &length);
-    if (!data || length < 32) {
-      free(data);
+  // Prefer a zero-copy view into mmap'd assets when the host provides one.
+  const uint8_t *raw = NULL;
+  uint8_t *owned = NULL;
+  uint32_t raw_length = 0;
+  if (c->host.view)
+    raw = c->host.view(c->host.ctx, asset, &raw_length);
+  if (!raw) {
+    uint32_t n = c->host.read(c->host.ctx, asset, NULL, 0);
+    owned = n ? malloc(n) : NULL;
+    if (!owned || c->host.read(c->host.ctx, asset, owned, n) != n) {
+      free(owned);
       lv_fail(values, "missing native image file");
       return NULL;
     }
-    width = dg_fdi_be16(data + 8);
-    height = dg_fdi_be16(data + 10);
+    raw = owned;
+    raw_length = n;
+  }
+  bool webp = false;
+  const uint8_t *header = raw;
+  uint32_t header_length = raw_length;
+#if defined(DIRECTOR64_WEBP) && DIRECTOR64_WEBP
+  if (dg_webp_packed(raw, raw_length)) {
+    unsigned hw = 0, hh = 0;
+    header = dg_webp_header(raw, raw_length, &header_length, &hw, &hh);
+    if (!header) {
+      free(owned);
+      lv_fail(values, "missing native image file");
+      return NULL;
+    }
+    webp = true;
+    if (!width && !height) {
+      width = hw;
+      height = hh;
+    }
+  } else
+#endif
+  if (!width && !height) {
+    if (raw_length < 32) {
+      free(owned);
+      lv_fail(values, "missing native image file");
+      return NULL;
+    }
+    width = dg_fdi_be16(raw + 8);
+    height = dg_fdi_be16(raw + 10);
   }
   size_t bytes = (size_t)width * height * 4;
   while ((c->image_bytes + bytes > c->image_budget || !free_slot) &&
@@ -258,43 +435,43 @@ const wc_image_t *wc_image(wc_t *c, lv_runtime_t *values, const char *asset,
         if (!c->images[i].pixels)
           free_slot = &c->images[i];
   if (!free_slot) {
-    free(data);
+    free(owned);
     lv_fail(values, "image cache handles exhausted");
     return NULL;
-  }
-  // The base-image budget is a soft target: assets used by this render stay
-  // pinned until it completes. Preserve that working-set policy when every
-  // remaining image is pinned; optional derived planes never over-admit.
-  if (!data) {
-    data = wc_read_image_bytes(c, asset, &length);
-    if (!data) {
-      lv_fail(values, "missing native image file");
-      return NULL;
-    }
   }
   uint32_t *pixels = malloc(bytes ? bytes : 4);
   bool follow = false;
   bool d85 = values && dg_p_d85(&values->profile);
   bool d7 = values && dg_p_d7(&values->profile);
   bool modern = !values || dg_p_modern(&values->profile);
-  bool ok = data && pixels &&
-            wc_decode_v(d85, d7, modern, data, length, width, height, ink, pixels, &follow);
-  int reg_x = ok ? (int16_t)dg_fdi_be16(data + 12) : 0, reg_y = ok ? (int16_t)dg_fdi_be16(data + 14) : 0;
-  unsigned depth = ok ? dg_fdi_depth(data) : 0;
-  bool rgb555 = ok && memcmp(data, "FDI2", 4);
-  bool rich_text = ok && dg_fdi_rich_text(data);
-  bool palette_brush = ok && dg_fdi_palette_brush(data);
+  bool ok = false;
+  if (pixels) {
+#if defined(DIRECTOR64_WEBP) && DIRECTOR64_WEBP
+    if (webp)
+      ok = wc_decode_webp_direct(d85, d7, modern, raw, raw_length, header,
+                                 header_length, width, height, ink, pixels, &follow);
+    else
+#endif
+      ok = wc_decode_v(d85, d7, modern, raw, raw_length, width, height, ink, pixels, &follow);
+  }
+  (void)webp;
+  int reg_x = ok ? (int16_t)dg_fdi_be16(header + 12) : 0;
+  int reg_y = ok ? (int16_t)dg_fdi_be16(header + 14) : 0;
+  unsigned depth = ok ? dg_fdi_depth(header) : 0;
+  bool rgb555 = ok && memcmp(header, "FDI2", 4);
+  bool rich_text = ok && dg_fdi_rich_text(header);
+  bool palette_brush = ok && dg_fdi_palette_brush(header);
   unsigned cover_l=0, cover_t=0, cover_r=0, cover_b=0;
-  bool planned = ok && dg_image_coverage_hint_v(d85, data, length, ink, follow, &cover_l, &cover_t, &cover_r, &cover_b);
-  free(data);
+  bool planned = ok && dg_image_coverage_hint_v(d85, header, header_length, ink, follow, &cover_l, &cover_t, &cover_r, &cover_b);
+  free(owned);
   if (!ok) {
 #ifdef DIRECTOR64_DEV_LENIENT
-    dev_print( "DEV invalid native image %s %ux%u ink %u length %u\n", asset, width, height, ink, length);
+    dev_print( "DEV invalid native image %s %ux%u ink %u length %u\n", asset, width, height, ink, header_length);
 #endif
     free(pixels);
-    if (data && pixels) {
+    if (pixels) {
       char message[160];
-      snprintf(message,sizeof(message),"invalid native image: %.40s expected=%ux%u bytes=%u",asset,width,height,length);
+      snprintf(message,sizeof(message),"invalid native image: %.40s expected=%ux%u bytes=%u",asset,width,height,header_length);
       lv_fail(values,message);
     } else lv_fail(values,"native image allocation");
     return NULL;
@@ -316,6 +493,7 @@ const wc_image_t *wc_image(wc_t *c, lv_runtime_t *values, const char *asset,
   image->reg_y = reg_y;
   if (planned) { image->cover_l=cover_l; image->cover_t=cover_t; image->cover_r=cover_r; image->cover_b=cover_b; }
   else wc_image_coverage(image);
+  image_hash_insert(c, (unsigned)(image - c->images));
   c->image_bytes += bytes;
   c->loads++;
   return image;
@@ -370,6 +548,24 @@ void wc_apply_mask(wc_t *c, dg_runtime_t *d, const dg_member_t *member, const dg
   // over the overlap, like the original.
   unsigned full_width = image->source_width ? image->source_width : image->width;
   unsigned full_height = image->source_height ? image->source_height : image->height;
+  // Precompute horizontal mask coordinate mapping once outside the y loop
+  // (avoids W*H 64-bit integer divisions on 32-bit ARM).
+  unsigned mx_stack[1024];
+  unsigned *mx_map = image->width <= 1024 ? mx_stack
+                                          : malloc((size_t)image->width * sizeof(unsigned));
+  if (mx_map) {
+    for (unsigned x = 0; x < image->width; x++) {
+      int64_t px = (int64_t)x + (image->source_width ? image->source_x : 0);
+      if (trimmed) {
+        int64_t ax = px * member->width / full_width - offset_x;
+        mx_map[x] = (ax < 0 || ax >= mask->width)
+                        ? UINT_MAX
+                        : (unsigned)(ax * width / mask->width);
+      } else {
+        mx_map[x] = px >= 0 && px < width ? (unsigned)px : width - 1;
+      }
+    }
+  }
   for (unsigned y = 0; y < image->height; y++) {
     int64_t py = (int64_t)y + (image->source_height ? image->source_y : 0);
     unsigned my = py >= 0 && py < height ? (unsigned)py : height - 1;
@@ -377,30 +573,45 @@ void wc_apply_mask(wc_t *c, dg_runtime_t *d, const dg_member_t *member, const dg
     // authored member coordinate, then authored mask coordinate to texel.
     // Combining the divisions changes phase for nonintegral prescaling.
     int64_t ay = py * member->height / full_height - offset_y;
+    uint32_t *dst_row = &image->pixels[(size_t)y * image->width];
     if (trimmed && (ay < 0 || ay >= mask->height)) {
       for (unsigned x = 0; x < image->width; x++)
-        image->pixels[(size_t)y * image->width + x] &= 0x00ffffffu;
+        dst_row[x] &= 0x00ffffffu;
       continue;
     }
     if (trimmed)
       my = (unsigned)(ay * height / mask->height);
-    for (unsigned x = 0; x < image->width; x++) {
-      int64_t px = (int64_t)x + (image->source_width ? image->source_x : 0);
-      unsigned mx = px >= 0 && px < width ? (unsigned)px : width - 1;
-      if (trimmed) {
-        int64_t ax = px * member->width / full_width - offset_x;
-        if (ax < 0 || ax >= mask->width) {
-          image->pixels[(size_t)y * image->width + x] &= 0x00ffffffu;
+    const uint32_t *mask_row = &mask_pixels[(size_t)my * width];
+    if (mx_map) {
+      for (unsigned x = 0; x < image->width; x++) {
+        unsigned mx = mx_map[x];
+        if (mx == UINT_MAX) {
+          dst_row[x] &= 0x00ffffffu;
           continue;
         }
-        mx = (unsigned)(ax * width / mask->width);
+        uint32_t mask_pixel = mask_row[mx];
+        unsigned alpha = dg_mask_alpha_v(d85, mask_pixel, dst_row[x] >> 24, image->follow_alpha);
+        dst_row[x] = (dst_row[x] & 0x00ffffffu) | (uint32_t)alpha << 24;
       }
-      uint32_t mask_pixel = mask_pixels[(size_t)my * width + mx];
-      uint32_t *pixel = &image->pixels[(size_t)y * image->width + x];
-      unsigned alpha = dg_mask_alpha_v(d85, mask_pixel, *pixel >> 24, image->follow_alpha);
-      *pixel = (*pixel & 0x00ffffffu) | (uint32_t)alpha << 24;
+    } else {
+      for (unsigned x = 0; x < image->width; x++) {
+        int64_t px = (int64_t)x + (image->source_width ? image->source_x : 0);
+        unsigned mx = px >= 0 && px < width ? (unsigned)px : width - 1;
+        if (trimmed) {
+          int64_t ax = px * member->width / full_width - offset_x;
+          if (ax < 0 || ax >= mask->width) {
+            dst_row[x] &= 0x00ffffffu;
+            continue;
+          }
+          mx = (unsigned)(ax * width / mask->width);
+        }
+        uint32_t mask_pixel = mask_row[mx];
+        unsigned alpha = dg_mask_alpha_v(d85, mask_pixel, dst_row[x] >> 24, image->follow_alpha);
+        dst_row[x] = (dst_row[x] & 0x00ffffffu) | (uint32_t)alpha << 24;
+      }
     }
   }
+  if (mx_map && mx_map != mx_stack) free(mx_map);
   wc_image_coverage(image);
 }
 

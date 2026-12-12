@@ -20,6 +20,8 @@
 typedef struct {
   // Converted asset bytes by cast name; returns the length, 0 when missing.
   uint32_t (*asset)(void *ctx, const char *name, uint8_t *out, uint32_t cap);
+  // Optional zero-copy view into mmap'd immutable asset bytes; NULL if unavailable.
+  const uint8_t *(*asset_view)(void *ctx, const char *name, uint32_t *length);
   // Coverage of one text box, width*height bytes, set in `style` (NULL: the
   // builtin font); false without a font.
   bool (*text)(void *ctx, const char *utf8, int width, int height,

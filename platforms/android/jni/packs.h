@@ -44,6 +44,9 @@ static inline const uint8_t *pack_data(const pack_t *pack, const pack_entry_t *e
 // importer keeps images deflated ("D64Z", the raw length big-endian, raw
 // deflate; compiler/src/convert/files.rs). 0 when missing or corrupt.
 uint32_t pack_read(const pack_t *, const char *name, uint8_t *out, uint32_t cap);
+// Zero-copy pointer into an uncompressed/WebP entry in the mmap'd pack blob;
+// returns NULL if missing or D64Z-deflated (caller falls back to pack_read).
+const uint8_t *pack_view(const pack_t *, const char *name, uint32_t *length);
 // A whole asset under assets/game/, NUL-terminated; NULL when missing.
 char *game_asset(const char *name, size_t *length);
 // A whole file, NUL-terminated; NULL on failure.

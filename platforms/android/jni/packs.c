@@ -185,6 +185,18 @@ const pack_entry_t *pack_find(const pack_t *pack, const char *name) {
   return bsearch(&key, pack->entries, pack->count, sizeof(pack_entry_t), by_name);
 }
 
+const uint8_t *pack_view(const pack_t *pack, const char *name, uint32_t *length) {
+  const pack_entry_t *e = pack_find(pack, name);
+  if (!e)
+    return NULL;
+  const uint8_t *data = pack_data(pack, e);
+  if (e->length >= 8 && !memcmp(data, "D64Z", 4))
+    return NULL;
+  if (length)
+    *length = e->length;
+  return data;
+}
+
 uint32_t pack_read(const pack_t *pack, const char *name, uint8_t *out, uint32_t cap) {
   const pack_entry_t *e = pack_find(pack, name);
   if (!e)

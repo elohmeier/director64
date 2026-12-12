@@ -108,6 +108,8 @@ def makefile(game: GameSpec, output: Path, abis: list[str], *, validation: bool 
         (gen / "game_profile.h").write_text(header)
     sources = runtime_build.runtime_sources(game) + list(HOST_SOURCES)
     flags = runtime_build.runtime_flags(game, output) + [
+        "-O3",
+        "-flto=thin",
         "-Iplatforms/android/jni",
         f"-DWEB_IMAGE_BUDGET={IMAGE_BUDGET}u",
         "-fPIC",
@@ -120,12 +122,19 @@ def makefile(game: GameSpec, output: Path, abis: list[str], *, validation: bool 
     ]
     if validation:
         flags.append("-DDIRECTOR64_ANDROID_VALIDATION=1")
+    abi_flags = {
+        # Ensure NEON SIMD is active for both the compositor kernels and libwebp.
+        "armeabi-v7a": "-mfpu=neon",
+        "arm64-v8a": "",
+        "x86_64": "",
+    }
     flags_text = " ".join(shlex.quote(f) for f in flags)
     rel = output.relative_to(root).as_posix()
     lines = ["NDK_BIN := $(ANDROID_NDK)/toolchains/llvm/prebuilt/linux-x86_64/bin", ".SUFFIXES:"]
     targets = []
     for abi in abis:
         cc = f"$(NDK_BIN)/clang --target={ABIS[abi]}{MIN_SDK}"
+        extra = f" {abi_flags[abi]}" if abi_flags.get(abi) else ""
         objects = []
         for source in sources:
             obj = f"{rel}/obj/{abi}/{source.removesuffix('.c').replace('/', '__')}.o"
@@ -133,7 +142,7 @@ def makefile(game: GameSpec, output: Path, abis: list[str], *, validation: bool 
             lines += [
                 f"{obj}: {source} {rel}/Makefile",
                 "\t@mkdir -p $(dir $@)",
-                f"\t{cc} {flags_text} -MMD -MP -c {source} -o $@",
+                f"\t{cc} {flags_text}{extra} -MMD -MP -c {source} -o $@",
                 f"-include {obj.removesuffix('.o')}.d",
             ]
         lib = f"{rel}/lib/{abi}/lib{library(game)}.so"
@@ -142,7 +151,7 @@ def makefile(game: GameSpec, output: Path, abis: list[str], *, validation: bool 
         lines += [
             f"{lib}: {' '.join(objects)}",
             "\t@mkdir -p $(dir $@) $(dir " + symbols + ")",
-            f"\t{cc} -shared -Wl,--gc-sections -Wl,-z,max-page-size=16384 "
+            f"\t{cc} -shared -flto=thin -Wl,--gc-sections -Wl,-z,max-page-size=16384 "
             f"-Wl,--build-id -Wl,--exclude-libs,ALL -fopenmp -static-openmp "
             f"-o {symbols} $^ {' '.join(LIBS)}",
             f"\t$(NDK_BIN)/llvm-strip --strip-unneeded -o $@ {symbols}",

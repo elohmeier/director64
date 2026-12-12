@@ -559,9 +559,22 @@ static unsigned imaging_ink(dg_runtime_t *d, lv_t value) {
 }
 static uint32_t imaging_over(uint32_t source, uint32_t destination, unsigned alpha,
                               unsigned dest_alpha, unsigned ink) {
-  unsigned out_alpha = alpha + (dest_alpha * (255 - alpha) + 127) / 255;
+  if (ink == 0) {
+    if (alpha == 255u) return source | 0xff000000u;
+    if (dest_alpha == 255u) return dg_rgba_blend_opaque(destination, source, alpha);
+  }
+  unsigned out_alpha = alpha + dg_div255(dest_alpha * (255u - alpha) + 127u);
   uint32_t out = out_alpha << 24;
   if (!out_alpha) return source & 0xffffffu;
+  if (dest_alpha == 255u) {
+    for (unsigned shift = 0; shift < 24; shift += 8) {
+      unsigned s = dg_ink_channel(source >> shift & 255u, destination >> shift & 255u, ink);
+      unsigned dest = destination >> shift & 255u;
+      unsigned value = dg_div255(s * alpha + dest * (255u - alpha) + 127u);
+      out |= value << shift;
+    }
+    return out;
+  }
   for (unsigned shift = 0; shift < 24; shift += 8) {
     unsigned s = dg_ink_channel(source >> shift & 255u, destination >> shift & 255u, ink);
     unsigned dest = destination >> shift & 255u;
@@ -626,13 +639,43 @@ static bool imaging_pixels(dg_runtime_t *d, dg_image_entry_t *dest, unsigned arg
   if (t < 0) t = 0;
   if (rr > (int)dest->image.width) rr = (int)dest->image.width;
   if (bb > (int)dest->image.height) bb = (int)dest->image.height;
-  for (int y = t; y < bb; y++) for (int x = l; x < rr; x++) {
-    float u, v;
-    if (is_quad) { if (!dg_quad_uv(quad, x + .5f, y + .5f, &u, &v)) continue; }
-    else { u = (x + .5f - box[0]) / (box[2] - box[0]); v = (y + .5f - box[1]) / (box[3] - box[1]); }
-    int sx = (int)floorf(src[0] + u * (src[2] - src[0]));
-    int sy = (int)floorf(src[1] + v * (src[3] - src[1]));
-    if (sx < 0 || sy < 0 || (unsigned)sx >= source->image.width || (unsigned)sy >= source->image.height) continue;
+  // Precompute column mapping for axis-aligned copyPixels (avoid per-pixel float division + floorf).
+  int sx_stack[1024];
+  int *sx_map = NULL;
+  float box_w = (float)(box[2] - box[0]), box_h = (float)(box[3] - box[1]);
+  float src_w = (float)(src[2] - src[0]), src_h = (float)(src[3] - src[1]);
+  if (!is_quad && rr > l && box[2] != box[0] && box[3] != box[1]) {
+    int span = rr - l;
+    sx_map = span <= 1024 ? sx_stack : malloc((size_t)span * sizeof(int));
+    if (sx_map) {
+      for (int x = l; x < rr; x++) {
+        float u = (x + .5f - box[0]) / box_w;
+        int sx = (int)floorf(src[0] + u * src_w);
+        sx_map[x - l] = (sx >= 0 && (unsigned)sx < source->image.width) ? sx : -1;
+      }
+    }
+  }
+  for (int y = t; y < bb; y++) {
+    int row_sy = -1;
+    if (sx_map) {
+      float v = (y + .5f - box[1]) / box_h;
+      row_sy = (int)floorf(src[1] + v * src_h);
+      if (row_sy < 0 || (unsigned)row_sy >= source->image.height) continue;
+    }
+    for (int x = l; x < rr; x++) {
+      int sx, sy;
+      if (sx_map) {
+        sx = sx_map[x - l];
+        if (sx < 0) continue;
+        sy = row_sy;
+      } else {
+        float u, v;
+        if (is_quad) { if (!dg_quad_uv(quad, x + .5f, y + .5f, &u, &v)) continue; }
+        else { u = (x + .5f - box[0]) / box_w; v = (y + .5f - box[1]) / box_h; }
+        sx = (int)floorf(src[0] + u * src_w);
+        sy = (int)floorf(src[1] + v * src_h);
+        if (sx < 0 || sy < 0 || (unsigned)sx >= source->image.width || (unsigned)sy >= source->image.height) continue;
+      }
     uint32_t pixel = pixels[(size_t)sy * source->image.width + (unsigned)sx];
     unsigned coverage = source->image.use_alpha ? pixel >> 24 : 255;
     if (mask) {
@@ -669,7 +712,9 @@ static bool imaging_pixels(dg_runtime_t *d, dg_image_entry_t *dest, unsigned arg
     }
     dest->image.pixels[at] = imaging_quantize(&dest->image,
         imaging_over(pixel, old, coverage, dest->image.use_alpha ? old >> 24 : 255, operation));
+    }
   }
+  if (sx_map && sx_map != sx_stack) free(sx_map);
   free(scratch); dg_imaging_changed(d, dest); return true;
 }
 bool dg_imaging_call(dg_runtime_t *d, const char *name, unsigned argc,

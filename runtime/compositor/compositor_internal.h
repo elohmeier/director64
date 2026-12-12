@@ -10,6 +10,7 @@
 typedef struct wc_cached_plane {
   struct wc_cached_plane *next;
   wc_image_t image;
+  uint64_t key_hash;
   size_t key_bytes;
   unsigned kind;
   unsigned char key[];

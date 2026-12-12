@@ -120,12 +120,26 @@ int wc_native_cursor(dg_runtime_t *d) {
 }
 void wc_draw_cursor(wc_t *c, dg_runtime_t *d, dg_cursor_t cursor,
                         int pointer_x, int pointer_y) {
+  c->cursor_rect_valid = false;
   if (!cursor.image && cursor.resource == 200)
     return; // Director's hidden cursor.
   if (!cursor.image && cursor.resource >= 0 && cursor.resource < 32 &&
       (d->profile.source_cursor_mask & (UINT32_C(1) << (unsigned)cursor.resource))) {
     const wc_resource_cursor_t *source=wc_source_cursor(c,d->values,(unsigned)cursor.resource);
     if (!source) return;
+    int cl = pointer_x - (int)source->hot_x;
+    int ct = pointer_y - (int)source->hot_y;
+    int cr = cl + (int)source->width;
+    int cb = ct + (int)source->height;
+    if (cl < 0) cl = 0;
+    if (ct < 0) ct = 0;
+    if (cr > (int)c->width) cr = (int)c->width;
+    if (cb > (int)c->height) cb = (int)c->height;
+    if (cr > cl && cb > ct) {
+      c->cursor_rect[0] = cl; c->cursor_rect[1] = ct;
+      c->cursor_rect[2] = cr; c->cursor_rect[3] = cb;
+      c->cursor_rect_valid = true;
+    }
     for (unsigned row=0;row<source->height;row++)
       for (unsigned column=0;column<source->width;column++) {
         int x=pointer_x-(int)source->hot_x+(int)column;
@@ -140,6 +154,19 @@ void wc_draw_cursor(wc_t *c, dg_runtime_t *d, dg_cursor_t cursor,
   const dg_cursor_bitmap_t *bitmap = cursor_bitmap(c, d, cursor);
   if (!bitmap)
     return;
+  int cl = pointer_x - bitmap->hot_x;
+  int ct = pointer_y - bitmap->hot_y;
+  int cr = cl + DG_CURSOR_SIZE;
+  int cb = ct + DG_CURSOR_SIZE;
+  if (cl < 0) cl = 0;
+  if (ct < 0) ct = 0;
+  if (cr > (int)c->width) cr = (int)c->width;
+  if (cb > (int)c->height) cb = (int)c->height;
+  if (cr > cl && cb > ct) {
+    c->cursor_rect[0] = cl; c->cursor_rect[1] = ct;
+    c->cursor_rect[2] = cr; c->cursor_rect[3] = cb;
+    c->cursor_rect_valid = true;
+  }
   uint16_t pixels[256];
   dg_cursor_pixels(bitmap, pixels);
   for (int row = 0; row < DG_CURSOR_SIZE; row++)

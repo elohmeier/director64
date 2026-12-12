@@ -190,6 +190,12 @@ static uint32_t host_asset(void *ctx, const char *name, uint8_t *out,
   return length;
 }
 
+static const uint8_t *host_asset_view(void *ctx, const char *name,
+                                      uint32_t *length) {
+  (void)ctx;
+  return pack_view(&images, name, length);
+}
+
 // Text is set by the activity with Android's own text renderer, as the page
 // sets it on a canvas (player.js textRasterizer).
 static bool host_text(void *ctx, const char *utf8, int width, int height,
@@ -456,9 +462,14 @@ static bool present(const uint32_t *pixels) {
   ANativeWindow_Buffer buffer;
   if (ANativeWindow_lock(target, &buffer, NULL) == 0) {
     uint32_t *out = buffer.bits;
-    for (int y = 0; y < height && y < buffer.height; y++)
-      memcpy(out + (size_t)y * (size_t)buffer.stride, pixels + (size_t)y * (size_t)width,
-             (size_t)(buffer.width < width ? buffer.width : width) * 4);
+    if (buffer.stride == width && buffer.width >= width && buffer.height >= height) {
+      memcpy(out, pixels, (size_t)width * (size_t)height * 4);
+    } else {
+      size_t copy_bytes = (size_t)(buffer.width < width ? buffer.width : width) * 4;
+      for (int y = 0; y < height && y < buffer.height; y++)
+        memcpy(out + (size_t)y * (size_t)buffer.stride, pixels + (size_t)y * (size_t)width,
+               copy_bytes);
+    }
     posted=ANativeWindow_unlockAndPost(target)==0;
   }
   pthread_mutex_lock(&state);
@@ -701,6 +712,7 @@ static void *game(void *arg) {
   }
   web_runtime_host((web_host_t){
       .asset = host_asset,
+      .asset_view = host_asset_view,
       .text = host_text,
       .layout = host_layout,
       .rich_text=host_text_rich,.rich_layout=host_layout_rich,
@@ -723,10 +735,10 @@ static void *game(void *arg) {
   audio_suspend(holds != 0);
   pthread_mutex_unlock(&state);
   video_init(&videos);
-  // The compositor's OpenMP workers sleep between draws instead of spinning
-  // for libomp's default 200 ms, which would keep idle cores busy.
-  setenv("KMP_BLOCKTIME", "0", 1);
-  setenv("OMP_WAIT_POLICY", "passive", 1);
+  // Keep OpenMP workers warm across consecutive bitmap draws within one frame
+  // (2 ms avoids futex wake/sleep thrashing between layers) while still
+  // parking cleanly when idle between frames.
+  setenv("KMP_BLOCKTIME", "2", 1);
   unsigned seed = (unsigned)(now() * 1e6) ^ (unsigned)getpid() * 2654435761u;
 #ifdef DIRECTOR64_ANDROID_VALIDATION
   seed = 42; // Repeatable port observations; original projector seeds are unobserved.
@@ -989,11 +1001,19 @@ static void *game(void *arg) {
       service_cost = render_cost = present_cost = 0;
       window_start = t;
     }
-    // Until the next tick is owed.
+    // Until the next tick is owed (absolute CLOCK_MONOTONIC avoids wakeup drift).
     double wait = (1e6 - phase) / 60e6 - (now() - last);
     if (wait > 0) {
-      struct timespec ts = {0, (long)(wait * 1e9)};
-      nanosleep(&ts, NULL);
+      struct timespec wake;
+      clock_gettime(CLOCK_MONOTONIC, &wake);
+      long add_ns = (long)(wait * 1e9);
+      wake.tv_sec += add_ns / 1000000000L;
+      wake.tv_nsec += add_ns % 1000000000L;
+      if (wake.tv_nsec >= 1000000000L) {
+        wake.tv_sec++;
+        wake.tv_nsec -= 1000000000L;
+      }
+      clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake, NULL);
     }
   }
 done:

@@ -412,6 +412,50 @@ static void check_prefix(void) {
   dg_films_dispose(&director);
   dg_images_dispose(&director);
 }
+static uint8_t view_fdi[32 + 12 * 8 * 4];
+static unsigned view_calls;
+static const uint8_t *view_asset(void *ctx, const char *name, uint32_t *len) {
+  (void)ctx;
+  if (strncmp(name, "view-", 5) != 0)
+    return NULL;
+  view_calls++;
+  *len = sizeof(view_fdi);
+  return view_fdi;
+}
+static void check_image_hash_eviction(void) {
+  // Verify O(1) image hash table survives heavy LRU eviction (backward-shift
+  // deletion) and zero-copy host.view hits without calling host.read.
+  assert(read_asset(NULL, "color.fdi", view_fdi, sizeof(view_fdi)) == sizeof(view_fdi));
+  lv_init(&values, (lv_services_t){0}, NULL, NULL, 0, 1);
+  // Budget holds 32 12x8 RGBA images (32 * 384 = 12288 bytes).
+  wc_init(&actual, (wc_host_t){.read = read_asset, .view = view_asset}, 32u * 12u * 8u * 4u);
+  unsigned start_reads = asset_reads;
+  view_calls = 0;
+  char name[32];
+  for (unsigned i = 0; i < 160; i++) {
+    actual.serial++;
+    snprintf(name, sizeof(name), "view-%u.fdi", i);
+    const wc_image_t *img = wc_image(&actual, &values, name, 12, 8, i & 1 ? 8 : 0);
+    assert(img && !values.failed);
+  }
+  assert(asset_reads == start_reads);
+  assert(view_calls == 160);
+  assert(actual.evictions >= 120);
+  // Every resident entry must be findable by hash without triggering a new view.
+  unsigned before_view = view_calls;
+  unsigned resident = 0;
+  for (unsigned i = 0; i < WC_IMAGE_SLOTS; i++) {
+    if (!actual.images[i].pixels)
+      continue;
+    resident++;
+    const wc_image_t *found = wc_image(&actual, &values, actual.images[i].name,
+                                       12, 8, actual.images[i].ink);
+    assert(found == &actual.images[i]);
+  }
+  assert(resident > 0 && resident <= 32);
+  assert(view_calls == before_view);
+  wc_release(&actual);
+}
 int main(void) {
   wc_init(&actual, (wc_host_t){.read = read_asset}, 4u * 1024u * 1024u);
   wc_init(&reference, (wc_host_t){.read = read_asset}, 4u * 1024u * 1024u);
@@ -444,9 +488,31 @@ int main(void) {
   assert(actual.plane_hits > hits && actual.plane_builds == builds &&
          asset_reads == reads);
   unsigned scenes = actual.scene_renders;
-  for (int i = 0; i < 30; i++)
-    wc_render(&actual, &director, 100 + i, 100, true, 0);
+  for (int i = 0; i < 30; i++) {
+    int cx = 100 + i * 3, cy = 100 + (i & 7);
+    wc_render(&actual, &director, cx, cy, true, 0);
+    wc_render(&reference, &director, cx, cy, true, 0);
+    assert(!memcmp(actual.pixels, reference.pixels, sizeof(actual.pixels)));
+  }
   assert(actual.scene_renders == scenes);
+  // Hiding the cursor must restore the previous cursor rect cleanly.
+  wc_render(&actual, &director, 0, 0, false, 0);
+  wc_render(&reference, &director, 0, 0, false, 0);
+  assert(!memcmp(actual.pixels, reference.pixels, sizeof(actual.pixels)));
+  // Cursor active across a damage-rect sprite move must also stay exact.
+  wc_render(&actual, &director, 35, 35, true, 0);
+  wc_render(&reference, &director, 35, 35, true, 0);
+  assert(!memcmp(actual.pixels, reference.pixels, sizeof(actual.pixels)));
+  director.sprites[1].value.x += 5;
+  dg_sprite_changed(&director, 1);
+  wc_render(&actual, &director, 120, 90, true, 0);
+  wc_render(&reference, &director, 120, 90, true, 0);
+  assert(!memcmp(actual.pixels, reference.pixels, sizeof(actual.pixels)));
+  director.sprites[1].value.x -= 5;
+  dg_sprite_changed(&director, 1);
+  wc_render(&actual, &director, 0, 0, false, 0);
+  wc_render(&reference, &director, 0, 0, false, 0);
+  assert(!memcmp(actual.pixels, reference.pixels, sizeof(actual.pixels)));
   members[4].reg_x = 3;
   changed_compare(true); // Same-address source geometry mutation.
   members[5].reg_x = -2;
@@ -501,6 +567,7 @@ int main(void) {
   dg_films_dispose(&director);
   dg_images_dispose(&director);
   check_prefix();
+  check_image_hash_eviction();
   puts("web render cache: cropped/full pixels, transforms, masks, palette/live "
        "edits, cursor and budgets passed");
 }

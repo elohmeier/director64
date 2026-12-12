@@ -22,6 +22,9 @@ typedef struct {
 typedef struct {
   dg_flash_raster_t source;
   float matrix[6];
+  float inv[4]; // precomputed inverse of matrix[0..3] (scaled by 1/det)
+  bool has_inv;
+  int clip[4]; // layer transformed bounds [l, t, r, b] in parent space
   unsigned depth, mask_end;
   bool color;
   int16_t cxform[8];
@@ -128,28 +131,31 @@ static bool dg_flash_raster_allocate(dg_runtime_t *d, dg_flash_raster_t *out,
   *out = (dg_flash_raster_t){l, t, width, height, pixels};
   return true;
 }
-static uint32_t dg_flash_raster_sample(const dg_flash_raster_layer_t *layer,
-                                       float x, float y) {
-  const float *m = layer->matrix;
-  float determinant = m[0] * m[3] - m[1] * m[2];
-  if (fabsf(determinant) < 0.0000001f)
+static inline uint32_t dg_flash_raster_sample(const dg_flash_raster_layer_t *layer,
+                                              float x, float y) {
+  if (!layer->has_inv)
     return 0;
-  x -= m[4];
-  y -= m[5];
-  float u = (m[3] * x - m[2] * y) / determinant - layer->source.left;
-  float v = (-m[1] * x + m[0] * y) / determinant - layer->source.top;
+  x -= layer->matrix[4];
+  y -= layer->matrix[5];
+  float u = layer->inv[0] * x + layer->inv[1] * y - layer->source.left;
+  float v = layer->inv[2] * x + layer->inv[3] * y - layer->source.top;
   if (u < 0 || v < 0 || u >= layer->source.width || v >= layer->source.height)
     return 0;
   uint32_t pixel =
       layer->source
           .pixels[(size_t)(unsigned)v * layer->source.width + (unsigned)u];
+  if (!layer->color) {
+    if (layer->alpha == 100.0f)
+      return pixel;
+    unsigned a = (unsigned)((pixel >> 24) * layer->alpha / 100.0f);
+    return (pixel & 0xffffffu) | (a << 24);
+  }
   unsigned bytes[4] = {pixel & 255, (pixel >> 8) & 255, (pixel >> 16) & 255,
                        pixel >> 24};
-  if (layer->color)
-    for (unsigned n = 0; n < 4; n++) {
-      int value = (int)bytes[n] * layer->cxform[n] / 256 + layer->cxform[n + 4];
-      bytes[n] = (unsigned)(value < 0 ? 0 : value > 255 ? 255 : value);
-    }
+  for (unsigned n = 0; n < 4; n++) {
+    int value = (int)bytes[n] * layer->cxform[n] / 256 + layer->cxform[n + 4];
+    bytes[n] = (unsigned)(value < 0 ? 0 : value > 255 ? 255 : value);
+  }
   bytes[3] = (unsigned)(bytes[3] * layer->alpha / 100);
   return bytes[0] | (bytes[1] << 8) | (bytes[2] << 16) | (bytes[3] << 24);
 }
@@ -344,10 +350,20 @@ static bool dg_flash_raster_instance(dg_runtime_t *d,
       continue;
     const dg_flash_raster_t *s = &layer->source;
     float *m = layer->matrix;
+    float det = m[0] * m[3] - m[1] * m[2];
+    if (fabsf(det) >= 0.0000001f) {
+      float inv_det = 1.0f / det;
+      layer->inv[0] = m[3] * inv_det;
+      layer->inv[1] = -m[2] * inv_det;
+      layer->inv[2] = -m[1] * inv_det;
+      layer->inv[3] = m[0] * inv_det;
+      layer->has_inv = true;
+    }
     float px[4] = {(float)s->left, (float)s->left + s->width,
                    (float)s->left + s->width, (float)s->left};
     float py[4] = {(float)s->top, (float)s->top, (float)s->top + s->height,
                    (float)s->top + s->height};
+    int ll = 0, lt = 0, lr = 0, lb = 0;
     for (unsigned k = 0; k < 4; k++) {
       float x = m[0] * px[k] + m[2] * py[k] + m[4],
             y = m[1] * px[k] + m[3] * py[k] + m[5];
@@ -359,6 +375,14 @@ static bool dg_flash_raster_instance(dg_runtime_t *d,
       }
       int l = (int)floorf(x), t = (int)floorf(y), r = (int)ceilf(x),
           b = (int)ceilf(y);
+      if (!k) {
+        ll = l; lr = r; lt = t; lb = b;
+      } else {
+        if (l < ll) ll = l;
+        if (r > lr) lr = r;
+        if (t < lt) lt = t;
+        if (b > lb) lb = b;
+      }
       if (!any) {
         left = l;
         right = r;
@@ -376,6 +400,10 @@ static bool dg_flash_raster_instance(dg_runtime_t *d,
           bottom = b;
       }
     }
+    layer->clip[0] = ll;
+    layer->clip[1] = lt;
+    layer->clip[2] = lr;
+    layer->clip[3] = lb;
   }
   if (root) {
     left = top = 0;
@@ -388,26 +416,42 @@ static bool dg_flash_raster_instance(dg_runtime_t *d,
   if (ok && out->pixels)
     for (unsigned n = 0; n < count; n++) {
       const dg_flash_raster_layer_t *layer = &layers[n];
-      if (!layer->source.pixels || layer->mask_end)
+      if (!layer->source.pixels || layer->mask_end || !layer->has_inv)
         continue;
-      for (unsigned y = 0; y < out->height; y++)
-        for (unsigned x = 0; x < out->width; x++) {
-          float px = (float)out->left + x + 0.5f,
-                py = (float)out->top + y + 0.5f;
+      int x0 = layer->clip[0] - out->left;
+      int y0 = layer->clip[1] - out->top;
+      int x1 = layer->clip[2] - out->left;
+      int y1 = layer->clip[3] - out->top;
+      if (x0 < 0) x0 = 0;
+      if (y0 < 0) y0 = 0;
+      if (x1 > (int)out->width) x1 = (int)out->width;
+      if (y1 > (int)out->height) y1 = (int)out->height;
+      if (x1 <= x0 || y1 <= y0)
+        continue;
+      bool has_masks = false;
+      for (unsigned mask = 0; mask < n; mask++)
+        if (layers[mask].mask_end >= layer->depth && layers[mask].mask_end) {
+          has_masks = true;
+          break;
+        }
+      for (int y = y0; y < y1; y++) {
+        float py = (float)out->top + y + 0.5f;
+        uint32_t *dst_row = out->pixels + (size_t)y * out->width;
+        for (int x = x0; x < x1; x++) {
+          float px = (float)out->left + x + 0.5f;
           uint32_t source = dg_flash_raster_sample(layer, px, py);
           unsigned alpha = source >> 24;
           if (!alpha)
             continue;
-          for (unsigned mask = 0; mask < n && alpha; mask++)
-            if (layers[mask].mask_end >= layer->depth && layers[mask].mask_end)
-              alpha = alpha *
-                      (dg_flash_raster_sample(&layers[mask], px, py) >> 24) /
-                      255;
-          if (alpha) {
-            size_t at = (size_t)y * out->width + x;
-            out->pixels[at] = dg_rgba_blend(out->pixels[at], source, alpha);
-          }
+          if (has_masks)
+            for (unsigned mask = 0; mask < n && alpha; mask++)
+              if (layers[mask].mask_end >= layer->depth && layers[mask].mask_end)
+                alpha = dg_div255(alpha *
+                        (dg_flash_raster_sample(&layers[mask], px, py) >> 24));
+          if (alpha)
+            dst_row[x] = dg_rgba_blend(dst_row[x], source, alpha);
         }
+      }
     }
   for (unsigned n = 0; n < count; n++)
     free(layers[n].source.pixels);

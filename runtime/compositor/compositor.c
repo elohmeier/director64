@@ -15,6 +15,10 @@
 #endif
 #include <stdlib.h>
 #include <string.h>
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#include <arm_neon.h>
+#define WC_HAVE_NEON 1
+#endif
 #include "buttons.h"
 #include "compositor_internal.h"
 #include "compositor_film.h"
@@ -50,6 +54,8 @@ void wc_release(wc_t *c) {
   c->damage_items = c->damage_scratch = NULL;
   c->damage_item_count = c->damage_item_cap = c->damage_scratch_cap = 0;
   c->damage_valid = false;
+  c->pixels_synced = false;
+  c->cursor_rect_valid = false;
   for (unsigned i=0;i<8;i++) { free(c->film_scratch[i]); c->film_scratch[i]=NULL; }
   c->target=NULL; c->film_depth=0;
   while (c->planes) plane_evict(c, c->planes);
@@ -59,6 +65,7 @@ void wc_release(wc_t *c) {
   for (unsigned i = 0; i < WC_IMAGE_SLOTS; i++)
     if (c->images[i].pixels)
       evict(c, &c->images[i]);
+  memset(c->image_hash, 0, sizeof(c->image_hash));
   for (unsigned i = 0; i < WC_TEXT_SLOTS; i++) {
     free(c->texts[i].coverage);
     free(c->texts[i].runs);
@@ -69,6 +76,8 @@ void wc_release(wc_t *c) {
 void wc_cache_enabled(wc_t *c, bool enabled) {
   c->cache_disabled = !enabled;
   c->damage_valid = false;
+  c->pixels_synced = false;
+  c->cursor_rect_valid = false;
   while (c->planes) plane_evict(c, c->planes);
   // Preserve retained scene/fade history: a validation switch must not erase
   // the previous frame needed by palette transitions and trails.
@@ -163,16 +172,156 @@ static void bitmap_work(wc_t *c,dg_runtime_t *d,const dg_sprite_t *sprite,
 // Rows of one large bitmap draw are independent: each writes only its own
 // destination row from read-only sources, so splitting them across cores
 // leaves every pixel unchanged. Small draws stay on the calling thread.
+// Interleaved 8-row chunks avoid load imbalance on sparse masks/rain.
 #ifdef _OPENMP
 #define WC_PARALLEL_PIXELS 32768u
 #define WC_PRAGMA(x) _Pragma(#x)
 #define WC_PARALLEL_ROWS(area, reductions) \
-  WC_PRAGMA(omp parallel for schedule(static) reductions if((area) >= WC_PARALLEL_PIXELS))
+  WC_PRAGMA(omp parallel for schedule(static, 8) reductions if((area) >= WC_PARALLEL_PIXELS))
 static inline uint64_t rect_area(int l, int t, int r, int b) {
   return r > l && b > t ? (uint64_t)(r - l) * (unsigned)(b - t) : 0;
 }
 #else
 #define WC_PARALLEL_ROWS(area, reductions)
+#endif
+
+#ifdef WC_HAVE_NEON
+static inline uint8x8_t wc_neon_div255_round(uint8x8_t src, uint8x8_t dst,
+                                             uint8x8_t alpha, uint8x8_t inv) {
+  uint16x8_t sum = vaddq_u16(vmlal_u8(vmull_u8(src, alpha), dst, inv),
+                             vdupq_n_u16(127u));
+  return vshrn_n_u16(vaddq_u16(vaddq_u16(sum, vdupq_n_u16(1u)),
+                               vshrq_n_u16(sum, 8)), 8);
+}
+
+static void wc_plain_row_opaque_dst_neon(uint32_t *dst, const uint32_t *src,
+                                         int count) {
+  const uint8x8_t zero = vdup_n_u8(0u);
+  const uint8x8_t ff = vdup_n_u8(255u);
+  int x = 0;
+  for (; x + 8 <= count; x += 8) {
+    uint8x8x4_t s = vld4_u8((const uint8_t *)(src + x));
+    uint64_t a_bits = vget_lane_u64(vreinterpret_u64_u8(s.val[3]), 0);
+    if (!a_bits)
+      continue;
+    if (a_bits == UINT64_MAX) {
+      vst4_u8((uint8_t *)(dst + x), s);
+      continue;
+    }
+    uint8x8x4_t d = vld4_u8((const uint8_t *)(dst + x));
+    if (vget_lane_u64(vreinterpret_u64_u8(d.val[3]), 0) != UINT64_MAX) {
+      for (int k = 0; k < 8; k++) {
+        uint32_t px = src[x + k];
+        unsigned a = px >> 24;
+        if (!a) continue;
+        if (a == 255u) dst[x + k] = px;
+        else dst[x + k] = dg_rgba_blend(dst[x + k], px & 0xffffffu, a);
+      }
+      continue;
+    }
+    uint8x8_t a = s.val[3];
+    uint8x8_t inv = vsub_u8(ff, a);
+    uint8x8_t is_zero = vceq_u8(a, zero);
+    uint8x8_t is_ff = vceq_u8(a, ff);
+    for (int ch = 0; ch < 3; ch++) {
+      uint8x8_t b = wc_neon_div255_round(s.val[ch], d.val[ch], a, inv);
+      b = vbsl_u8(is_zero, d.val[ch], b);
+      d.val[ch] = vbsl_u8(is_ff, s.val[ch], b);
+    }
+    d.val[3] = ff;
+    vst4_u8((uint8_t *)(dst + x), d);
+  }
+  for (; x < count; x++) {
+    uint32_t pixel = src[x];
+    unsigned a = pixel >> 24;
+    if (!a) continue;
+    if (a == 255u) dst[x] = pixel;
+    else dst[x] = dg_rgba_blend(dst[x], pixel & 0xffffffu, a);
+  }
+}
+
+static uint64_t wc_mask_ink_row_neon(uint32_t *dst, const uint32_t *src,
+                                     int count, unsigned opacity,
+                                     unsigned op_weight, bool identity_color,
+                                     uint32_t fore, uint32_t back,
+                                     uint64_t *fallback_out) {
+  const uint8x8_t zero = vdup_n_u8(0u);
+  const uint8x8_t ff = vdup_n_u8(255u);
+  const uint8x8_t one = vdup_n_u8(1u);
+  const uint8x8_t v_fore_r = vdup_n_u8((uint8_t)(fore & 255u));
+  const uint8x8_t v_fore_g = vdup_n_u8((uint8_t)((fore >> 8) & 255u));
+  const uint8x8_t v_fore_b = vdup_n_u8((uint8_t)((fore >> 16) & 255u));
+  const uint8x8_t v_back_r = vdup_n_u8((uint8_t)(back & 255u));
+  const uint8x8_t v_back_g = vdup_n_u8((uint8_t)((back >> 8) & 255u));
+  const uint8x8_t v_back_b = vdup_n_u8((uint8_t)((back >> 16) & 255u));
+  const uint8x8_t v_opw = vdup_n_u8((uint8_t)op_weight);
+  const uint8x8_t v_opinv = vdup_n_u8((uint8_t)(256u - op_weight));
+  uint64_t fast = 0;
+  int x = 0;
+  for (; x + 8 <= count; x += 8) {
+    uint8x8x4_t s = vld4_u8((const uint8_t *)(src + x));
+    uint8x8_t cov = s.val[3];
+    uint64_t cov_bits = vget_lane_u64(vreinterpret_u64_u8(cov), 0);
+    if (!cov_bits)
+      continue;
+    uint8x8x4_t d = vld4_u8((const uint8_t *)(dst + x));
+    if (vget_lane_u64(vreinterpret_u64_u8(d.val[3]), 0) != UINT64_MAX) {
+      for (int k = 0; k < 8; k++) {
+        uint32_t px = src[x + k];
+        unsigned c_cov = px >> 24;
+        if (!c_cov) continue;
+        if ((dst[x + k] >> 24) == 255u) {
+          dst[x + k] = dg_rgba_mask_ink_w(dst[x + k], px, c_cov, op_weight,
+                                          identity_color, fore, back);
+          fast++;
+        } else {
+          dst[x + k] = dg_rgba_ink_v(true, dst[x + k], px, 9u, c_cov, opacity,
+                                     fore, back);
+        }
+      }
+      continue;
+    }
+    uint8x8_t vr = s.val[0], vg = s.val[1], vb = s.val[2];
+    if (!identity_color) {
+      vr = vbsl_u8(vr, v_back_r, v_fore_r);
+      vg = vbsl_u8(vg, v_back_g, v_fore_g);
+      vb = vbsl_u8(vb, v_back_b, v_fore_b);
+    }
+    if (op_weight < 256u) {
+      vr = vshrn_n_u16(vmlal_u8(vmull_u8(vr, v_opw), d.val[0], v_opinv), 8);
+      vg = vshrn_n_u16(vmlal_u8(vmull_u8(vg, v_opw), d.val[1], v_opinv), 8);
+      vb = vshrn_n_u16(vmlal_u8(vmull_u8(vb, v_opw), d.val[2], v_opinv), 8);
+    }
+    uint8x8_t inv = vsub_u8(zero, cov);
+    uint8x8_t is_zero = vceq_u8(cov, zero);
+    uint8x8_t is_ff = vceq_u8(cov, ff);
+    uint8x8_t mr = vshrn_n_u16(vmlal_u8(vmull_u8(vr, cov), d.val[0], inv), 8);
+    uint8x8_t mg = vshrn_n_u16(vmlal_u8(vmull_u8(vg, cov), d.val[1], inv), 8);
+    uint8x8_t mb = vshrn_n_u16(vmlal_u8(vmull_u8(vb, cov), d.val[2], inv), 8);
+    d.val[0] = vbsl_u8(is_ff, vr, vbsl_u8(is_zero, d.val[0], mr));
+    d.val[1] = vbsl_u8(is_ff, vg, vbsl_u8(is_zero, d.val[1], mg));
+    d.val[2] = vbsl_u8(is_ff, vb, vbsl_u8(is_zero, d.val[2], mb));
+    d.val[3] = ff;
+    vst4_u8((uint8_t *)(dst + x), d);
+    uint8x8_t nz = vand_u8(vcgt_u8(cov, zero), one);
+    fast += (unsigned)__builtin_popcountll(
+        vget_lane_u64(vreinterpret_u64_u8(nz), 0));
+  }
+  for (; x < count; x++) {
+    uint32_t px = src[x];
+    unsigned c_cov = px >> 24;
+    if (!c_cov) continue;
+    if ((dst[x] >> 24) == 255u) {
+      dst[x] = dg_rgba_mask_ink_w(dst[x], px, c_cov, op_weight, identity_color,
+                                  fore, back);
+      fast++;
+    } else {
+      dst[x] = dg_rgba_ink_v(true, dst[x], px, 9u, c_cov, opacity, fore, back);
+    }
+  }
+  (void)fallback_out;
+  return fast;
+}
 #endif
 
 static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
@@ -234,42 +383,110 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
     // outside the image's covered rectangle skipped, opaque pixels stored.
     unsigned columns[WC_MAX_WIDTH];
     int first = cr, last = cl;
-    for (int x = cl; x < cr; x++) {
-      unsigned sx = (unsigned)(((int64_t)(x - l) * 2 + 1) * w / (span_x * 2));
-      if (sx >= w)
-        sx = w - 1;
-      columns[x] = sx - (unsigned)source_x;
-      if ((int64_t)sx >= (int64_t)source_x + image->cover_l &&
-          (int64_t)sx < (int64_t)source_x + image->cover_r) {
-        if (x < first)
-          first = x;
-        last = x + 1;
+    bool unit_x = span_x == (int64_t)w;
+    bool unit_y = span_y == (int64_t)h;
+    if (unit_x) {
+      int cov_l = l + source_x + (int)image->cover_l;
+      int cov_r = l + source_x + (int)image->cover_r;
+      first = cl > cov_l ? cl : cov_l;
+      last = cr < cov_r ? cr : cov_r;
+      if (first < last)
+        for (int x = first; x < last; x++)
+          columns[x] = (unsigned)(x - l - source_x);
+    } else {
+      for (int x = cl; x < cr; x++) {
+        unsigned sx = (unsigned)(((int64_t)(x - l) * 2 + 1) * w / (span_x * 2));
+        if (sx >= w)
+          sx = w - 1;
+        columns[x] = sx - (unsigned)source_x;
+        if ((int64_t)sx >= (int64_t)source_x + image->cover_l &&
+            (int64_t)sx < (int64_t)source_x + image->cover_r) {
+          if (x < first)
+            first = x;
+          last = x + 1;
+        }
       }
     }
+    uint8_t alpha_lut[256];
+    if (opacity < 100)
+      for (unsigned k = 0; k < 256; k++)
+        alpha_lut[k] = (uint8_t)(k * opacity / 100u);
+    const bool has_cov = image->coverage != NULL;
+    const bool force_op = image->force_opaque;
+    const bool full_op = opacity >= 100;
+    const unsigned flat_alpha = opacity < 100 ? (255u * opacity / 100u) : 255u;
     WC_PARALLEL_ROWS(first < last ? (uint64_t)(last - first) * (unsigned)(cb > ct ? cb - ct : 0) : 0,
                      reduction(+:scanned))
     for (int y = ct; y < cb; y++) {
       if (first >= last) continue;
-      unsigned sy = (unsigned)(((int64_t)(y - t) * 2 + 1) * h / (span_y * 2));
+      unsigned sy = unit_y ? (unsigned)(y - t)
+                           : (unsigned)(((int64_t)(y - t) * 2 + 1) * h / (span_y * 2));
       if (sy >= h)
         sy = h - 1;
       if ((int64_t)sy < (int64_t)source_y + image->cover_t ||
           (int64_t)sy >= (int64_t)source_y + image->cover_b)
         continue;
       sy -= (unsigned)source_y;
-      scanned+=(unsigned)(last-first);
+      scanned += (unsigned)(last - first);
       uint32_t *row = &target(c)[(size_t)y * c->width];
       const uint32_t *source = &image->pixels[(size_t)sy * stride];
-      for (int x = first; x < last; x++) {
-        uint32_t pixel = source[columns[x]];
-        unsigned coverage = image->coverage ? image->coverage[(size_t)sy * stride + columns[x]]
-                            : image->force_opaque ? 255 : pixel >> 24;
-        if (!coverage)
-          continue;
-        if (coverage == 255 && opacity >= 100)
-          row[x] = pixel | 0xff000000u;
-        else
-          blend(&row[x], pixel & 0xffffffu, coverage * opacity / 100);
+      if (!has_cov && unit_x) {
+        const uint32_t *src_span = source + columns[first];
+        uint32_t *dst_span = row + first;
+        int n = last - first;
+        if (force_op) {
+          if (full_op) {
+            for (int x = 0; x < n; x++)
+              dst_span[x] = src_span[x] | 0xff000000u;
+          } else {
+            for (int x = 0; x < n; x++)
+              dst_span[x] = dg_rgba_blend(dst_span[x], src_span[x] & 0xffffffu, flat_alpha);
+          }
+        } else if (full_op) {
+#ifdef WC_HAVE_NEON
+          wc_plain_row_opaque_dst_neon(dst_span, src_span, n);
+#else
+          for (int x = 0; x < n; x++) {
+            uint32_t pixel = src_span[x];
+            unsigned coverage = pixel >> 24;
+            if (!coverage) continue;
+            if (coverage == 255u) dst_span[x] = pixel;
+            else dst_span[x] = dg_rgba_blend(dst_span[x], pixel & 0xffffffu, coverage);
+          }
+#endif
+        } else {
+          for (int x = 0; x < n; x++) {
+            uint32_t pixel = src_span[x];
+            unsigned coverage = pixel >> 24;
+            if (!coverage) continue;
+            dst_span[x] = dg_rgba_blend(dst_span[x], pixel & 0xffffffu, alpha_lut[coverage]);
+          }
+        }
+      } else if (!has_cov && force_op && full_op) {
+        for (int x = first; x < last; x++)
+          row[x] = source[columns[x]] | 0xff000000u;
+      } else if (!has_cov && !force_op && full_op) {
+        for (int x = first; x < last; x++) {
+          uint32_t pixel = source[columns[x]];
+          unsigned coverage = pixel >> 24;
+          if (!coverage) continue;
+          if (coverage == 255u) row[x] = pixel;
+          else row[x] = dg_rgba_blend(row[x], pixel & 0xffffffu, coverage);
+        }
+      } else {
+        const uint8_t *cov_row = has_cov ? &image->coverage[(size_t)sy * stride] : NULL;
+        for (int x = first; x < last; x++) {
+          unsigned sx = columns[x];
+          uint32_t pixel = source[sx];
+          unsigned coverage = cov_row ? cov_row[sx]
+                              : force_op ? 255u : pixel >> 24;
+          if (!coverage)
+            continue;
+          if (coverage == 255u && full_op)
+            row[x] = pixel | 0xff000000u;
+          else
+            blend(&row[x], pixel & 0xffffffu, full_op ? coverage : alpha_lut[coverage]);
+        }
       }
     }
     bitmap_work(c,d,s,scanned,scanned,inverse,translated,translated_bounds);
@@ -331,7 +548,8 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
   // With independent axes, each column's and row's final source index
   // (clamped, inside the image, relative to its origin) is known up front.
   bool axes = mapped || film_axes;
-  if (axes)
+  bool unit_axes_x = false;
+  if (axes) {
     for (int x = cl; x < cr; x++) {
       unsigned sx = columns[x];
       if (sx == UINT_MAX) continue;
@@ -339,8 +557,43 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
       columns[x] = (int64_t)sx < source_x || (int64_t)sx >= (int64_t)source_x + image->width
           ? UINT_MAX : sx - (unsigned)source_x;
     }
-  uint32_t fore = modern ? opaque_rgb(s->value.flags & 16 ? s->value.fore_rgb : dg_stage_palette(d)[s->value.fore & 255]) : 0;
-  uint32_t back = modern ? opaque_rgb(s->value.flags & 32 ? s->value.back_rgb : dg_stage_palette(d)[s->value.back & 255]) : 0;
+    if (cl < cr && columns[cl] != UINT_MAX) {
+      unit_axes_x = true;
+      unsigned base = columns[cl];
+      for (int x = cl + 1; x < cr; x++)
+        if (columns[x] != base + (unsigned)(x - cl)) {
+          unit_axes_x = false;
+          break;
+        }
+    }
+  }
+  const uint32_t *stage_pal = modern ? dg_stage_palette(d) : NULL;
+  uint32_t fore = modern ? opaque_rgb(s->value.flags & 16 ? s->value.fore_rgb : stage_pal[s->value.fore & 255]) : 0;
+  uint32_t back = modern ? opaque_rgb(s->value.flags & 32 ? s->value.back_rgb : stage_pal[s->value.back & 255]) : 0;
+  // Hoist ink 36 key color calculation outside the pixel loop.
+  const bool is_ink36 = modern && ink == 36 && !image->rich_text;
+  uint32_t ink36_key_rgb = 0, ink36_fore_pixel = 0;
+  if (is_ink36) {
+    uint32_t key = s->value.flags & 32 ? s->value.back_rgb : stage_pal[s->value.back & 255];
+    if (image->rgb555)
+      key = five(key >> 19 & 31) << 16 | five(key >> 11 & 31) << 8 | five(key >> 3 & 31);
+    ink36_key_rgb = opaque_rgb(key) & 0xffffffu;
+    if (image->depth == 1) {
+      uint32_t fore_key = s->value.flags & 16 ? s->value.fore_rgb : stage_pal[s->value.fore & 255];
+      ink36_fore_pixel = opaque_rgb(fore_key);
+    }
+  }
+  // Hoist Mask9 parameters outside the pixel loop.
+  const bool fast_mask9 = modern && d85 && ink == 9 && opacity > 0;
+  const unsigned mask9_op_weight = opacity < 100u ? (opacity * 255u + 49u) / 100u : 256u;
+  const bool mask9_identity_color = (fore & 0xffffffu) == 0u && (back & 0xffffffu) == 0xffffffu;
+  const bool use_arith = modern && (arithmetic_ink(ink) || (d85 && (controlled || ink == 9)));
+  uint8_t alpha_lut[256];
+  if (!use_arith && !fast_mask9 && opacity < 100u)
+    for (unsigned k = 0; k < 256; k++)
+      alpha_lut[k] = (uint8_t)(k * opacity / 100u);
+  const bool has_cov = image->coverage != NULL;
+  const bool force_op = image->force_opaque;
   uint64_t mask_fast = 0, mask_fallback = 0, per_pixel_film = 0;
   WC_PARALLEL_ROWS(rect_area(cl, ct, cr, cb),
                    reduction(+:scanned,sampled,mask_fast,mask_fallback,per_pixel_film))
@@ -365,6 +618,69 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
       row_source -= (unsigned)source_y;
     }
     uint32_t *row = &target(c)[(size_t)y * c->width];
+    // Specialized contiguous Mask9 fast path (Ghosts rain/ghost layers & D8.5 masked sprites).
+    if (axes && fast_mask9 && !has_cov && !force_op && unit_axes_x) {
+      const uint32_t *src_span = &image->pixels[(size_t)row_source * stride + columns[cl]];
+      uint32_t *dst_span = row + cl;
+      int n = cr - cl;
+      sampled += (unsigned)n;
+#ifdef WC_HAVE_NEON
+      mask_fast += wc_mask_ink_row_neon(dst_span, src_span, n, opacity,
+                                        mask9_op_weight, mask9_identity_color,
+                                        fore, back, &mask_fallback);
+#else
+      for (int x = 0; x < n; x++) {
+        uint32_t pixel = src_span[x];
+        unsigned coverage = pixel >> 24;
+        if (!coverage) continue;
+        if ((dst_span[x] >> 24) == 255u) {
+          dst_span[x] = dg_rgba_mask_ink_w(dst_span[x], pixel, coverage,
+                                           mask9_op_weight, mask9_identity_color,
+                                           fore, back);
+          mask_fast++;
+        } else {
+          arithmetic(true, &dst_span[x], pixel, 9u, coverage, opacity, fore, back);
+        }
+      }
+#endif
+      continue;
+    }
+    // Specialized scaled/gapped axes Mask9 path.
+    if (axes && fast_mask9 && !has_cov && !force_op) {
+      const uint32_t *src_row = &image->pixels[(size_t)row_source * stride];
+      for (int x = cl; x < cr; x++) {
+        unsigned sx = columns[x];
+        if (sx == UINT_MAX) continue;
+        sampled++;
+        uint32_t pixel = src_row[sx];
+        unsigned coverage = pixel >> 24;
+        if (!coverage) continue;
+        if ((row[x] >> 24) == 255u) {
+          row[x] = dg_rgba_mask_ink_w(row[x], pixel, coverage, mask9_op_weight,
+                                      mask9_identity_color, fore, back);
+          mask_fast++;
+        } else {
+          arithmetic(true, &row[x], pixel, 9u, coverage, opacity, fore, back);
+        }
+      }
+      continue;
+    }
+    // Specialized axes ink 36 (BkgndTransparent) without arithmetic/D8.5 color controls.
+    if (axes && is_ink36 && !use_arith && !has_cov && image->depth != 1) {
+      const uint32_t *src_row = &image->pixels[(size_t)row_source * stride];
+      const bool full_op = opacity >= 100u;
+      for (int x = cl; x < cr; x++) {
+        unsigned sx = columns[x];
+        if (sx == UINT_MAX) continue;
+        sampled++;
+        uint32_t pixel = src_row[sx];
+        unsigned coverage = force_op ? 255u : pixel >> 24;
+        if (!coverage || (pixel & 0xffffffu) == ink36_key_rgb) continue;
+        if (coverage == 255u && full_op) row[x] = pixel | 0xff000000u;
+        else row[x] = dg_rgba_blend(row[x], pixel & 0xffffffu, full_op ? coverage : alpha_lut[coverage]);
+      }
+      continue;
+    }
     for (int x = cl; x < cr; x++) {
       unsigned sx, sy;
       if (axes) {
@@ -408,39 +724,32 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
       }
       sampled++;
       uint32_t pixel = image->pixels[(size_t)sy * stride + sx];
-      unsigned coverage = image->coverage ? image->coverage[(size_t)sy * stride + sx]
-                          : image->force_opaque ? 255 : pixel >> 24;
+      unsigned coverage = has_cov ? image->coverage[(size_t)sy * stride + sx]
+                          : force_op ? 255u : pixel >> 24;
       if (!coverage) continue;
       if (modern) {
-        if (ink == 36 && !image->rich_text) {
-          uint32_t key = s->value.flags & 32 ? s->value.back_rgb
-                            : dg_stage_palette(d)[s->value.back & 255];
-          if (image->rgb555)
-            key = five(key >> 19 & 31) << 16 | five(key >> 11 & 31) << 8 | five(key >> 3 & 31);
+        if (is_ink36) {
           if (image->depth == 1) {
             if (pixel & 0xffffffu) continue;
-            uint32_t fore_key = s->value.flags & 16 ? s->value.fore_rgb
-                                  : dg_stage_palette(d)[s->value.fore & 255];
-            pixel = opaque_rgb(fore_key);
-          } else if ((pixel & 0xffffffu) == (opaque_rgb(key) & 0xffffffu))
+            pixel = ink36_fore_pixel;
+          } else if ((pixel & 0xffffffu) == ink36_key_rgb)
             continue;
         }
         // Full-stage Mask layers (Ghosts' rain) dominate D8.5 scenes.
-        if (d85 && ink == 9 && opacity && (row[x] >> 24) == 255) {
-          row[x] = dg_rgba_mask_ink(row[x], pixel, coverage, opacity, fore, back);
+        if (fast_mask9 && (row[x] >> 24) == 255u) {
+          row[x] = dg_rgba_mask_ink_w(row[x], pixel, coverage, mask9_op_weight,
+                                      mask9_identity_color, fore, back);
           mask_fast++;
           continue;
         }
-        if (arithmetic_ink(ink) || (d85 && (controlled || ink == 9))) {
-          if (d85 && ink == 9 && opacity && (row[x] >> 24) == 255)
+        if (use_arith) {
+          if (fast_mask9 && (row[x] >> 24) == 255u)
             mask_fallback++;
           arithmetic(d85, &row[x], pixel, ink, coverage, opacity, fore, back);
           continue;
         }
       }
-      if (!coverage)
-        continue;
-      blend(&row[x], pixel & 0xffffffu, coverage * opacity / 100);
+      blend(&row[x], pixel & 0xffffffu, opacity >= 100u ? coverage : alpha_lut[coverage]);
     }
   }
   c->work.mask_ink_pixels += mask_fast;
@@ -543,11 +852,12 @@ static void draw_flash_field(wc_t *c, dg_runtime_t *d, unsigned parent,
   width = layout.width; height = layout.height;
   size_t stage_bytes = wc_stage_bytes(c);
   uint32_t *plane = malloc((size_t)width * height * sizeof(*plane));
-  uint32_t *saved = malloc(stage_bytes);
-  if (!plane || !saved) { free(plane); free(saved); lv_fail(d->values, "Flash field framebuffer allocation"); return; }
-  memcpy(saved, target(c), stage_bytes);
+  uint32_t *scratch = malloc(stage_bytes);
+  if (!plane || !scratch) { free(plane); free(scratch); lv_fail(d->values, "Flash field framebuffer allocation"); return; }
+  uint32_t *prev_target = c->target;
   unsigned transforms=c->film_transform_count;
   int prev_cl=c->clip_l,prev_ct=c->clip_t,prev_cr=c->clip_r,prev_cb=c->clip_b;
+  c->target = scratch;
   c->clip_l=0;c->clip_t=0;c->clip_r=(int)c->width;c->clip_b=(int)c->height;
   c->film_transform_count=0;
   dg_member_t local_member = *member;
@@ -557,16 +867,17 @@ static void draw_flash_field(wc_t *c, dg_runtime_t *d, unsigned parent,
       .quad = {0, 0, (float)layout.width, 0, (float)layout.width, (float)layout.height, 0, (float)layout.height}};
   for (unsigned top = 0; top < height && !d->values->failed; top += c->height)
     for (unsigned left = 0; left < width && !d->values->failed; left += c->width) {
-      memset(target(c), 0, stage_bytes);
+      memset(scratch, 0, stage_bytes);
       draw_flash_overlays(c, d, parent, &local_sprite, &local_member,
           -((int)left), -((int)top), layer->name, true);
       unsigned rows = height - top < c->height ? height - top : c->height;
       unsigned columns = width - left < c->width ? width - left : c->width;
       for (unsigned y = 0; y < rows; y++)
         memcpy(plane + (size_t)(top + y) * width + left,
-               target(c) + (size_t)y * c->width, columns * sizeof(*plane));
+               scratch + (size_t)y * c->width, columns * sizeof(*plane));
     }
-  memcpy(target(c), saved, stage_bytes); free(saved);
+  free(scratch);
+  c->target = prev_target;
   c->film_transform_count=transforms;
   c->clip_l=prev_cl;c->clip_t=prev_ct;c->clip_r=prev_cr;c->clip_b=prev_cb;
   if (!d->values->failed) {
@@ -601,11 +912,12 @@ static bool wc_flash_text(void *context,dg_flash_instance_t *instance,const dg_f
   int left=((int)floorf(view.bounds[0])),top=((int)floorf(view.bounds[1]));
   if(!dg_flash_raster_allocate(d,out,left,top,left+(int)width,top+(int)height))return false;
   size_t stage_bytes = wc_stage_bytes(c);
-  uint32_t *saved=malloc(stage_bytes);
-  if(!saved){free(out->pixels);out->pixels=NULL;lv_fail(d->values,"Flash text stage preservation allocation");return false;}
-  memcpy(saved,target(c),stage_bytes);
+  uint32_t *scratch=malloc(stage_bytes);
+  if(!scratch){free(out->pixels);out->pixels=NULL;lv_fail(d->values,"Flash text stage preservation allocation");return false;}
+  uint32_t *prev_target=c->target;
   unsigned transforms=c->film_transform_count;
   int prev_cl=c->clip_l,prev_ct=c->clip_t,prev_cr=c->clip_r,prev_cb=c->clip_b;
+  c->target=scratch;
   c->clip_l=0;c->clip_t=0;c->clip_r=(int)c->width;c->clip_b=(int)c->height;
   c->film_transform_count=0;
   dg_member_t member=*view.member;member.width=effective.width;member.height=effective.height;
@@ -615,12 +927,13 @@ static bool wc_flash_text(void *context,dg_flash_instance_t *instance,const dg_f
     .quad={0,0,effective.width,0,effective.width,effective.height,0,effective.height}};
   for(unsigned y=0;y<height&&!d->values->failed;y+=c->height)
     for(unsigned x=0;x<width&&!d->values->failed;x+=c->width) {
-      memset(target(c),0,stage_bytes);
+      memset(scratch,0,stage_bytes);
       draw_flash_overlays(c,d,DG_SPRITES,&sprite,&member,-((int)x),-((int)y),NULL,true);
       unsigned rows=height-y<c->height?height-y:c->height,cols=width-x<c->width?width-x:c->width;
-      for(unsigned row=0;row<rows;row++)memcpy(out->pixels+(size_t)(y+row)*width+x,target(c)+(size_t)row*c->width,cols*4);
+      for(unsigned row=0;row<rows;row++)memcpy(out->pixels+(size_t)(y+row)*width+x,scratch+(size_t)row*c->width,cols*4);
     }
-  memcpy(target(c),saved,stage_bytes);free(saved);
+  free(scratch);
+  c->target=prev_target;
   c->film_transform_count=transforms;
   c->clip_l=prev_cl;c->clip_t=prev_ct;c->clip_r=prev_cr;c->clip_b=prev_cb;
   return !d->values->failed;
@@ -649,14 +962,50 @@ static void draw_video(wc_t *c, dg_runtime_t *owner, unsigned sprite, const dg_s
       !c->host.video_frame(c->host.ctx, owner, sprite, frame, sizeof(frame) / sizeof(*frame), &w, &h) ||
       !w || !h || (size_t)w * h > sizeof(frame) / sizeof(*frame))
     return;
-  float quad[8];
-  dg_sprite_quad(owner,s,quad);
-  for (unsigned at = 0; at < 8; at += 2) { quad[at] += ox; quad[at + 1] += oy; }
   int cl = l, ct = t, cr = r, cb = b;
   if (dg_p_d10(&owner->profile))
     film_destination_bounds(c, &cl, &ct, &cr, &cb);
   else
     wc_clip_rect(c, &cl, &ct, &cr, &cb);
+  if (cr <= cl || cb <= ct) return;
+  bool axis_aligned = !c->film_transform_count &&
+      !(s->value.rotation || s->value.skew || s->flip_h || s->flip_v || s->custom_quad) &&
+      r > l && b > t;
+  unsigned alpha = 255u * opacity / 100u;
+  if (axis_aligned) {
+    unsigned columns[WC_MAX_WIDTH];
+    float span_x = (float)(r - l), span_y = (float)(b - t);
+    bool unit_x = (r - l) == (int)w;
+    for (int x = cl; x < cr; x++) {
+      unsigned sx = unit_x ? (unsigned)(x - l) : (unsigned)(((x - l + 0.5f) / span_x) * w);
+      columns[x] = sx >= w ? w - 1 : sx;
+    }
+    bool unit_y = (b - t) == (int)h;
+    WC_PARALLEL_ROWS(rect_area(cl, ct, cr, cb), )
+    for (int y = ct; y < cb; y++) {
+      unsigned sy = unit_y ? (unsigned)(y - t) : (unsigned)(((y - t + 0.5f) / span_y) * h);
+      if (sy >= h) sy = h - 1;
+      uint32_t *row = &target(c)[(size_t)y * c->width];
+      const uint32_t *src = &frame[(size_t)sy * w];
+      if (alpha == 255u) {
+        if (unit_x) {
+          const uint32_t *sp = src + (cl - l);
+          for (int x = cl; x < cr; x++)
+            row[x] = sp[x - cl] | 0xff000000u;
+        } else {
+          for (int x = cl; x < cr; x++)
+            row[x] = src[columns[x]] | 0xff000000u;
+        }
+      } else {
+        for (int x = cl; x < cr; x++)
+          row[x] = dg_rgba_blend(row[x], src[columns[x]] & 0xffffffu, alpha);
+      }
+    }
+    return;
+  }
+  float quad[8];
+  dg_sprite_quad(owner,s,quad);
+  for (unsigned at = 0; at < 8; at += 2) { quad[at] += ox; quad[at + 1] += oy; }
   for (int y = ct; y < cb; y++) {
     for (int x = cl; x < cr; x++) {
       float u,v;
@@ -671,7 +1020,7 @@ static void draw_video(wc_t *c, dg_runtime_t *owner, unsigned sprite, const dg_s
       if (sx >= w) sx = w-1;
       if (sy >= h) sy = h-1;
       blend(&target(c)[(size_t)y * c->width + (size_t)x], frame[(size_t)sy * w + sx] & 0xffffffu,
-            255 * opacity / 100);
+            alpha);
     }
   }
 }
@@ -695,27 +1044,29 @@ static void draw_transformed_text(wc_t *c, dg_runtime_t *d, unsigned channel,
   }
   size_t stage_bytes = wc_stage_bytes(c);
   uint32_t *plane = malloc((size_t)width * height * sizeof(*plane));
-  uint32_t *saved = malloc(stage_bytes);
-  if (!plane || !saved) {
-    free(plane); free(saved); lv_fail(d->values, "transformed text allocation"); return;
+  uint32_t *scratch = malloc(stage_bytes);
+  if (!plane || !scratch) {
+    free(plane); free(scratch); lv_fail(d->values, "transformed text allocation"); return;
   }
-  memcpy(saved, target(c), stage_bytes);
+  uint32_t *prev_target = c->target;
   flat.value.x -= left; flat.value.y -= top;
   unsigned transforms=c->film_transform_count;
   int prev_cl=c->clip_l,prev_ct=c->clip_t,prev_cr=c->clip_r,prev_cb=c->clip_b;
+  c->target = scratch;
   c->clip_l=0;c->clip_t=0;c->clip_r=(int)c->width;c->clip_b=(int)c->height;
   c->film_transform_count=0;
   for (unsigned y = 0; y < height && !d->values->failed; y += c->height)
     for (unsigned x = 0; x < width && !d->values->failed; x += c->width) {
-      memset(target(c), 0, stage_bytes);
+      memset(scratch, 0, stage_bytes);
       draw_sprite(c,d,channel,&flat,-((int)x),-((int)y));
       unsigned rows = height - y < c->height ? height - y : c->height;
       unsigned columns = width - x < c->width ? width - x : c->width;
       for (unsigned row = 0; row < rows; row++)
-        memcpy(plane + (size_t)(y + row) * width + x, target(c) + (size_t)row * c->width,
+        memcpy(plane + (size_t)(y + row) * width + x, scratch + (size_t)row * c->width,
                columns * sizeof(*plane));
     }
-  memcpy(target(c), saved, stage_bytes); free(saved);
+  free(scratch);
+  c->target = prev_target;
   c->film_transform_count=transforms;
   c->clip_l=prev_cl;c->clip_t=prev_ct;c->clip_r=prev_cr;c->clip_b=prev_cb;
   if (!d->values->failed) {
@@ -956,26 +1307,23 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
     size_t stage_bytes = wc_stage_bytes(c);
     uint32_t *plane = malloc(stage_bytes);
     if (!plane) { lv_fail(values, "linked movie framebuffer allocation"); return; }
-    memcpy(plane, target(c), stage_bytes);
     dg_runtime_t *child = dg_linked_begin(d, i);
     if (!child) {
       free(plane);
       lv_fail(values, "linked movie runtime unavailable");
       return;
     }
+    uint32_t *prev_target = c->target;
     unsigned transforms=c->film_transform_count;
     int prev_cl=c->clip_l,prev_ct=c->clip_t,prev_cr=c->clip_r,prev_cb=c->clip_b;
+    c->target = plane;
     c->clip_l=0;c->clip_t=0;c->clip_r=(int)c->width;c->clip_b=(int)c->height;
     c->film_transform_count=0;
     draw_scene(c, child, -m->linked_left, -m->linked_top, false);
+    c->target = prev_target;
     c->film_transform_count=transforms;
     c->clip_l=prev_cl;c->clip_t=prev_ct;c->clip_r=prev_cr;c->clip_b=prev_cb;
     dg_linked_end(d);
-    // The temporary plane now keeps the child while the parent's stage
-    // returns to the live framebuffer. Shared decoded assets stay cached.
-    for (size_t p = 0; p < (size_t)c->width * c->height; p++) {
-      uint32_t pixel = target(c)[p]; target(c)[p] = plane[p]; plane[p] = pixel;
-    }
     wc_image_t image = {.width = width, .height = height, .stride = c->width,
         .pixels = plane, .cover_r = width, .cover_b = height, .linked_member = m};
     draw_bitmap(c, d, s, &image, l, t, r, b, s->value.ink, opacity, ox, oy);
@@ -999,10 +1347,11 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
     }
     // Independent Imaging Lingo planes are not cached decoded assets.
     // Their coverage bounds must reflect the latest pixel mutations.
-    image_coverage(&image);
     if (image.force_opaque) {
       image.cover_l = image.cover_t = 0;
       image.cover_r = image.width; image.cover_b = image.height;
+    } else {
+      image_coverage(&image);
     }
     uint32_t *masked_pixels = NULL;
     if (ink == 9) {
@@ -1291,7 +1640,7 @@ static void draw_scene(wc_t *c, dg_runtime_t *d, int ox, int oy, bool retained) 
   bool full_clip = c->clip_l == 0 && c->clip_t == 0 &&
                    c->clip_r == (int)c->width && c->clip_b == (int)c->height;
   wc_film_key_t prefix = {0};
-  if (d10 && retained && !ox && !oy && !c->target)
+  if (d10 && retained && !ox && !oy && !c->target && (full_clip || c->prefix_builds))
     prefix = prefix_key(c, d, order, count, &prefix_end);
   const wc_image_t *cached = prefix.valid ? plane_find(c, 3, prefix.data, prefix.count) : NULL;
   if (cached) {
@@ -1362,6 +1711,20 @@ void wc_capture_stage(wc_t *c, uint32_t member) {
 
 #include "compositor_transitions.h"
 
+static void restore_cursor_rect(wc_t *c) {
+  if (!c->cursor_rect_valid)
+    return;
+  int l = c->cursor_rect[0], t = c->cursor_rect[1];
+  int r = c->cursor_rect[2], b = c->cursor_rect[3];
+  if (r > l && b > t) {
+    size_t row_bytes = (size_t)(r - l) * sizeof(uint32_t);
+    for (int y = t; y < b; y++)
+      memcpy(&c->pixels[(size_t)y * c->width + (size_t)l],
+             &c->scene[(size_t)y * c->width + (size_t)l], row_bytes);
+  }
+  c->cursor_rect_valid = false;
+}
+
 bool wc_render(wc_t *c, dg_runtime_t *d, int pointer_x, int pointer_y,
                bool pointer_shown, unsigned externals) {
   const bool modern = dg_p_modern(&d->profile);
@@ -1406,7 +1769,15 @@ bool wc_render(wc_t *c, dg_runtime_t *d, int pointer_x, int pointer_y,
   bool same_movie=c->owner==d && c->movie==d->movie;
   c->work.frames++;
   if (same_scene || (c->transition_next && !transition_new && d->transition_active)) {
-    memcpy(target(c), c->scene, stage_bytes);
+    if (!d->transition_active) {
+      if (c->drawn && c->pixels_synced) {
+        restore_cursor_rect(c);
+      } else {
+        memcpy(target(c), c->scene, stage_bytes);
+        c->pixels_synced = true;
+        c->cursor_rect_valid = false;
+      }
+    }
   } else {
     c->scene_renders++;
     c->work.scene_frames++;
@@ -1436,7 +1807,13 @@ bool wc_render(wc_t *c, dg_runtime_t *d, int pointer_x, int pointer_y,
           c->externals == externals && pal_same &&
           damage_diff(c, c->damage_items, c->damage_item_count,
                       c->damage_scratch, cur_count, rects, &rect_count)) {
-        memcpy(target(c), c->scene, stage_bytes);
+        if (c->pixels_synced) {
+          restore_cursor_rect(c);
+        } else {
+          memcpy(target(c), c->scene, stage_bytes);
+          c->pixels_synced = true;
+          c->cursor_rect_valid = false;
+        }
         uint64_t area = 0;
         for (unsigned r = 0; r < rect_count && !d->values->failed; r++) {
           c->clip_l = rects[r].l;
@@ -1460,6 +1837,8 @@ bool wc_render(wc_t *c, dg_runtime_t *d, int pointer_x, int pointer_y,
       } else {
         draw_scene(c, d, 0, 0, true);
         memcpy(c->scene, target(c), stage_bytes);
+        c->pixels_synced = true;
+        c->cursor_rect_valid = false;
       }
       if (snap_ok && !d->values->failed) {
         wc_scene_item_t *swap_items = c->damage_items;
@@ -1520,6 +1899,8 @@ bool wc_render(wc_t *c, dg_runtime_t *d, int pointer_x, int pointer_y,
           lv_fail(d->values,"alert text rasterization failed");
       }
       memcpy(c->scene, target(c), stage_bytes);
+      c->pixels_synced = true;
+      c->cursor_rect_valid = false;
     }
   }
   if(transition_new && c->transition_previous) {
@@ -1545,8 +1926,11 @@ bool wc_render(wc_t *c, dg_runtime_t *d, int pointer_x, int pointer_y,
       transition_grid(c,d);
   }
   if(c->transition_previous) {
-    if(d->transition_active)transition_compose(c,d);
-    else {
+    if(d->transition_active) {
+      transition_compose(c,d);
+      c->pixels_synced = false;
+      c->cursor_rect_valid = false;
+    } else {
       // The score may already have moved on after the final reveal tick.
       free(c->transition_previous);free(c->transition_next);
       c->transition_previous=c->transition_next=NULL;

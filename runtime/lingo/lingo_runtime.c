@@ -3234,6 +3234,7 @@ lv_t lv_dispatch_method(lv_runtime_t *r, lv_frame_t *f, const char *name,
   if (r->depth > depth) lv_fail(r, "expression method budget exceeded");
   return r->result;
 }
+static lv_flow_t lv_vm_run_frame(lv_runtime_t *r, lv_frame_t *f, unsigned *budget);
 bool lv_run(lv_runtime_t *r, unsigned budget) {
   r->yielded = false;
   while (!r->failed && r->depth && budget--) {
@@ -3250,7 +3251,9 @@ bool lv_run(lv_runtime_t *r, unsigned budget) {
     // allocated from here on survives an allocation-failure pass.
     r->step_serial = r->allocation_serial;
     lv_frame_t *frame = &r->frames[r->depth - 1];
-    lv_flow_t flow = step_frame(r, frame);
+    lv_flow_t flow = frame->handler->code
+                         ? lv_vm_run_frame(r, frame, &budget)
+                         : frame->handler->step(r, frame);
     if (abort_run(r)) break;
     if (flow == LV_RETURN)
       returned(r, frame);
@@ -3816,15 +3819,15 @@ lv_t lv_literal(lv_runtime_t *r, const char *text) {
   return valid && !*text ? value : (lv_t){0};
 }
 
-// Bytecode execution for generated handlers: one state per call, exactly as
-// a native step function ran one `case`, so step accounting, collection
-// points and yields land where they did. Operands decode big-endian from
-// the handler's code, and every op body is inlined here, so an op costs its
-// dispatch, its stack traffic and the one service call it makes.
-lv_flow_t lv_vm_step(lv_runtime_t *r, lv_frame_t *f) {
+// Bytecode execution for generated handlers: runs intra-handler jumps/branches
+// in-place when `budget` is provided while preserving exact step counts, GC
+// thresholds, and yield/abort boundaries. Operands decode big-endian from the
+// handler's code, and every op body is inlined here.
+static lv_flow_t lv_vm_run_frame(lv_runtime_t *r, lv_frame_t *f, unsigned *budget) {
   const uint8_t *code = f->handler->code;
+  const uint32_t code_size = f->handler->code_size;
   uint32_t pc = f->pc;
-  if (pc >= f->handler->code_size) {
+  if (pc >= code_size) {
     lv_fail(r, "invalid native continuation");
     return LV_RETURN;
   }
@@ -3888,11 +3891,34 @@ lv_flow_t lv_vm_step(lv_runtime_t *r, lv_frame_t *f) {
     case LB_SET: op_set(r, f, U16()); break;
     case LB_SET_INDEX: op_set_index(r, f); break;
     case LB_DECLARE: lv_self_declare(r, f, op_name(f, U16())); break;
-    case LB_JUMP: f->pc = U16(); return LV_CONTINUE;
+    case LB_JUMP:
+      pc = U16();
+      f->pc = pc;
+      if (!budget || !*budget || r->failed || r->aborted ||
+          r->allocations_since_gc >= LV_OBJECTS / 2 ||
+          r->object_count > LV_OBJECTS - 256 ||
+          r->heap_used > LV_HEAP_BYTES / 2 ||
+          pc >= code_size)
+        return LV_CONTINUE;
+      (*budget)--;
+      r->steps++;
+      r->step_serial = r->allocation_serial;
+      break;
     case LB_YIELD: f->pc = U16(); return LV_YIELD;
     case LB_BRANCH: {
       unsigned yes = U16(), no = U16();
-      return op_branch(r, f, yes, no);
+      op_branch(r, f, yes, no);
+      pc = f->pc;
+      if (!budget || !*budget || r->failed || r->aborted ||
+          r->allocations_since_gc >= LV_OBJECTS / 2 ||
+          r->object_count > LV_OBJECTS - 256 ||
+          r->heap_used > LV_HEAP_BYTES / 2 ||
+          pc >= code_size)
+        return LV_CONTINUE;
+      (*budget)--;
+      r->steps++;
+      r->step_serial = r->allocation_serial;
+      break;
     }
     case LB_RETURN: return op_return(r, f);
     case LB_RETURN_VOID: r->result = (lv_t){0}; return LV_RETURN;
@@ -3943,6 +3969,10 @@ lv_flow_t lv_vm_step(lv_runtime_t *r, lv_frame_t *f) {
 #undef I8
 #undef U16
 #undef I32
+}
+
+lv_flow_t lv_vm_step(lv_runtime_t *r, lv_frame_t *f) {
+  return lv_vm_run_frame(r, f, NULL);
 }
 
 // param(n) of the running handler: its n-th passed argument, `me` first for a

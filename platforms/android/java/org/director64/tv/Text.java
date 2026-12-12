@@ -35,6 +35,10 @@ final class Text {
   private final float monogramSize;
   private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
   private RuntimeException loadError;
+  private Bitmap alphaScratch;
+  private Canvas alphaCanvas;
+  private ByteBuffer alphaBuffer;
+  private int alphaScratchW, alphaScratchH;
 
   Text(AssetManager assets, File cache) {
     monogram = Typeface.createFromAsset(assets, "monogram.ttf");
@@ -179,9 +183,13 @@ final class Text {
       float shown = paint.measureText(stripEnd(line));
       float offset = type == null ? 0 : align == 1 ? (width - shown) / 2 : align == 2 ? width - shown : 0;
       int start = starts.get(row)[0];
+      float[] advances = new float[line.length()];
+      paint.getTextWidths(line, advances);
+      float pen = offset;
       for (int k = 0; k < line.length() && start + k < text.length(); k++) {
-        float left = offset + paint.measureText(line, 0, k);
-        float right = offset + paint.measureText(line, 0, k + 1);
+        float left = pen;
+        float right = pen + advances[k];
+        pen = right;
         int at = (start + k) * 4;
         boxes[at] = (short) Math.round(left);
         boxes[at + 1] = (short) (row * step);
@@ -217,8 +225,16 @@ final class Text {
     paint.setTextSkewX((face & 2) != 0 ? -0.25f : 0);
     paint.setUnderlineText((face & 4) != 0);
     paint.setStrikeThruText((face & 8) != 0);
-    Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ALPHA_8);
-    Canvas canvas = new Canvas(bitmap);
+    if (alphaScratch == null || alphaScratchW != width || alphaScratchH != height) {
+      if (alphaScratch != null) alphaScratch.recycle();
+      alphaScratch = Bitmap.createBitmap(width, height, Bitmap.Config.ALPHA_8);
+      alphaCanvas = new Canvas(alphaScratch);
+      alphaBuffer = ByteBuffer.allocate(alphaScratch.getRowBytes() * height);
+      alphaScratchW = width;
+      alphaScratchH = height;
+    }
+    Bitmap bitmap = alphaScratch;
+    Canvas canvas = alphaCanvas;
     canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR);
     paint.setColor(Color.WHITE);
     boolean builtin = type == null;
@@ -240,10 +256,9 @@ final class Text {
       for (int i = 0; i < rows.size(); i++)
         canvas.drawText(stripEnd(rows.get(i)), x, baseline + i * step, paint);
     }
-    ByteBuffer buffer = ByteBuffer.allocate(bitmap.getRowBytes() * height);
-    bitmap.copyPixelsToBuffer(buffer);
-    bitmap.recycle();
-    byte[] rows = buffer.array();
+    alphaBuffer.clear();
+    bitmap.copyPixelsToBuffer(alphaBuffer);
+    byte[] rows = alphaBuffer.array();
     byte[] coverage = new byte[width * height];
     int stride = rows.length / height;
     for (int y = 0; y < height; y++) {
