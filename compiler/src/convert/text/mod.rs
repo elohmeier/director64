@@ -7,7 +7,6 @@ use std::collections::{BTreeSet, HashMap};
 use serde_json::{Map, Value, json};
 
 use super::js;
-#[path = "text_formats.rs"]
 mod formats;
 
 fn int(v: &Value) -> i64 {

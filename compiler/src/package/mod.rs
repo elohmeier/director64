@@ -10,15 +10,10 @@ use crate::emit::{Compiled, fold};
 use crate::names::Names;
 use crate::scene::{Profile, Scene, Spec, TextStyle};
 
-#[path = "package_flash.rs"]
 mod flash;
-#[path = "package_transition.rs"]
 mod transition;
-#[path = "package_rich.rs"]
 mod rich;
-#[path = "package_spacing.rs"]
 mod spacing;
-#[path = "package_text_box.rs"]
 mod text_box;
 
 pub const FORMAT: u16 = 10;

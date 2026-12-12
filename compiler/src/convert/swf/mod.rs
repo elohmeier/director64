@@ -11,15 +11,10 @@ use serde_json::{Value, json};
 
 use super::js;
 
-#[path = "swf_audio.rs"]
 pub mod audio;
-#[path = "swf_filter.rs"]
 pub mod filters;
-#[path = "swf_helpers.rs"]
 mod helpers;
-#[path = "swf_morph.rs"]
 mod morph;
-#[path = "swf_runtime.rs"]
 mod runtime;
 
 type R<T> = Result<T, String>;
@@ -3059,14 +3054,12 @@ pub struct FlashFrames {
     pub sounds: Vec<(usize, crate::convert::d5media::Sound)>,
 }
 
-#[path = "swf_font_uses.rs"]
 mod font_uses;
 /// Proven finite AVM1 font uses; dynamic unknowns remain strict runtime lookups.
 pub fn action_font_uses(value: &Value) -> R<Vec<Value>> {
     font_uses::actions(value)
 }
 
-#[path = "swf_fonts.rs"]
 mod fonts;
 /// Original, untessellated quadratic outlines for exact system-font matching.
 pub fn font_outlines(swf: &[u8]) -> R<Vec<Value>> {

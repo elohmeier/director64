@@ -91,7 +91,6 @@ pub struct TextStyle {
 }
 
 /// dg_flash_field_t.
-#[path = "scene_flash.rs"]
 pub mod flash;
 
 pub struct FlashField {
@@ -115,9 +114,7 @@ pub struct FlashField {
     pub embed_fonts: bool,
 }
 
-#[path = "scene_rich.rs"]
 pub mod rich;
-#[path = "scene_text_box.rs"]
 pub mod text_box;
 
 pub struct Member {
