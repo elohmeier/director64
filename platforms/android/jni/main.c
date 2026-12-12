@@ -60,9 +60,12 @@ const char *d64_movie(void);
 unsigned d64_frame(void);
 unsigned d64_script_errors(void);
 unsigned d64_image_bytes(void);
+unsigned d64_stage_width(void);
+unsigned d64_stage_height(void);
 
 // The stage the runtime draws: 640x480, or an 800x600 game unscaled.
-enum { WIDTH = WC_WIDTH, HEIGHT = WC_HEIGHT };
+static int stage_w(void) { return (int)d64_stage_width(); }
+static int stage_h(void) { return (int)d64_stage_height(); }
 // The catch-up rule: at most four ticks per pass and twelve ticks of
 // backlog; time beyond that is dropped rather than rushed through.
 enum { MAX_STEPS = 4, BACKLOG_TICKS = 12 };
@@ -80,9 +83,7 @@ static JavaVM *vm;
 static jobject activity;
 static jmethodID on_text, on_layout, on_entry, on_entry_closed, on_committed,
     on_stopped, on_print, on_saved, on_user, on_user_reply, on_pointer;
-#if DG_MODERN
 static jmethodID on_text_rich,on_layout_rich;
-#endif
 static pthread_t thread;
 static bool thread_running;
 static pthread_mutex_t state = PTHREAD_MUTEX_INITIALIZER;
@@ -95,7 +96,7 @@ static host_pad_t pad;
 static host_cursor_t cursor_policy;
 static bool physical_pointer, cursor_dirty, cursor_drawn, input_from_pad;
 static unsigned displayed_generation;
-static host_pointer_t mouse = {.current = {.x = WIDTH / 2, .y = HEIGHT / 2}};
+static host_pointer_t mouse;
 static host_commands_t commands;
 enum { USER_REPLY = 1, USER_CANCEL, USER_COMPLETE };
 enum { USER_RAW_LIMIT = 16u * 1024u * 1024u,
@@ -218,7 +219,6 @@ static bool host_text(void *ctx, const char *utf8, int width, int height,
   return ok;
 }
 
-#if DG_MODERN
 static jintArray formats_of(JNIEnv *env,const dg_text_format_t *formats,unsigned count) {
   if(!count || count>4096)return NULL;
   jint *packed=malloc((size_t)count*10*sizeof(*packed));if(!packed)return NULL;
@@ -254,7 +254,6 @@ static int host_layout_rich(void *ctx,const char *utf8,int width,int height,
   int n=(*env)->GetArrayLength(env,placed)/4;if(n>max)n=max;
   (*env)->GetShortArrayRegion(env,placed,0,n*4,(jshort *)boxes);(*env)->DeleteLocalRef(env,placed);return n;
 }
-#endif
 
 // Where the activity set each character of a text box (Text.layout).
 static int host_layout(void *ctx, const char *utf8, int width, int height,
@@ -299,13 +298,11 @@ static void host_sound(void *ctx, unsigned channel, const char *asset,
   (void)ctx;
   audio_play(channel, asset, looping, loop_start, loop_end);
 }
-#if DG_D10
 static void host_flash_sound(void *ctx, uint32_t id,
                              const dg_flash_audio_t *sound) {
   (void)ctx;
   audio_flash_update(id, sound);
 }
-#endif
 
 static void host_gain(void *ctx, unsigned channel, float gain) {
   (void)ctx;
@@ -445,9 +442,10 @@ static bool present(const uint32_t *pixels) {
   pthread_mutex_unlock(&state);
   if (!target)
     return false;
+  int width = stage_w(), height = stage_h();
   static unsigned configured;
   if (configured != generation) {
-    if (ANativeWindow_setBuffersGeometry(target, WIDTH, HEIGHT,
+    if (ANativeWindow_setBuffersGeometry(target, width, height,
                                          WINDOW_FORMAT_RGBX_8888) != 0) {
       ANativeWindow_release(target);
       return false;
@@ -458,9 +456,9 @@ static bool present(const uint32_t *pixels) {
   ANativeWindow_Buffer buffer;
   if (ANativeWindow_lock(target, &buffer, NULL) == 0) {
     uint32_t *out = buffer.bits;
-    for (int y = 0; y < HEIGHT && y < buffer.height; y++)
-      memcpy(out + (size_t)y * (size_t)buffer.stride, pixels + y * WIDTH,
-             (size_t)(buffer.width < WIDTH ? buffer.width : WIDTH) * 4);
+    for (int y = 0; y < height && y < buffer.height; y++)
+      memcpy(out + (size_t)y * (size_t)buffer.stride, pixels + (size_t)y * (size_t)width,
+             (size_t)(buffer.width < width ? buffer.width : width) * 4);
     posted=ANativeWindow_unlockAndPost(target)==0;
   }
   pthread_mutex_lock(&state);
@@ -630,10 +628,11 @@ static void show_entry(unsigned sprite, bool keys) {
   key_entry = keys;
   JNIEnv *env = env_of_thread();
   jbyteArray value = bytes_of(env, d64_text_value(sprite));
+  int width = stage_w(), height = stage_h();
   // The activity places it in the 640x480 units its mouse speaks.
   (*env)->CallVoidMethod(env, activity, on_entry, (jint)entry_token, value,
-                         rect[0] * 640 / WIDTH, rect[1] * 480 / HEIGHT,
-                         rect[2] * 640 / WIDTH, rect[3] * 480 / HEIGHT,
+                         rect[0] * 640 / width, rect[1] * 480 / height,
+                         rect[2] * 640 / width, rect[3] * 480 / height,
                          (jboolean)keys);
   (*env)->DeleteLocalRef(env, value);
 }
@@ -704,9 +703,7 @@ static void *game(void *arg) {
       .asset = host_asset,
       .text = host_text,
       .layout = host_layout,
-#if DG_MODERN
       .rich_text=host_text_rich,.rich_layout=host_layout_rich,
-#endif
       .sound = host_sound,
       .sound_pause = host_sound_pause,
       .sound_break_loop = host_sound_break_loop,
@@ -718,9 +715,7 @@ static void *game(void *arg) {
       .video = host_video,
       .video_frame = host_video_frame,
       .video_revision = host_video_revision,
-#if DG_D10
       .flash_sound = host_flash_sound,
-#endif
   });
   audio_init(&sounds, &streams);
   audio_volume(atomic_load(&volume));
@@ -1039,10 +1034,8 @@ JNIEXPORT void NATIVE(start)(JNIEnv *env, jclass cls, jobject owner,
   jclass type = (*env)->GetObjectClass(env, owner);
   on_text = (*env)->GetMethodID(env, type, "rasterize", "([BIIIIIIII)[B");
   on_layout = (*env)->GetMethodID(env, type, "layout", "([BIIIIIIII)[S");
-#if DG_MODERN
   on_text_rich=(*env)->GetMethodID(env,type,"rasterizeRich","([BII[I)[B");
   on_layout_rich=(*env)->GetMethodID(env,type,"layoutRich","([BII[I)[S");
-#endif
   on_entry = (*env)->GetMethodID(env, type, "openTextEntry", "(I[BIIIIZ)V");
   on_entry_closed = (*env)->GetMethodID(env, type, "closeTextEntry", "(I)V");
   on_committed = (*env)->GetMethodID(env, type, "textCommitted", "(IZ)V");
@@ -1061,6 +1054,9 @@ JNIEXPORT void NATIVE(start)(JNIEnv *env, jclass cls, jobject owner,
   host_cursor_init(&cursor_policy);
   cursor_dirty = true;
   physical_pointer = input_from_pad = cursor_drawn = false;
+  memset(&mouse, 0, sizeof(mouse));
+  mouse.current.x = stage_w() / 2;
+  mouse.current.y = stage_h() / 2;
   entry_sprite = 0;
   pthread_mutex_lock(&state);
   diagnostics[0] = input_failure[0] = 0;
@@ -1106,8 +1102,8 @@ JNIEXPORT void NATIVE(stop)(JNIEnv *env, jclass cls) {
   physical_pointer = input_from_pad = cursor_drawn = false;
   cursor_dirty = true;
   memset(&mouse, 0, sizeof(mouse));
-  mouse.current.x = WIDTH / 2;
-  mouse.current.y = HEIGHT / 2;
+  mouse.current.x = stage_w() / 2;
+  mouse.current.y = stage_h() / 2;
   pthread_mutex_unlock(&state);
   (*env)->DeleteGlobalRef(env, activity);
   activity = NULL;
@@ -1201,14 +1197,15 @@ JNIEXPORT void NATIVE(mouse)(JNIEnv *env, jclass cls, jint x, jint y,
                              jint buttons, jboolean inside, jboolean physical) {
   (void)env;
   (void)cls;
-  x = x * WIDTH / 640;
-  y = y * HEIGHT / 480;
+  int width = stage_w(), height = stage_h();
+  x = x * width / 640;
+  y = y * height / 480;
   pthread_mutex_lock(&state);
   host_pointer_sample_t sample = {.x = x < 0        ? 0
-                                       : x >= WIDTH ? WIDTH - 1
+                                       : x >= width ? width - 1
                                                     : x,
                                   .y = y < 0         ? 0
-                                       : y >= HEIGHT ? HEIGHT - 1
+                                       : y >= height ? height - 1
                                                      : y,
                                   .buttons = (unsigned)buttons,
                                   .inside = inside};

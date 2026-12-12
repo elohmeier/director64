@@ -5,22 +5,21 @@ static void release_runtime(void) {
   dg_user_reset();
   if (!booted) return;
   dg_stop_sounds(&director);
-#if DG_D5 || DG_D10
-  close_videos();
-#if DG_D10
-  close_flash_audio();
-#endif
-#endif
+  if (dg_p_d5(&director.profile) || dg_p_d10(&director.profile)) {
+    close_videos();
+    if (dg_p_d10(&director.profile))
+      close_flash_audio();
+  }
   wc_release(&compositor);
-#if DG_D10
-  dg_linked_dispose(&director);
-  dg_films_dispose(&director);
-  dg_images_dispose(&director);
-#endif
-#if DG_D5
-  free(director.suspended_stage);
-  director.suspended_stage = NULL;
-#endif
+  if (dg_p_d10(&director.profile)) {
+    dg_linked_dispose(&director);
+    dg_films_dispose(&director);
+    dg_images_dispose(&director);
+  }
+  if (dg_p_d5(&director.profile)) {
+    free(director.suspended_stage);
+    director.suspended_stage = NULL;
+  }
   booted = false;
 }
 

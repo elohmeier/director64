@@ -29,9 +29,7 @@ double audio_duration(const char *name);
 void audio_play_video(unsigned sprite, const char *name, double offset);
 void audio_video_rate(unsigned sprite, double rate, float gain);
 void audio_stop_video(unsigned sprite);
-#if DG_D10
 void audio_flash_update(uint32_t id,const dg_flash_audio_t *sound);
-#endif
 // Reopens the output after the device changed (HDMI, Bluetooth speakers).
 void audio_poll(void);
 // Copies the first active playback failure; decoder errors must reach the UI.

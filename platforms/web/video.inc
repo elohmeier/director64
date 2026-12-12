@@ -31,8 +31,7 @@ static bool collect_videos(dg_runtime_t *d, web_video_request_t *requests,
       unsigned id = dg_video_player_id(d, channel);
       requests[(*count)++] = (web_video_request_t){d, m, channel, id, sound, paused};
     }
-#if DG_D10
-    if (dg_linked_movie(d, channel)) {
+    if (dg_p_d10(&d->profile) && dg_linked_movie(d, channel)) {
       dg_runtime_t *child = dg_linked_begin(d, channel);
       bool ok = child && collect_videos(child, requests, count,
                                         sound && m && (m->linked_flags & 8),
@@ -41,7 +40,6 @@ static bool collect_videos(dg_runtime_t *d, web_video_request_t *requests,
       if (!ok)
         return false;
     }
-#endif
   }
   return true;
 }

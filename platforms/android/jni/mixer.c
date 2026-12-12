@@ -30,12 +30,10 @@ typedef struct {
   // A start waiting for its sound to decode: the decoder's answer applies
   // only while the voice still waits for it.
   unsigned pending;
-#if DG_D10
   bool flash;
   uint32_t flash_rate,flash_start,flash_end;
   uint16_t flash_loops;
   dg_flash_sound_event_t event;
-#endif
 } voice_t;
 
 typedef struct {
@@ -59,9 +57,7 @@ static voice_t voices[VOICES];
 static float gains[VOICES];
 static _Atomic float master = 1.0f;
 static unsigned video_sprite[VIDEO_VOICES];
-#if DG_D10
 static uint32_t flash_ids[FLASH_VOICES];
-#endif
 static unsigned tokens;
 static cached_t *cache;
 static unsigned cache_count, cache_cap, cache_clock;
@@ -156,7 +152,6 @@ static aaudio_data_callback_result_t render(AAudioStream *s, void *user, void *d
     double end = voice->looping ? voice->loop_end : sound->frames;
     const int16_t *pcm = sound->pcm;
     unsigned ch = sound->channels;
-#if DG_D10
     if(voice->flash) {
       if(!dg_flash_mix_pcm(pcm,sound->frames,ch,sound->rate,voice->flash_rate,
           voice->flash_start,voice->flash_end,voice->flash_loops,&voice->event,
@@ -165,7 +160,6 @@ static aaudio_data_callback_result_t render(AAudioStream *s, void *user, void *d
       }
       continue;
     }
-#endif
     for (int32_t i = 0; i < frames; i++) {
       if (voice->position >= end) {
         if (!voice->looping || voice->loop_end <= voice->loop_start) {
@@ -333,13 +327,11 @@ static void start(unsigned v, sound_t *sound, bool looping, uint32_t loop_start,
     sound_release(voice->sound);
   voice->sound = NULL;
   voice->pending = 0;
-#if DG_D10
   if(voice->flash) {
     double duration=(double)(voice->flash_end-voice->flash_start)*voice->flash_loops/voice->flash_rate;
     if(offset>=duration){sound_release(sound);return;}
     voice->position=offset*sound->rate;voice->rate=1;voice->sound=sound;return;
   }
-#endif
   audio_start_position_t at = audio_start_position(sound->frames, sound->rate,
       looping, loop_start, loop_end, offset, voice->release_offset);
   voice->looping = at.looping;
@@ -360,9 +352,7 @@ static void stop_voice(unsigned v) {
   if (voice->sound)
     sound_release(voice->sound);
   voice->sound = NULL;
-#if DG_D10
   free((void *)voice->event.envelopes);memset(&voice->event,0,sizeof(voice->event));voice->flash=false;
-#endif
 }
 
 static void *decoder(void *arg) {
@@ -483,9 +473,7 @@ void audio_shutdown(void) {
   cache_count = cache_cap = 0;
   cache_bytes = 0;
   memset(video_sprite, 0, sizeof(video_sprite));
-#if DG_D10
   memset(flash_ids, 0, sizeof(flash_ids));
-#endif
 }
 
 void audio_play(unsigned channel, const char *name, bool looping, uint32_t loop_start,
@@ -563,9 +551,7 @@ void audio_stop_all(void) {
   for (unsigned i = 0; i < VOICES; i++)
     stop_voice(i);
   memset(video_sprite, 0, sizeof(video_sprite));
-#if DG_D10
   memset(flash_ids,0,sizeof(flash_ids));
-#endif
   pthread_mutex_unlock(&lock);
 }
 
@@ -625,7 +611,6 @@ void audio_stop_video(unsigned sprite) {
   }
   pthread_mutex_unlock(&lock);
 }
-#if DG_D10
 void audio_flash_update(uint32_t id,const dg_flash_audio_t *request) {
   pthread_mutex_lock(&lock);
   unsigned slot=0;while(slot<FLASH_VOICES&&flash_ids[slot]!=id)slot++;
@@ -657,4 +642,3 @@ void audio_flash_update(uint32_t id,const dg_flash_audio_t *request) {
   pause_voice(voice, request->paused);
   pthread_mutex_unlock(&lock);
 }
-#endif

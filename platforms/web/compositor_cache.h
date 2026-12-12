@@ -24,7 +24,6 @@ static void plane_evict(wc_t *c, wc_cached_plane_t *plane) {
   c->evictions++;
 }
 
-#if DG_D10
 static const wc_image_t *plane_find(wc_t *c, unsigned kind, const void *key,
                                     size_t bytes) {
   if (c->cache_disabled) return NULL;
@@ -77,5 +76,4 @@ static const wc_image_t *plane_keep(wc_t *c, unsigned kind, const void *key,
   c->plane_builds++;
   return &p->image;
 }
-#endif
 #endif

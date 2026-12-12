@@ -74,7 +74,7 @@ static void transition_dissolve(wc_t *c, unsigned step, unsigned steps) {
       if(r>c->transition_r)r=c->transition_r;
       if(b>c->transition_b)b=c->transition_b;
       for(int y=t;y<b;y++)for(int x=l;x<r;x++) {
-        unsigned at=(unsigned)y*WC_WIDTH+(unsigned)x;
+        unsigned at=(unsigned)y*c->width+(unsigned)x;
         c->transition_previous[at]=(c->transition_previous[at]&~color_mask)|
                                    (c->transition_next[at]&color_mask);
       }
@@ -84,12 +84,13 @@ static void transition_dissolve(wc_t *c, unsigned step, unsigned steps) {
   }
 }
 static void transition_compose(wc_t *c,const dg_runtime_t *d) {
+  size_t stage_bytes=wc_stage_bytes(c);
   unsigned age=d->ticks-d->transition_start,duration=d->transition_duration;
-  if(!duration || age>=duration) {memcpy(target(c),c->transition_next,sizeof(c->scene));return;}
+  if(!duration || age>=duration) {memcpy(target(c),c->transition_next,stage_bytes);return;}
   unsigned type=d->transition_type;
   int l=c->transition_l,t=c->transition_t,r=c->transition_r,b=c->transition_b;
   unsigned w=(unsigned)(r-l),h=(unsigned)(b-t);
-  if(!w || !h) {memcpy(target(c),c->transition_next,sizeof(c->scene));return;}
+  if(!w || !h) {memcpy(target(c),c->transition_next,stage_bytes);return;}
   unsigned steps=duration;
   if(type<23 || (type>=29 && type<=49)) {
     unsigned chunk=d->transition_chunk;
@@ -112,9 +113,9 @@ static void transition_compose(wc_t *c,const dg_runtime_t *d) {
   unsigned step=transition_extent(steps,age,duration);
   if(transition_random(type)) {
     transition_dissolve(c,step,steps);
-    memcpy(target(c),c->transition_previous,sizeof(c->scene));return;
+    memcpy(target(c),c->transition_previous,stage_bytes);return;
   }
-  memcpy(target(c),c->transition_next,sizeof(c->scene));
+  memcpy(target(c),c->transition_next,stage_bytes);
   unsigned dx=transition_extent(w,step,steps),dy=transition_extent(h,step,steps);
   int old_dx=0,old_dy=0,new_dx=0,new_dy=0;
   bool slide_old=type>=11 && type<=22,slide_new=(type>=11 && type<=14)||(type>=29 && type<=36);
@@ -172,16 +173,16 @@ static void transition_compose(wc_t *c,const dg_runtime_t *d) {
       if(type==39 || type==40 || type==43 || type==44)position=axis-1-position;
       reveal=progress>offset && position<progress-offset;
     }
-    uint32_t value=c->transition_previous[(unsigned)y*WC_WIDTH+(unsigned)x];
+    uint32_t value=c->transition_previous[(unsigned)y*c->width+(unsigned)x];
     if(slide_old) {
       int sx=x-old_dx,sy=y-old_dy;
-      if(sx>=l && sx<r && sy>=t && sy<b)value=c->transition_previous[(unsigned)sy*WC_WIDTH+(unsigned)sx];
-      else value=c->transition_next[(unsigned)y*WC_WIDTH+(unsigned)x];
+      if(sx>=l && sx<r && sy>=t && sy<b)value=c->transition_previous[(unsigned)sy*c->width+(unsigned)sx];
+      else value=c->transition_next[(unsigned)y*c->width+(unsigned)x];
     }
     if(slide_new) {
       int sx=x-new_dx,sy=y-new_dy;
-      if(sx>=l && sx<r && sy>=t && sy<b)value=c->transition_next[(unsigned)sy*WC_WIDTH+(unsigned)sx];
-    } else if(!slide_old && reveal)value=c->transition_next[(unsigned)y*WC_WIDTH+(unsigned)x];
-    target(c)[(unsigned)y*WC_WIDTH+(unsigned)x]=value;
+      if(sx>=l && sx<r && sy>=t && sy<b)value=c->transition_next[(unsigned)sy*c->width+(unsigned)sx];
+    } else if(!slide_old && reveal)value=c->transition_next[(unsigned)y*c->width+(unsigned)x];
+    target(c)[(unsigned)y*c->width+(unsigned)x]=value;
   }
 }

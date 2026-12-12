@@ -27,10 +27,8 @@ typedef struct {
   // Each character's box in the text box `text` set (wc_host_t.layout).
   int (*layout)(void *ctx, const char *utf8, int width, int height,
                 const wc_text_style_t *style, int16_t *boxes, int max_chars);
-#if DG_MODERN
   bool (*rich_text)(void *,const char *,int,int,const dg_text_format_t *,unsigned,uint32_t *);
   int (*rich_layout)(void *,const char *,int,int,const dg_text_format_t *,unsigned,int16_t *,int);
-#endif
   // Start (asset non-NULL) or stop a channel.
   void (*sound)(void *ctx, unsigned channel, const char *asset, bool looping,
                 uint32_t loop_start, uint32_t loop_end);
@@ -61,11 +59,9 @@ typedef struct {
                       unsigned *width, unsigned *height);
   // Changes whenever a player has decoded a new frame.
   unsigned (*video_revision)(void *ctx);
-#if DG_D10
   // Independent SWF event voice. NULL stops it; repeated IDs update gain
   // and pause state without restarting. The snapshot is borrowed this call.
   void (*flash_sound)(void *ctx, uint32_t id, const dg_flash_audio_t *);
-#endif
   void *ctx;
 } web_host_t;
 

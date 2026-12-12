@@ -10,11 +10,9 @@ extern int d64_host_text(const char *text, int width, int height, int font,
 extern int d64_host_layout(const char *text, int width, int height, int font,
                            int size, int align, int ascent, int line_height, int face,
                            int16_t *boxes, int max_chars);
-#if DG_MODERN
 _Static_assert(sizeof(dg_text_format_t)==20 && offsetof(dg_text_format_t,char_spacing)==16,"rich text host ABI");
 extern int d64_host_rich_text(const char *,int,int,const dg_text_format_t *,unsigned,uint32_t *);
 extern int d64_host_rich_layout(const char *,int,int,const dg_text_format_t *,unsigned,int16_t *,int);
-#endif
 extern void d64_host_sound(unsigned channel, const char *asset, int looping,
                            uint32_t loop_start, uint32_t loop_end);
 extern void d64_host_sound_pause(unsigned channel, int paused);
@@ -29,7 +27,6 @@ extern void d64_host_video(unsigned sprite, const char *video, const char *audio
 extern int d64_host_video_frame(unsigned sprite, uint32_t *out, uint32_t cap,
                                 unsigned *width, unsigned *height);
 extern unsigned d64_host_video_revision(void);
-#if DG_D10
 extern void d64_host_flash_sound(uint32_t id,const char *asset,unsigned rate,unsigned frames,
     unsigned start,unsigned end,unsigned loops,double position,float gain,int paused,
     const dg_flash_envelope_t *envelopes,unsigned count);
@@ -40,7 +37,6 @@ static void flash_sound(void *ctx,uint32_t id,const dg_flash_audio_t *v) {
       v?v->paused:0,v&&v->event&&(v->event->flags&8)?v->event->envelopes:NULL,
       v&&v->event&&(v->event->flags&8)?v->event->envelope_count:0);
 }
-#endif
 
 static uint32_t asset(void *ctx, const char *name, uint8_t *out, uint32_t cap) {
   (void)ctx;
@@ -64,14 +60,12 @@ static int layout(void *ctx, const char *utf8, int width, int height,
                          style ? style->ascent : 0, style ? style->line_height : 0, style ? (int)style->face : 0, boxes,
                          max_chars);
 }
-#if DG_MODERN
 static bool rich_text(void *ctx,const char *text,int width,int height,const dg_text_format_t *formats,unsigned count,uint32_t *out) {
   (void)ctx;return d64_host_rich_text(text,width,height,formats,count,out)!=0;
 }
 static int rich_layout(void *ctx,const char *text,int width,int height,const dg_text_format_t *formats,unsigned count,int16_t *boxes,int max) {
   (void)ctx;return d64_host_rich_layout(text,width,height,formats,count,boxes,max);
 }
-#endif
 static void sound(void *ctx, unsigned channel, const char *name, bool looping,
                   uint32_t loop_start, uint32_t loop_end) {
   (void)ctx;
@@ -123,18 +117,14 @@ static unsigned video_revision(void *ctx) {
 
 int main(void) {
   web_runtime_host((web_host_t){.asset = asset, .text = text, .layout = layout,
-#if DG_MODERN
-                              .rich_text=rich_text,.rich_layout=rich_layout,
-#endif
+                                .rich_text=rich_text,.rich_layout=rich_layout,
                                 .sound = sound, .sound_pause = sound_pause,
                                 .sound_break_loop = sound_break_loop, .gain = gain,
                                 .save_commit = save_commit, .trace = trace,
                                 .stream = stream, .data = data, .video = video,
                                 .video_frame = video_frame,
                                 .video_revision = video_revision,
-#if DG_D10
                                 .flash_sound = flash_sound,
-#endif
                                 });
   return 0;
 }

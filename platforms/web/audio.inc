@@ -9,9 +9,7 @@ static struct {
   uint64_t position;
   bool looping;
 } sound_loops[DG_SOUND_CHANNELS];
-#if DG_EXTENDED
 static unsigned sound_started[DG_SOUND_CHANNELS];
-#endif
 
 // Channel lifetime follows the service clock: a sound is busy for its
 // authored length in ticks, looping sounds until they are replaced. The
@@ -40,9 +38,7 @@ static void sound(void *ctx, unsigned channel, const dg_member_t *m) {
       (m && m->rate ? (uint32_t)(((uint64_t)m->samples * 60 + m->rate - 1) / m->rate) : 0);
   if (m && m->looping)
     busy_until[channel] = UINT32_MAX;
-#if DG_EXTENDED
   sound_started[channel] = director.ticks;
-#endif
   sound_count++;
   if (!host.sound)
     return;
@@ -69,9 +65,7 @@ static void sound_pause(void *ctx, unsigned channel, bool paused) {
     sound_loops[channel].started += held;
     if (busy_until[channel] != UINT32_MAX)
       busy_until[channel] += held;
-#if DG_EXTENDED
     sound_started[channel] += held;
-#endif
   }
   sound_paused[channel] = paused;
   if (host.sound_pause)
@@ -102,7 +96,6 @@ static void sound_break_loop(void *ctx, unsigned channel) {
   sound_loops[channel].started = now;
   if (host.sound_break_loop) host.sound_break_loop(host.ctx, channel);
 }
-#if DG_EXTENDED
 // How far a channel's sound has played, in milliseconds, for cue points. Like
 // channel lifetime it follows the service clock.
 static unsigned sound_position(void *ctx, unsigned channel) {
@@ -117,4 +110,3 @@ static unsigned sound_position(void *ctx, unsigned channel) {
   }
   return now > sound_started[channel] ? (now - sound_started[channel]) * 1000u / 60u : 0;
 }
-#endif

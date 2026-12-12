@@ -69,6 +69,12 @@ EMSCRIPTEN_KEEPALIVE void d64_probe_trace(int enabled) {
 }
 EMSCRIPTEN_KEEPALIVE const uint64_t *d64_probe_trace_data(void) { return probe_frames; }
 EMSCRIPTEN_KEEPALIVE unsigned d64_probe_trace_count(void) { return probe_frame_count; }
+static unsigned stage_width(void) {
+  return compositor.width ? compositor.width : dg_profile_default().stage_width;
+}
+static unsigned stage_height(void) {
+  return compositor.height ? compositor.height : dg_profile_default().stage_height;
+}
 static void probe_sample(void) {
   if (!probe_trace) return;
   if (probe_frame_count == probe_frame_capacity) {
@@ -80,7 +86,8 @@ static void probe_sample(void) {
     probe_frames = frames; probe_frame_capacity = capacity;
   }
   uint64_t hash = UINT64_C(14695981039346656037);
-  for (size_t i = 0; i < (size_t)WC_WIDTH * WC_HEIGHT; i++) {
+  size_t count = (size_t)stage_width() * stage_height();
+  for (size_t i = 0; i < count; i++) {
     hash ^= compositor.pixels[i]; hash *= UINT64_C(1099511628211);
   }
   probe_frames[probe_frame_count++] = hash;
@@ -194,7 +201,6 @@ static bool file_exists(void *ctx, const char *name) {
   return false;
 #endif
 }
-#if DG_D10
 static bool remove_file(void *ctx, const char *name) {
   (void)ctx;
   bool ok = game_remove_file(name);
@@ -209,14 +215,12 @@ static bool rename_file(void *ctx, const char *old, const char *name) {
   flash_dirty = false;
   return ok;
 }
-#endif
 #include "audio.inc"
 static void trace(void *ctx, const char *text) {
   (void)ctx;
   if (host.trace)
     host.trace(host.ctx, text);
 }
-#if DG_D10
 // A playFile stream holds its channel for as long as it plays: the length
 // the host answers.
 static void play_file(void *ctx, unsigned channel, const char *name) {
@@ -271,19 +275,16 @@ static const dg_movie_t *find_movie(void *ctx, const char *stem, unsigned file) 
   }
   return NULL;
 }
-#endif
 static bool hit(void *ctx, const dg_member_t *m, unsigned ink, int x, int y) {
   (void)ctx;
   return wc_hit(&compositor, &values, m, ink, x, y);
 }
-#if DG_MODERN
 static bool rich_text(void *ctx,const char *text,int width,int height,const dg_text_format_t *formats,unsigned count,uint32_t *out) {
   (void)ctx;return host.rich_text && host.rich_text(host.ctx,text,width,height,formats,count,out);
 }
 static int rich_layout(void *ctx,const char *text,int width,int height,const dg_text_format_t *formats,unsigned count,int16_t *boxes,int max) {
   (void)ctx;return host.rich_layout?host.rich_layout(host.ctx,text,width,height,formats,count,boxes,max):0;
 }
-#endif
 static uint32_t read_asset(void *ctx, const char *name, uint8_t *out,
                            uint32_t cap) {
   (void)ctx;
@@ -296,32 +297,26 @@ static bool video_frame(void *ctx, const dg_runtime_t *owner, unsigned sprite, u
   return host.video_frame &&
          host.video_frame(host.ctx, sprite, out, cap, width, height);
 }
-#if DG_EXTENDED
 static bool text_position(void *ctx,uint32_t member,int position,int *x,int *y) {
   (void)ctx;dg_runtime_t *active=(dg_runtime_t *)values.context;
-#if DG_D10
-  active=dg_member_context(active,member);
-#endif
+  if (dg_p_d10(&active->profile))
+    active=dg_member_context(active,member);
   const dg_member_t *m=dg_member(active,member);if(!m)return false;
   const char *text=m->text;
   for(unsigned j=0;j<active->field_count;j++)if(active->field_members[j]==member)
     text=lv_cstr(&values,values.roots[DG_FIELD_TEXT_ROOT+j]);
   unsigned width=m->width,height=m->height;
-#if DG_CAP_TEXT_BOX
-  dg_text_dimensions(active,m->id,false,&width,&height);
-#endif
+  if (dg_p_cap_text_box(&active->profile))
+    dg_text_dimensions(active,m->id,false,&width,&height);
   (void)height;return wc_text_position(&compositor,active,m,text,(int)width,position,x,y);
 }
-#endif
-#if DG_CAP_TEXT_BOX
 // The character of a text member under (x, y) of its box, as the host sets
 // the text the compositor draws: the field's live text, in the sprite's
 // rectangle or the member's own size.
 static int text_height(void *ctx,uint32_t member,unsigned width) {
   (void)ctx;dg_runtime_t *active=(dg_runtime_t *)values.context;
-#if DG_D10
-  active=dg_member_context(active,member);
-#endif
+  if (dg_p_d10(&active->profile))
+    active=dg_member_context(active,member);
   const dg_member_t *m=dg_member(active,member);if(!m)return -1;
   const char *text=m->text;
   for(unsigned j=0;j<active->field_count;j++)if(active->field_members[j]==member)
@@ -331,9 +326,8 @@ static int text_height(void *ctx,uint32_t member,unsigned width) {
 static int text_char_at(void *ctx, uint32_t member, unsigned sprite, int x, int y) {
   (void)ctx;
   dg_runtime_t *active = (dg_runtime_t *)values.context;
-#if DG_D10
-  active=dg_member_context(active,member);
-#endif
+  if (dg_p_d10(&active->profile))
+    active=dg_member_context(active,member);
   const dg_member_t *m = dg_member(active, member);
   if (!m)
     return -1;
@@ -354,8 +348,6 @@ static int text_char_at(void *ctx, uint32_t member, unsigned sprite, int x, int 
   }
   return wc_text_char_at(&compositor, active, m, text, width, height, x, y);
 }
-#endif
-#if DG_D10
 static bool member_resident(void *ctx,uint32_t member,bool load) {
   (void)ctx;return wc_member_resident(&compositor,dg_member_context((dg_runtime_t *)values.context,member),member,load);
 }
@@ -372,7 +364,6 @@ static void capture_stage(void *ctx, uint32_t member) {
   (void)ctx;
   wc_capture_stage(&compositor, member);
 }
-#endif
 static bool rasterize(void *ctx, const char *text, int width, int height,
                       const wc_text_style_t *style, uint8_t *coverage) {
   (void)ctx;
@@ -384,7 +375,6 @@ static int layout(void *ctx, const char *text, int width, int height,
   return host.layout ? host.layout(host.ctx, text, width, height, style, boxes, max_chars) : 0;
 }
 
-#if DG_D10
 // The folder `the moviePath` names, or NULL for the drive root "C:\": a
 // port's engine that locates itself from its folder answers its own.
 static const char *game_movie_path(void *ctx) {
@@ -426,8 +416,6 @@ static const char *game_data_folder(void *ctx) {
   return NULL;
 #endif
 }
-#endif
-#if DG_D10
 // The authored long name find() last resolved through its 8.3 truncation.
 static char found_alias[40];
 static void remember_alias(const char *name) {
@@ -439,12 +427,9 @@ static void remember_alias(const char *name) {
       found_alias[n++] = *p;
   found_alias[n] = 0;
 }
-#endif
 static const dg_movie_t *find(const char *name) {
   char normalized[64];
-#if DG_D10
   found_alias[0] = 0;
-#endif
   snprintf(normalized, sizeof(normalized), "%s", name);
   for (char *p = normalized; *p; p++)
     if (*p >= 'a' && *p <= 'z')
@@ -470,15 +455,13 @@ static const dg_movie_t *find(const char *name) {
     memmove(stem + 8, dot, strlen(dot) + 1);
     for (unsigned i = 0; i < dg_registry_count; i++)
       if (!strcmp(dg_registry[i]->code->name, normalized)) {
-#if DG_D10
-        remember_alias(name);
-#endif
+        if (dg_p_d10(&director.profile))
+          remember_alias(name);
         return dg_registry[i];
       }
   }
   return NULL;
 }
-#if DG_D10
 // A movie a folder-qualified port names by path (source.rs
 // policy_source_files: FOLDER__NAME): the folder the path names, then the
 // current movie's own folder, then the plain name.
@@ -549,7 +532,6 @@ static const dg_movie_t *find_path(const char *path, const char *movie) {
     remember_alias(movie);
   return m;
 }
-#endif
 static bool enter(const dg_movie_t *movie, unsigned frame) {
   const dg_movie_t *shared[DG_FILES];
   unsigned count = 0;
@@ -575,10 +557,10 @@ static bool enter(const dg_movie_t *movie, unsigned frame) {
              movie->code->name, frame, director.ticks);
     host.trace(host.ctx, line);
   }
-#if DG_D10
-  memcpy(director.movie_alias, found_alias, sizeof(director.movie_alias));
-  found_alias[0] = 0;
-#endif
+  if (dg_p_d10(&director.profile)) {
+    memcpy(director.movie_alias, found_alias, sizeof(director.movie_alias));
+    found_alias[0] = 0;
+  }
   return dg_enter(&director, movie, frame, shared, count);
 }
 
@@ -610,12 +592,8 @@ EMSCRIPTEN_KEEPALIVE int d64_load_package(const uint8_t *data, size_t length) {
 }
 EMSCRIPTEN_KEEPALIVE const char *d64_package_error(void) { return package_error; }
 
-#if DG_D5 || DG_D10
 #include "video.inc"
-#if DG_D10
 #include "flash_audio.inc"
-#endif
-#endif
 #include "lifecycle.inc"
 // A fresh boot: volatile state resets, only the save image persists.
 // Returns the save status; anything but valid or blank has already failed the
@@ -631,45 +609,63 @@ EMSCRIPTEN_KEEPALIVE int d64_boot(unsigned random_seed) {
   memset(busy_until, 0, sizeof(busy_until));
   memset(sound_paused, 0, sizeof(sound_paused));
   memset(sound_loops, 0, sizeof(sound_loops));
-#if DG_EXTENDED
   memset(sound_started, 0, sizeof(sound_started));
-#endif
   for (unsigned i = 0; i < DG_SOUND_CHANNELS; i++)
     served_gain[i] = -1.0f;
-  wc_init(&compositor,
-          (wc_host_t){.read = read_asset, .text = rasterize, .layout = layout,
-#if DG_MODERN
-                      .rich_text=rich_text,.rich_layout=rich_layout,
-#endif
-                      .video_frame = video_frame},
-          (size_t)WEB_IMAGE_BUDGET);
-  dg_init(&director, &values,
-          (dg_platform_t){.nth_file = game_nth_file, .directory = game_directory, .long_date = game_long_date,
+  dg_profile_t defaults = dg_profile_default();
+  dg_profile_t profile = package.profile.version ? package.profile : defaults;
+  profile.stage_width = defaults.stage_width;
+  profile.stage_height = defaults.stage_height;
+  profile.source_cursor_mask = defaults.source_cursor_mask;
+  profile.color_depth = defaults.color_depth;
+  profile.stream_paths = defaults.stream_paths;
+  profile.save_slot_bytes = defaults.save_slot_bytes;
+  profile.media_root = defaults.media_root;
+  const bool modern = dg_p_modern(&profile);
+  const bool d10 = dg_p_d10(&profile);
+  const bool extended = dg_p_extended(&profile);
+  const bool text_box = dg_p_cap_text_box(&profile);
+  wc_init_stage(&compositor,
+                (wc_host_t){.read = read_asset, .text = rasterize, .layout = layout,
+                            .rich_text = modern ? rich_text : NULL,
+                            .rich_layout = modern ? rich_layout : NULL,
+                            .video_frame = video_frame},
+                (size_t)WEB_IMAGE_BUDGET, profile.stage_width, profile.stage_height);
+  dg_platform_t platform = {
+      .nth_file = game_nth_file, .directory = game_directory, .long_date = game_long_date,
 #ifdef GAME_SAVE_PATHS
-                          .file_paths = true,
+      .file_paths = true,
 #endif
-#if DG_D10
-                          .stream_name = game_stream_name,
-                          .remove_file = remove_file, .rename_file = rename_file,
-#endif
-                          .read_file = read_file, .write_file = write_file,
-                          .file_exists = file_exists,
-                          .sound = sound, .sound_pause = sound_pause, .sound_busy = sound_busy,
-                          .sound_break_loop = sound_break_loop,
-#if DG_EXTENDED
-                          .sound_position = sound_position, .text_position = text_position,
-#endif
-#if DG_D10
-                          .play_file = play_file, .find_movie = find_movie,
-                          .movie_path = game_movie_path, .data_folder = game_data_folder,
-                          .read_data = read_data, .capture_stage = capture_stage, .read_image = read_image, .member_resident = member_resident, .flash_field_hit = flash_field_hit,
-#endif
-#if DG_CAP_TEXT_BOX
-                          .text_char_at = text_char_at, .text_height = text_height,
-#endif
-                          .trace = trace, .hit = hit},
-          NULL, global_names, global_count, random_seed);
-  input_init(&pointer);
+      .read_file = read_file, .write_file = write_file,
+      .file_exists = file_exists,
+      .sound = sound, .sound_pause = sound_pause, .sound_busy = sound_busy,
+      .sound_break_loop = sound_break_loop,
+      .trace = trace, .hit = hit};
+  if (extended) {
+    platform.sound_position = sound_position;
+    platform.text_position = text_position;
+  }
+  if (d10) {
+    platform.stream_name = game_stream_name;
+    platform.remove_file = remove_file;
+    platform.rename_file = rename_file;
+    platform.play_file = play_file;
+    platform.find_movie = find_movie;
+    platform.movie_path = game_movie_path;
+    platform.data_folder = game_data_folder;
+    platform.read_data = read_data;
+    platform.capture_stage = capture_stage;
+    platform.read_image = read_image;
+    platform.member_resident = member_resident;
+    platform.flash_field_hit = flash_field_hit;
+  }
+  if (text_box) {
+    platform.text_char_at = text_char_at;
+    platform.text_height = text_height;
+  }
+  dg_init_profile(&director, &values, profile, platform, NULL, global_names, global_count,
+                  random_seed);
+  input_init_stage(&pointer, (int)profile.stage_width, (int)profile.stage_height);
   pad = (input_sample_t){0};
 #ifdef DIRECTOR64_PRINTING
   game_print_init(&values);
@@ -693,15 +689,15 @@ static bool step(int x, int y, unsigned buttons) {
     char movie[sizeof(director.next_movie)];
     snprintf(movie, sizeof(movie), "%s", director.next_movie);
     unsigned frame = director.next_movie_frame;
-#if DG_D10
-    const dg_movie_t *target = find_path(director.next_movie_path, movie);
-    char path[96];
-    snprintf(path, sizeof(path), "%s", director.next_movie_path);
-    director.next_movie_path[0] = 0;
-#else
-    const dg_movie_t *target = find(movie);
-    const char *path = "";
-#endif
+    const dg_movie_t *target;
+    char path[96] = "";
+    if (dg_p_d10(&director.profile)) {
+      target = find_path(director.next_movie_path, movie);
+      snprintf(path, sizeof(path), "%s", director.next_movie_path);
+      director.next_movie_path[0] = 0;
+    } else {
+      target = find(movie);
+    }
     if (!target && director.platform.trace) {
       char report[200];
       snprintf(report, sizeof(report), "MOVIE_MISSING %s %s", path, movie);
@@ -721,11 +717,11 @@ static void serve_gain(void) {
   float volume = director.sound_level <= 0   ? 0.0f
                  : director.sound_level >= 7 ? 1.0f
                                              : director.sound_level / 7.0f;
+  const bool modern = dg_p_modern(&director.profile);
   for (unsigned ch = 0; ch < DG_SOUND_CHANNELS; ch++) {
     float gain = volume;
-#if DG_MODERN
-    gain *= director.channel_volume[ch] / 255.0f;
-#endif
+    if (modern)
+      gain *= director.channel_volume[ch] / 255.0f;
     if (gain != served_gain[ch]) {
       served_gain[ch] = gain;
       host.gain(host.ctx, ch, gain);
@@ -743,12 +739,11 @@ EMSCRIPTEN_KEEPALIVE int d64_step(int x, int y, int buttons) {
     return 2;
   step(x, y, (unsigned)buttons);
   serve_gain();
-#if DG_D5 || DG_D10
-  update_videos();
-#if DG_D10
-  update_flash_audio();
-#endif
-#endif
+  if (dg_p_d5(&director.profile) || dg_p_d10(&director.profile)) {
+    update_videos();
+    if (dg_p_d10(&director.profile))
+      update_flash_audio();
+  }
   return values.failed ? 1 : director.quit ? 2 : 0;
 }
 // ---- One logical controller and pointer ----
@@ -762,8 +757,9 @@ EMSCRIPTEN_KEEPALIVE void d64_pad(int connected, unsigned buttons,
 }
 // A controller continues at the last physical pointer location.
 EMSCRIPTEN_KEEPALIVE void d64_pointer_warp(int x, int y) {
-  pointer.x = (x < 8 ? 8 : x > SCREEN_W - 10 ? SCREEN_W - 10 : x) * INPUT_ONE;
-  pointer.y = (y < 8 ? 8 : y > SCREEN_H - 10 ? SCREEN_H - 10 : y) * INPUT_ONE;
+  int max_x = (int)stage_width() - 10, max_y = (int)stage_height() - 10;
+  pointer.x = (x < 8 ? 8 : x > max_x ? max_x : x) * INPUT_ONE;
+  pointer.y = (y < 8 ? 8 : y > max_y ? max_y : y) * INPUT_ONE;
   // Physical-pointer mode may have observed a release without a pad tick.
   // Re-entering controller mode starts fresh button edges at this position.
   pointer.held = pointer.pressed = pointer.released = 0;
@@ -795,7 +791,6 @@ EMSCRIPTEN_KEEPALIVE int d64_step_pad(void) {
 // is open. The same checks decide when a field accepts entry. The field's stage
 // rectangle is filled in for the page to place the box.
 static int text_field_rect[4];
-#if DG_EXTENDED
 static unsigned text_field_at(dg_runtime_t *d,int x,int y) {
   if(d->text_pending)
     return 0;
@@ -812,12 +807,9 @@ static unsigned text_field_at(dg_runtime_t *d,int x,int y) {
             &text_field_rect[2], &text_field_rect[3]);
   return sprite;
 }
-#endif
 EMSCRIPTEN_KEEPALIVE unsigned d64_text_field(int x, int y) {
-#if DG_EXTENDED
-  if(!booted || values.failed)return 0;
-#if DG_D10
-  if(director.window_visible && director.window_runtime &&
+  if(!dg_p_extended(&director.profile) || !booted || values.failed)return 0;
+  if(dg_p_d10(&director.profile) && director.window_visible && director.window_runtime &&
       x>=director.window_rect[0] && x<director.window_rect[2] &&
       y>=director.window_rect[1] && y<director.window_rect[3]) {
     dg_runtime_t *child=dg_window_begin(&director);if(!child)return 0;
@@ -830,13 +822,7 @@ EMSCRIPTEN_KEEPALIVE unsigned d64_text_field(int x, int y) {
     }
     return 0; // An occluded stage field cannot take input through the panel.
   }
-#endif
   return text_field_at(&director,x,y);
-#else
-  (void)x;
-  (void)y;
-  return 0;
-#endif
 }
 EMSCRIPTEN_KEEPALIVE const int *d64_text_field_rect(void) { return text_field_rect; }
 // Key fields. Mucklas (D8) takes its player name through its own keyDown
@@ -845,7 +831,7 @@ EMSCRIPTEN_KEEPALIVE const int *d64_text_field_rect(void) { return text_field_re
 // character as a key. The field
 // at the pointer, or with `anywhere` the one taking a name now, while it
 // does; its stage rectangle is filled in as d64_text_field's.
-#if DG_D10 && !defined(DIRECTOR64_MUCKLAS)
+#ifndef DIRECTOR64_MUCKLAS
 // The field a port's own keyDown handlers type a name into (game.toml
 // [player.key_field]): the member of that name in that movie, while the
 // score is in one of the frame ranges.
@@ -866,9 +852,12 @@ static bool game_key_field(dg_runtime_t *d, unsigned sprite) {
 }
 #endif
 EMSCRIPTEN_KEEPALIVE unsigned d64_key_field(int x, int y, int anywhere) {
-#if defined(DIRECTOR64_MUCKLAS) || DG_D10
   if (!booted || values.failed || values.depth)
     return 0;
+#ifndef DIRECTOR64_MUCKLAS
+  if (!dg_p_d10(&director.profile))
+    return 0;
+#endif
   unsigned first = anywhere ? 1 : dg_mouse_hit(&director, x, y);
   unsigned last = anywhere ? DG_SPRITES - 1 : first;
   for (unsigned sprite = first; sprite && sprite <= last && sprite < DG_SPRITES; sprite++)
@@ -881,18 +870,15 @@ EMSCRIPTEN_KEEPALIVE unsigned d64_key_field(int x, int y, int anywhere) {
                 &text_field_rect[2], &text_field_rect[3]);
       return sprite;
     }
-#else
-  (void)x;
-  (void)y;
-  (void)anywhere;
-#endif
   return 0;
 }
 // The field's text as the keyboard starts from: a lone space is empty.
 EMSCRIPTEN_KEEPALIVE const char *d64_text_value(unsigned sprite) {
-#if DG_EXTENDED || defined(DIRECTOR64_MUCKLAS)
-#if DG_D10
-  if(sprite&DG_WINDOW_SPRITE) {
+#ifndef DIRECTOR64_MUCKLAS
+  if (!dg_p_extended(&director.profile))
+    return "";
+#endif
+  if (dg_p_d10(&director.profile) && (sprite & DG_WINDOW_SPRITE)) {
     if(!booted || !director.window_visible || !director.window_runtime)return "";
     dg_runtime_t *child=dg_window_begin(&director);if(!child)return "";
     unsigned channel=sprite&~DG_WINDOW_SPRITE;
@@ -900,7 +886,6 @@ EMSCRIPTEN_KEEPALIVE const char *d64_text_value(unsigned sprite) {
     const char *text=m?lv_cstr(&values,lv_get(&values,NULL,"text",lv_make(LV_MEMBER,(int32_t)m->id))):"";
     dg_window_end(&director);return strcmp(text," ")?text:"";
   }
-#endif
   if (booted && sprite && sprite < DG_SPRITES) {
     const dg_member_t *m = dg_member(&director, director.sprites[sprite].value.member);
     if (m) {
@@ -909,21 +894,13 @@ EMSCRIPTEN_KEEPALIVE const char *d64_text_value(unsigned sprite) {
       return strcmp(text, " ") ? text : "";
     }
   }
-#else
-  (void)sprite;
-#endif
   return "";
 }
 // Commits the entry the way the keyboard's Start does; 0 when the field
 // refuses it (the page keeps the box open).
 EMSCRIPTEN_KEEPALIVE int d64_edit_text(unsigned sprite, const char *text) {
-#if DG_EXTENDED
-  return booted && !values.failed && dg_edit_text(&director, sprite, text);
-#else
-  (void)sprite;
-  (void)text;
-  return 0;
-#endif
+  return dg_p_extended(&director.profile) && booted && !values.failed &&
+         dg_edit_text(&director, sprite, text);
 }
 #include "keyboard.inc"
 // The composited stage with the page's pointer, or NULL when nothing changed.
@@ -988,8 +965,8 @@ EMSCRIPTEN_KEEPALIVE int d64_user_cancel(unsigned id) {return dg_user_cancel(id)
 EMSCRIPTEN_KEEPALIVE int d64_user_complete(unsigned id,int success) {return dg_user_complete(id,success!=0);}
 EMSCRIPTEN_KEEPALIVE uint32_t *d64_pixels(void) { return compositor.pixels; }
 // The stage the page presents: 640x480, or the authored 800x600 (ink.h).
-EMSCRIPTEN_KEEPALIVE unsigned d64_stage_width(void) { return WC_WIDTH; }
-EMSCRIPTEN_KEEPALIVE unsigned d64_stage_height(void) { return WC_HEIGHT; }
+EMSCRIPTEN_KEEPALIVE unsigned d64_stage_width(void) { return stage_width(); }
+EMSCRIPTEN_KEEPALIVE unsigned d64_stage_height(void) { return stage_height(); }
 EMSCRIPTEN_KEEPALIVE const char *d64_error(void) {
   return values.failed ? values.error : "";
 }
@@ -1032,7 +1009,7 @@ EMSCRIPTEN_KEEPALIVE const char *d64_render_work_json(void) {
        "\"peak_frame_pressure_evictions\":%u,\"peak_cache_pressure_run\":%u,"
        "\"peak_image_bytes\":%llu,"
        "\"render_us\":%llu,\"peak_render_us\":%llu,\"peak_render_frame\":%u,\"peak_render_movie\":",
-       WC_INVERSE_SCAN_RATIO,WC_WIDTH*WC_HEIGHT,(unsigned long long)compositor.image_budget,
+       WC_INVERSE_SCAN_RATIO,stage_width()*stage_height(),(unsigned long long)compositor.image_budget,
        (unsigned long long)w->frames,(unsigned long long)w->scene_frames,
        (unsigned long long)w->bitmap_calls,(unsigned long long)w->bitmap_pixels,
        (unsigned long long)w->inverse_pixels,(unsigned long long)w->translated_pixels,
@@ -1086,11 +1063,9 @@ static void raw_state(void) {
   quoted(values.failed ? values.error : "");
   emit(",\"script_errors\":%u,\"last_script_error\":", values.script_error_count);
   quoted(values.last_script_error);
-#if DG_EXTENDED
   // A typed entry still feeding its characters (the fuzzer waits for it).
-  if (director.text_pending)
+  if (dg_p_extended(&director.profile) && director.text_pending)
     emit(",\"text_pending\":true");
-#endif
   emit(",\"handler\":");
   quoted(values.depth ? values.frames[values.depth - 1].handler->name : "");
   emit(",\"line\":%u,\"globals\":{",
@@ -1122,11 +1097,9 @@ static void raw_state(void) {
          "\"blend\":%u,\"loc\":[%d,%d],\"moveable\":%u",
          i, s->value.member, s->value.script, l, t, r, b, dg_sprite_opacity(&director, s),
          s->value.x, s->value.y, s->moveable);
-#if DG_EXTENDED
     // Fields a keyboard can type into.
-    if (dg_text_editable(&director, i))
+    if (dg_p_extended(&director.profile) && dg_text_editable(&director, i))
       emit(",\"editable\":1");
-#endif
     emit("}");
   }
   emit("],\"pointer\":{\"x\":%d,\"y\":%d},\"saves\":{",
@@ -1216,12 +1189,12 @@ EMSCRIPTEN_KEEPALIVE const char *d64_rpc(const char *command) {
     // optional label ("movie VIDEOMAT.DXR 06_02").
     snprintf(director.next_movie, sizeof(director.next_movie), "%s", entered);
     director.next_movie_frame = 1;
-#if DG_MODERN
-    director.next_movie_label[0] = 0;
-    char label[32];
-    if (sscanf(command, "movie %*s %31s", label) == 1)
-      snprintf(director.next_movie_label, sizeof(director.next_movie_label), "%s", label);
-#endif
+    if (dg_p_modern(&director.profile)) {
+      director.next_movie_label[0] = 0;
+      char label[32];
+      if (sscanf(command, "movie %*s %31s", label) == 1)
+        snprintf(director.next_movie_label, sizeof(director.next_movie_label), "%s", label);
+    }
   } else if (sscanf(command, "hide %u", &member_id) == 1 && member_id < DG_SPRITES) {
     director.sprites[member_id].visible = false;
     director.visual_revision++;
@@ -1234,27 +1207,22 @@ EMSCRIPTEN_KEEPALIVE const char *d64_rpc(const char *command) {
     quoted(lv_cstr(&values, text));
     emit("}\n");
     return output;
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-  } else if (!strcmp(command, "children")) {
+  } else if (dg_p_d85(&director.profile) && !strcmp(command, "children")) {
     emit("{\"children\":[");
     for (unsigned i = 0; i < director.film_child_count; i++) {
       const dg_film_child_t *c = &director.film_children[i];
-      emit("%s[%u,%u,%u,%d,%d,%u,%u]", i ? "," : "", c->parent, c->channel, c->member, c->x, c->y, c->ink, c->blend);
+      emit("%s[%u,%u,%u,%d,%d,%u,%u]", i ? "," : "", c->parent, c->channel,
+           c->value.member, c->value.x, c->value.y, c->value.ink, c->value.blend);
     }
     emit("]}\n");
     return output;
-#endif
   } else if (!strcmp(command, "clock")) {
     emit("{\"clock\":%llu,\"deadline\":%llu,\"stalled\":%u,\"tempo\":%u,\"puppet_tempo\":%u,"
          "\"phase\":%u,\"event_cursor\":%u,\"score_delay\":%u,\"next_frame\":%u}\n",
          (unsigned long long)director.clock, (unsigned long long)director.frame_deadline,
          director.frame_stalled, director.tempo, director.puppet_tempo, director.phase,
          director.event_cursor,
-#if DG_MODERN
-         director.score_delay,
-#else
-         0u,
-#endif
+         dg_p_modern(&director.profile) ? director.score_delay : 0u,
          director.next_frame);
     return output;
   } else if (sscanf(command, "sprite %u", &member_id) == 1 && member_id < DG_SPRITES) {
@@ -1265,11 +1233,8 @@ EMSCRIPTEN_KEEPALIVE const char *d64_rpc(const char *command) {
          "\"member_type\":%u,\"shape\":%u,\"pattern\":%u,\"filled\":%u,\"line\":%u}\n",
          member_id, sp->value.member, sp->value.ink, sp->value.blend, sp->value.type, sp->visible, sp->puppet,
          sp->value.fore, sp->value.back,
-#if DG_MODERN
-         sp->value.fore_rgb, sp->value.back_rgb,
-#else
-         0u, 0u,
-#endif
+         dg_p_modern(&director.profile) ? sp->value.fore_rgb : 0u,
+         dg_p_modern(&director.profile) ? sp->value.back_rgb : 0u,
          sp->value.x, sp->value.y,
          sp->value.width, sp->value.height, sp->film_frame, m ? m->type : 0, m ? m->shape : 0, m ? m->pattern : 0,
          m ? m->filled : 0, m ? m->line_width : 0);
@@ -1299,15 +1264,11 @@ EMSCRIPTEN_KEEPALIVE const char *d64_rpc(const char *command) {
       if (probe_render) { d64_render(0, 0, 0); probe_sample(); }
       if (!ok || values.failed) break;
     }
-#if DG_CAP_KEYBOARD
-  } else if (sscanf(command, "key %u %d %d", &ticks, &x, &down) == 3) {
+  } else if (dg_p_cap_keyboard(&director.profile) && sscanf(command, "key %u %d %d", &ticks, &x, &down) == 3) {
     dg_key(&director, ticks, (unsigned)x, down != 0);
-#endif
-#if DG_EXTENDED
-  } else if (sscanf(command, "text %u %63[^\n]", &sprite, entered) == 2) {
+  } else if (dg_p_extended(&director.profile) && sscanf(command, "text %u %63[^\n]", &sprite, entered) == 2) {
     if (!dg_edit_text(&director, sprite, entered))
       lv_fail(&values, "invalid text entry");
-#endif
   } else if (strcmp(command, "state")) {
     return NULL;
   }

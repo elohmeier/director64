@@ -37,9 +37,9 @@ static inline uint32_t opaque_rgb(uint32_t rgb) {
   return rgba(rgb >> 16, (rgb >> 8) & 255, rgb & 255, 255);
 }
 
-bool wc_decode(const uint8_t *data, uint32_t length, unsigned width,
-               unsigned height, unsigned ink, uint32_t *out,
-               bool *follow_alpha) {
+bool wc_decode_v(bool d85, bool d7, bool modern, const uint8_t *data,
+                 uint32_t length, unsigned width, unsigned height, unsigned ink,
+                 uint32_t *out, bool *follow_alpha) {
   if (length < 32 || !width || !height || width > UINT16_MAX ||
       height > UINT16_MAX)
     return false;
@@ -63,20 +63,16 @@ bool wc_decode(const uint8_t *data, uint32_t length, unsigned width,
     return false;
   bool follow = dg_fdi_follow_alpha(data);
   bool rich = dg_fdi_rich_text(data);
-#if !DG_MODERN
   // Coverage-carrying images are a D7-and-later form; plain D6 reads the
   // matte bit only.
-  follow = false;
-#endif
+  if (!modern) follow = false;
   if (rich) follow = ink == 36;
   *follow_alpha = follow;
-#if DG_FAMILY_D7
   // Multi-bit Director 7 Blend retains the bitmap's exterior matte. Keeping
   // the whole rectangle turns LZ4's cropped star overlay into a white band.
   // One-bit Blend remains rectangular. Behavioral reference: clean ScummVM
   // 41ac2b31847622d0662d22c03fe6979e3b43cfbc, channel.cpp getMask (no code copied).
-  if (!rich && ink == 32 && data[19] > 1) ink = 8;
-#endif
+  if (d7 && !rich && ink == 32 && data[19] > 1) ink = 8;
   bool tiled = bitmap_needs_tiles(width, height);
   for (unsigned y = 0; y < height; y++)
     for (unsigned x = 0; x < width; x++) {
@@ -88,17 +84,17 @@ bool wc_decode(const uint8_t *data, uint32_t length, unsigned width,
       } else if (indexed) {
         uint16_t word = dg_fdic_texel(data, bits, index_offset, width, height,
                                       x, y);
-        pixel = from5551(rich ? word : dg_bitmap_ink16(word, ink, follow));
+        pixel = from5551(rich ? word : dg_bitmap_ink16_v(d85, word, ink, follow));
       } else if (rgba32) {
         uint32_t raw = dg_fdi_be32(data + 32 + i * 4);
-        pixel = from8888(rich ? raw : dg_bitmap_ink32(raw, ink, follow));
+        pixel = from8888(rich ? raw : dg_bitmap_ink32_v(d85, raw, ink, follow));
       } else if (planes) {
         uint16_t word = (uint16_t)dg_fdi_be16(data + 32 + i * 2);
         uint8_t alpha = rich ? data[alpha_offset + i] : dg_bitmap_alpha16(word, data[alpha_offset + i], ink);
         pixel = (from5551(word) & 0xffffffu) | (uint32_t)alpha << 24;
       } else {
         uint16_t word = (uint16_t)dg_fdi_be16(data + 32 + i * 2);
-        pixel = from5551(rich ? word : dg_bitmap_ink16(word, ink, follow));
+        pixel = from5551(rich ? word : dg_bitmap_ink16_v(d85, word, ink, follow));
       }
       if (rich) {
         uint32_t packed = (pixel & 255) << 24 | (pixel & 0xff00) << 8 |
@@ -110,10 +106,13 @@ bool wc_decode(const uint8_t *data, uint32_t length, unsigned width,
   return true;
 }
 
-void wc_init(wc_t *c, wc_host_t host, size_t image_budget) {
+void wc_init_stage(wc_t *c, wc_host_t host, size_t image_budget,
+                   unsigned width, unsigned height) {
   memset(c, 0, sizeof(*c));
   c->host = host;
   c->image_budget = image_budget;
+  c->width = width && width <= WC_MAX_WIDTH ? width : 640u;
+  c->height = height && height <= WC_MAX_HEIGHT ? height : 480u;
 }
 static void evict(wc_t *c, wc_image_t *image) {
   c->image_bytes -= image->bytes;
@@ -124,16 +123,12 @@ static void evict(wc_t *c, wc_image_t *image) {
 void wc_release(wc_t *c) {
   free(c->transition_previous); free(c->transition_next);
   c->transition_previous = c->transition_next = NULL;
-#if DG_D10
   for (unsigned i=0;i<8;i++) { free(c->film_scratch[i]); c->film_scratch[i]=NULL; }
   c->target=NULL; c->film_depth=0;
-#endif
   while (c->planes) plane_evict(c, c->planes);
-#if DG_D10
   free(c->stage_snapshot.pixels);
   memset(&c->stage_snapshot, 0, sizeof(c->stage_snapshot));
   c->snapshot_member = 0;
-#endif
   for (unsigned i = 0; i < WC_IMAGE_SLOTS; i++)
     if (c->images[i].pixels)
       evict(c, &c->images[i]);
@@ -275,14 +270,18 @@ const wc_image_t *wc_image(wc_t *c, lv_runtime_t *values, const char *asset,
   }
   uint32_t *pixels = malloc(bytes ? bytes : 4);
   bool follow = false;
-  bool ok = data && pixels && wc_decode(data, length, width, height, ink, pixels, &follow);
+  bool d85 = values && dg_p_d85(&values->profile);
+  bool d7 = values && dg_p_d7(&values->profile);
+  bool modern = !values || dg_p_modern(&values->profile);
+  bool ok = data && pixels &&
+            wc_decode_v(d85, d7, modern, data, length, width, height, ink, pixels, &follow);
   int reg_x = ok ? (int16_t)dg_fdi_be16(data + 12) : 0, reg_y = ok ? (int16_t)dg_fdi_be16(data + 14) : 0;
   unsigned depth = ok ? dg_fdi_depth(data) : 0;
   bool rgb555 = ok && memcmp(data, "FDI2", 4);
   bool rich_text = ok && dg_fdi_rich_text(data);
   bool palette_brush = ok && dg_fdi_palette_brush(data);
   unsigned cover_l=0, cover_t=0, cover_r=0, cover_b=0;
-  bool planned = ok && dg_image_coverage_hint(data, length, ink, follow, &cover_l, &cover_t, &cover_r, &cover_b);
+  bool planned = ok && dg_image_coverage_hint_v(d85, data, length, ink, follow, &cover_l, &cover_t, &cover_r, &cover_b);
   free(data);
   if (!ok) {
 #ifdef DIRECTOR64_DEV_LENIENT
@@ -331,13 +330,13 @@ bool wc_hit(wc_t *c, lv_runtime_t *values, const dg_member_t *m, unsigned ink,
   return image && (image->pixels[(size_t)y * image->width + (unsigned)x] >> 24);
 }
 
-#if DG_D10
 // Director's mask ink: the cast member after the sprite's is its mask, and
 // light mask pixels make the image transparent; a neighbour that is no mask
-// leaves the image as it is (ink.h dg_mask_pair).
-static bool mask_pair(const dg_member_t *member, const dg_member_t *mask) {
-  return dg_mask_pair(member->name, mask->name, (int)mask->width - (int)member->width,
-                      (int)mask->height - (int)member->height);
+// leaves the image as it is (ink.h dg_mask_pair_v).
+static bool mask_pair(const dg_runtime_t *d, const dg_member_t *member, const dg_member_t *mask) {
+  return dg_mask_pair_v(dg_p_d85(&d->profile), member->name, mask->name,
+                        (int)mask->width - (int)member->width,
+                        (int)mask->height - (int)member->height);
 }
 static void apply_mask(wc_t *c, dg_runtime_t *d, const dg_member_t *member, const dg_member_t *mask,
                        wc_image_t *image) {
@@ -356,17 +355,13 @@ static void apply_mask(wc_t *c, dg_runtime_t *d, const dg_member_t *member, cons
     if (!mask_image) return;
     mask_pixels = mask_image->pixels;
   }
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
   // Director 8.5 masks are trimmed to their own bounds and placed by
   // registration point; the trimmed-away white is transparent.
-  int offset_x = member->reg_x - mask->reg_x, offset_y = member->reg_y - mask->reg_y;
-  bool trimmed = mask->width != member->width || mask->height != member->height ||
-                 offset_x || offset_y;
-#else
-  (void)member;
-  const bool trimmed = false;
-  const int offset_x = 0, offset_y = 0;
-#endif
+  bool d85 = dg_p_d85(&d->profile);
+  int offset_x = d85 ? member->reg_x - mask->reg_x : 0;
+  int offset_y = d85 ? member->reg_y - mask->reg_y : 0;
+  bool trimmed = d85 && (mask->width != member->width || mask->height != member->height ||
+                         offset_x || offset_y);
   // Authored masks can differ by a pixel from their image; sampling clamps
   // over the overlap, like the original.
   unsigned full_width = image->source_width ? image->source_width : image->width;
@@ -398,7 +393,7 @@ static void apply_mask(wc_t *c, dg_runtime_t *d, const dg_member_t *member, cons
       }
       uint32_t mask_pixel = mask_pixels[(size_t)my * width + mx];
       uint32_t *pixel = &image->pixels[(size_t)y * image->width + x];
-      unsigned alpha = dg_mask_alpha(mask_pixel, *pixel >> 24, image->follow_alpha);
+      unsigned alpha = dg_mask_alpha_v(d85, mask_pixel, *pixel >> 24, image->follow_alpha);
       *pixel = (*pixel & 0x00ffffffu) | (uint32_t)alpha << 24;
     }
   }
@@ -481,7 +476,7 @@ static bool film_leaf_safe(void *context, dg_runtime_t *d,
   wc_image_t temporary = {0};
   if (sprite->value.ink == 9) {
     const dg_member_t *mask = dg_member(d, member->id + 1);
-    if (mask && mask->type == 1 && mask_pair(member, mask)) {
+    if (mask && mask->type == 1 && mask_pair(d, member, mask)) {
       if (dg_member_image(d, mask->id)) return false;
       source = masked_image(c, d, member, mask, source, &temporary);
       if (!source) return false;
@@ -500,8 +495,8 @@ static void film_destination_bounds(const wc_t *c, int *l, int *t, int *r, int *
     dg_film_transform_bounds(c->film_transform, l, t, r, b);
   if (*l < 0) *l = 0;
   if (*t < 0) *t = 0;
-  if (*r > WC_WIDTH) *r = WC_WIDTH;
-  if (*b > WC_HEIGHT) *b = WC_HEIGHT;
+  if (*r > (int)c->width) *r = (int)c->width;
+  if (*b > (int)c->height) *b = (int)c->height;
 }
 // Integer translations preserve the child raster. Clip its destination bounds
 // before entering the pixel loop, while keeping the original inverse mapping
@@ -527,13 +522,12 @@ static bool film_translated_bounds(const wc_t *c, int l, int t, int r, int b,
     if (right>(int64_t)f->quad[4]) right=(int64_t)f->quad[4];
     if (bottom>(int64_t)f->quad[5]) bottom=(int64_t)f->quad[5];
   }
-  *cl=left<0?0:left>WC_WIDTH?WC_WIDTH:(int)left;
-  *ct=top<0?0:top>WC_HEIGHT?WC_HEIGHT:(int)top;
-  *cr=right<0?0:right>WC_WIDTH?WC_WIDTH:(int)right;
-  *cb=bottom<0?0:bottom>WC_HEIGHT?WC_HEIGHT:(int)bottom;
+  *cl=left<0?0:left>(int64_t)c->width?(int)c->width:(int)left;
+  *ct=top<0?0:top>(int64_t)c->height?(int)c->height:(int)top;
+  *cr=right<0?0:right>(int64_t)c->width?(int)c->width:(int)right;
+  *cb=bottom<0?0:bottom>(int64_t)c->height?(int)c->height:(int)bottom;
   return true;
 }
-#endif
 
 // ---- Drawing ----
 
@@ -543,13 +537,12 @@ static inline void blend(uint32_t *d, uint32_t s, unsigned alpha) {
 static void fill(wc_t *c, int l, int t, int r, int b, uint32_t color) {
   if (l < 0) l = 0;
   if (t < 0) t = 0;
-  if (r > WC_WIDTH) r = WC_WIDTH;
-  if (b > WC_HEIGHT) b = WC_HEIGHT;
+  if (r > (int)c->width) r = (int)c->width;
+  if (b > (int)c->height) b = (int)c->height;
   for (int y = t; y < b; y++)
     for (int x = l; x < r; x++)
-      target(c)[y * WC_WIDTH + x] = color;
+      target(c)[(size_t)y * c->width + (size_t)x] = color;
 }
-#if DG_MODERN
 // Director's inks that combine the source with the stage per pixel, as
 // ScummVM's 32-bit path computes them (graphics.cpp): Darkest picks each RGB
 // minimum; Transparent and Not Transparent are the 8-bit palette index ORs
@@ -561,17 +554,14 @@ static void fill(wc_t *c, int l, int t, int r, int b, uint32_t color) {
 static inline bool arithmetic_ink(unsigned ink) {
   return dg_ink_arithmetic(ink);
 }
-static inline void arithmetic(uint32_t *d, uint32_t s, unsigned ink, unsigned coverage,
+static inline void arithmetic(bool d85, uint32_t *d, uint32_t s, unsigned ink, unsigned coverage,
                               unsigned opacity, uint32_t fore, uint32_t back) {
-  *d = dg_rgba_ink(*d,s,ink,coverage,opacity,fore,back);
+  *d = dg_rgba_ink_v(d85, *d,s,ink,coverage,opacity,fore,back);
 }
-#endif
 
-#if DG_D10
 static uint64_t rect_pixels(int l,int t,int r,int b) {
   return r>l && b>t ? (uint64_t)(r-l)*(unsigned)(b-t) : 0;
 }
-#endif
 static void bitmap_work(wc_t *c,dg_runtime_t *d,const dg_sprite_t *sprite,
                          uint64_t pixels,uint64_t samples,bool inverse,
                          bool translated,uint64_t bounds) {
@@ -618,65 +608,59 @@ static inline uint64_t rect_area(int l, int t, int r, int b) {
 static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
                         const wc_image_t *image, int l, int t, int r, int b,
                         unsigned ink, unsigned opacity, int ox, int oy) {
+  const bool modern = dg_p_modern(&d->profile);
+  const bool d10 = dg_p_d10(&d->profile);
+  const bool d85 = dg_p_d85(&d->profile);
   bool transformed = false;
   float q[8];
-#if DG_MODERN
-  transformed = s->value.rotation || s->value.skew || s->flip_h || s->flip_v ||
-                s->custom_quad;
-  if (transformed) {
-    dg_sprite_quad(d, s, q);
-    for (unsigned k = 0; k < 8; k += 2) {
-      q[k] += (float)ox;
-      q[k + 1] += (float)oy;
+  if (modern) {
+    transformed = s->value.rotation || s->value.skew || s->flip_h || s->flip_v ||
+                  s->custom_quad;
+    if (transformed) {
+      dg_sprite_quad(d, s, q);
+      for (unsigned k = 0; k < 8; k += 2) {
+        q[k] += (float)ox;
+        q[k + 1] += (float)oy;
+      }
     }
   }
-#else
-  (void)d;
-  (void)s;
-  (void)ink;
-  (void)ox;
-  (void)oy;
-#endif
   int cl = l < 0 ? 0 : l, ct = t < 0 ? 0 : t;
-  int cr = r > WC_WIDTH ? WC_WIDTH : r, cb = b > WC_HEIGHT ? WC_HEIGHT : b;
+  int cr = r > (int)c->width ? (int)c->width : r, cb = b > (int)c->height ? (int)c->height : b;
   bool translated=false,inverse=transformed;
   uint64_t translated_bounds=0,scanned=0;
   unsigned sampled=0;
-#if DG_D10
-  inverse|=c->film_transform_count!=0 || image->linked_member!=NULL;
-  film_destination_bounds(c, &cl, &ct, &cr, &cb);
-  int tl,tt,tr,tb;
-  translated=film_translated_bounds(c,l,t,r,b,&tl,&tt,&tr,&tb);
-  if(translated) {
-    translated_bounds=rect_pixels(tl,tt,tr,tb);
-    if(!c->film_clip_disabled) {cl=tl;ct=tt;cr=tr;cb=tb;}
+  if (d10) {
+    inverse|=c->film_transform_count!=0 || image->linked_member!=NULL;
+    film_destination_bounds(c, &cl, &ct, &cr, &cb);
+    int tl,tt,tr,tb;
+    translated=film_translated_bounds(c,l,t,r,b,&tl,&tt,&tr,&tb);
+    if(translated) {
+      translated_bounds=rect_pixels(tl,tt,tr,tb);
+      if(!c->film_clip_disabled) {cl=tl;ct=tt;cr=tr;cb=tb;}
+    }
   }
-#endif
   unsigned w = image->source_width ? image->source_width : image->width;
   unsigned h = image->source_height ? image->source_height : image->height;
   unsigned stride = image->stride ? image->stride : image->width;
   int source_x = image->source_width ? image->source_x : 0;
   int source_y = image->source_height ? image->source_y : 0;
   int64_t span_x = (int64_t)r - l, span_y = (int64_t)b - t;
-#if DG_MODERN
-  bool plain = !transformed && !arithmetic_ink(ink) && ink != 36;
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-  uint32_t foreground = s->value.flags & 16 ? s->value.fore_rgb : dg_stage_palette(d)[s->value.fore & 255];
-  uint32_t background = s->value.flags & 32 ? s->value.back_rgb : dg_stage_palette(d)[s->value.back & 255];
-  bool controlled = opacity < 100 || foreground != 0 || background != 0xffffffu;
-  if (controlled || ink == 9) plain = false;
-#endif
-#else
-  bool plain = !transformed;
-#endif
-#if DG_D10
-  if (c->film_transform_count) plain = false;
-  if (image->linked_member && !(image->linked_member->linked_flags & 2)) plain = false;
-#endif
+  bool plain = modern ? (!transformed && !arithmetic_ink(ink) && ink != 36) : !transformed;
+  bool controlled = false;
+  if (d85) {
+    uint32_t foreground = s->value.flags & 16 ? s->value.fore_rgb : dg_stage_palette(d)[s->value.fore & 255];
+    uint32_t background = s->value.flags & 32 ? s->value.back_rgb : dg_stage_palette(d)[s->value.back & 255];
+    controlled = opacity < 100 || foreground != 0 || background != 0xffffffu;
+    if (controlled || ink == 9) plain = false;
+  }
+  if (d10) {
+    if (c->film_transform_count) plain = false;
+    if (image->linked_member && !(image->linked_member->linked_flags & 2)) plain = false;
+  }
   if (plain) {
     // The common case: each column's source mapped once, rows and columns
     // outside the image's covered rectangle skipped, opaque pixels stored.
-    static unsigned columns[WC_WIDTH];
+    static unsigned columns[WC_MAX_WIDTH];
     int first = cr, last = cl;
     for (int x = cl; x < cr; x++) {
       unsigned sx = (unsigned)(((int64_t)(x - l) * 2 + 1) * w / (span_x * 2));
@@ -702,7 +686,7 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
         continue;
       sy -= (unsigned)source_y;
       scanned+=(unsigned)(last-first);
-      uint32_t *row = &target(c)[y * WC_WIDTH];
+      uint32_t *row = &target(c)[(size_t)y * c->width];
       const uint32_t *source = &image->pixels[(size_t)sy * stride];
       for (int x = first; x < last; x++) {
         uint32_t pixel = source[columns[x]];
@@ -722,11 +706,9 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
   // Keep the original float expression and sampling phase, but evaluate it
   // once per column/row for ordinary axis-aligned sprites (including masks
   // and partially blended films). Transparent cropped margins need no work.
-  unsigned columns[WC_WIDTH];
+  unsigned columns[WC_MAX_WIDTH];
   bool mapped = !transformed;
-#if DG_D10
-  if (image->linked_member || c->film_transform_count) mapped = false;
-#endif
+  if (d10 && (image->linked_member || c->film_transform_count)) mapped = false;
   if (mapped) {
     int first = cr, last = cl;
     for (int x = cl; x < cr; x++) {
@@ -742,13 +724,12 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
     }
     cl = first; cr = last;
   }
-#if DG_D10
   // A raster-aligned film stack maps columns and rows independently: each
   // column's and row's source sample, with the same float expressions as the
   // per-pixel inverse mapping below, is evaluated once. UINT_MAX marks an axis
   // that falls outside an ancestor or the sprite.
-  unsigned film_rows[WC_HEIGHT];
-  bool film_axes = c->film_transform_count && !transformed && !image->linked_member &&
+  unsigned film_rows[WC_MAX_HEIGHT];
+  bool film_axes = d10 && c->film_transform_count && !transformed && !image->linked_member &&
       !c->film_clip_disabled &&
       dg_film_transform_separable(c->film_transform, c->film_transform_count);
   if (film_axes) {
@@ -775,13 +756,9 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
     }
     cl = first; cr = last;
   }
-#endif
   // With independent axes, each column's and row's final source index
   // (clamped, inside the image, relative to its origin) is known up front.
-  bool axes = mapped;
-#if DG_D10
-  axes |= film_axes;
-#endif
+  bool axes = mapped || film_axes;
   if (axes)
     for (int x = cl; x < cr; x++) {
       unsigned sx = columns[x];
@@ -790,10 +767,8 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
       columns[x] = (int64_t)sx < source_x || (int64_t)sx >= (int64_t)source_x + image->width
           ? UINT_MAX : sx - (unsigned)source_x;
     }
-#if DG_MODERN
-  uint32_t fore = opaque_rgb(s->value.flags & 16 ? s->value.fore_rgb : dg_stage_palette(d)[s->value.fore & 255]);
-  uint32_t back = opaque_rgb(s->value.flags & 32 ? s->value.back_rgb : dg_stage_palette(d)[s->value.back & 255]);
-#endif
+  uint32_t fore = modern ? opaque_rgb(s->value.flags & 16 ? s->value.fore_rgb : dg_stage_palette(d)[s->value.fore & 255]) : 0;
+  uint32_t back = modern ? opaque_rgb(s->value.flags & 32 ? s->value.back_rgb : dg_stage_palette(d)[s->value.back & 255]) : 0;
   WC_PARALLEL_ROWS(rect_area(cl, ct, cr, cb), reduction(+:scanned,sampled))
   for (int y = ct; y < cb; y++) {
     unsigned row_source = 0;
@@ -804,12 +779,10 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
       if ((int64_t)row_source < (int64_t)source_y + image->cover_t ||
           (int64_t)row_source >= (int64_t)source_y + image->cover_b) continue;
     }
-#if DG_D10
     if (film_axes) {
       if (film_rows[y] == UINT_MAX) continue;
       row_source = film_rows[y];
     }
-#endif
     if(cr>cl)scanned+=(unsigned)(cr-cl);
     if (axes) {
       if (row_source >= h) row_source = h - 1;
@@ -817,7 +790,7 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
           (int64_t)row_source >= (int64_t)source_y + image->height) continue;
       row_source -= (unsigned)source_y;
     }
-    uint32_t *row = &target(c)[y * WC_WIDTH];
+    uint32_t *row = &target(c)[(size_t)y * c->width];
     for (int x = cl; x < cr; x++) {
       unsigned sx, sy;
       if (axes) {
@@ -828,8 +801,7 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
         sx = 0; sy = row_source;
         float u = 0, v = 0;
         float sample_x = x + 0.5f, sample_y = y + 0.5f;
-#if DG_D10
-        if (c->film_transform_count) {
+        if (d10 && c->film_transform_count) {
           if (!dg_film_transform_point(c->film_transform, c->film_transform_count,
                                        sample_x, sample_y, &sample_x, &sample_y)) continue;
           if (!transformed) {
@@ -838,23 +810,20 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
             sx = (unsigned)(u * w); sy = (unsigned)(v * h);
           }
         }
-#endif
         if (transformed) {
           if (!dg_quad_uv(q, sample_x, sample_y, &u, &v))
             continue;
-#if DG_MODERN
-          if (s->flip_h) u = 1 - u;
-          if (s->flip_v) v = 1 - v;
-#endif
+          if (modern) {
+            if (s->flip_h) u = 1 - u;
+            if (s->flip_v) v = 1 - v;
+          }
           sx = (unsigned)(u * w); sy = (unsigned)(v * h);
         }
-#if DG_D10
-        if (image->linked_member) {
+        if (d10 && image->linked_member) {
           if (!transformed) { u = (sample_x - l) / span_x; v = (sample_y - t) / span_y; }
           if (!dg_linked_uv(image->linked_member, s, &u, &v)) continue;
           sx = (unsigned)(u * w); sy = (unsigned)(v * h);
         }
-#endif
         if (sx >= w) sx = w - 1;
         if (sy >= h) sy = h - 1;
         if ((int64_t)sx < source_x || (int64_t)sy < source_y ||
@@ -867,36 +836,30 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
       unsigned coverage = image->coverage ? image->coverage[(size_t)sy * stride + sx]
                           : image->force_opaque ? 255 : pixel >> 24;
       if (!coverage) continue;
-#if DG_MODERN
-      if (ink == 36 && !image->rich_text) {
-        uint32_t key = s->value.flags & 32 ? s->value.back_rgb
-                          : dg_stage_palette(d)[s->value.back & 255];
-        if (image->rgb555)
-          key = five(key >> 19 & 31) << 16 | five(key >> 11 & 31) << 8 | five(key >> 3 & 31);
-        if (image->depth == 1) {
-          if (pixel & 0xffffffu) continue;
-          uint32_t fore = s->value.flags & 16 ? s->value.fore_rgb
-                            : dg_stage_palette(d)[s->value.fore & 255];
-          pixel = opaque_rgb(fore);
-        } else if ((pixel & 0xffffffu) == (opaque_rgb(key) & 0xffffffu))
+      if (modern) {
+        if (ink == 36 && !image->rich_text) {
+          uint32_t key = s->value.flags & 32 ? s->value.back_rgb
+                            : dg_stage_palette(d)[s->value.back & 255];
+          if (image->rgb555)
+            key = five(key >> 19 & 31) << 16 | five(key >> 11 & 31) << 8 | five(key >> 3 & 31);
+          if (image->depth == 1) {
+            if (pixel & 0xffffffu) continue;
+            uint32_t fore_key = s->value.flags & 16 ? s->value.fore_rgb
+                                  : dg_stage_palette(d)[s->value.fore & 255];
+            pixel = opaque_rgb(fore_key);
+          } else if ((pixel & 0xffffffu) == (opaque_rgb(key) & 0xffffffu))
+            continue;
+        }
+        // Full-stage Mask layers (Ghosts' rain) dominate D8.5 scenes.
+        if (d85 && ink == 9 && opacity && (row[x] >> 24) == 255) {
+          row[x] = dg_rgba_mask_ink(row[x], pixel, coverage, opacity, fore, back);
           continue;
+        }
+        if (arithmetic_ink(ink) || (d85 && (controlled || ink == 9))) {
+          arithmetic(d85, &row[x], pixel, ink, coverage, opacity, fore, back);
+          continue;
+        }
       }
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-      // Full-stage Mask layers (Ghosts' rain) dominate D8.5 scenes.
-      if (ink == 9 && opacity && (row[x] >> 24) == 255) {
-        row[x] = dg_rgba_mask_ink(row[x], pixel, coverage, opacity, fore, back);
-        continue;
-      }
-#endif
-      if (arithmetic_ink(ink)
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-          || controlled || ink == 9
-#endif
-      ) {
-        arithmetic(&row[x], pixel, ink, coverage, opacity, fore, back);
-        continue;
-      }
-#endif
       if (!coverage)
         continue;
       blend(&row[x], pixel & 0xffffffu, coverage * opacity / 100);
@@ -1026,7 +989,6 @@ static bool draw_text(wc_t *c, const char *text, const wc_text_style_t *style,
     }
   }
   slot->last = c->serial;
-#if DG_D10
   if (c->film_transform_count) {
     int cl=l, ct=t, cr=r, cb=b;
     film_destination_bounds(c, &cl, &ct, &cr, &cb);
@@ -1038,29 +1000,27 @@ static bool draw_text(wc_t *c, const char *text, const wc_text_style_t *style,
       unsigned sx=(unsigned)(px-l), sy=(unsigned)(py-t)+scroll;
       unsigned coverage=slot->coverage[(size_t)sy*width+sx];
       unsigned run=slot->runs ? slot->runs[(size_t)sy*width+sx] : 0;
-      if (coverage) blend(&target(c)[(size_t)y*WC_WIDTH+x],
+      if (coverage) blend(&target(c)[(size_t)y*c->width+(size_t)x],
           run && run<=run_count ? runs[run-1].rgb : color, coverage*alpha/255);
     }
     return true;
   }
-#endif
   for (int y = 0; y < visible_height; y++) {
-    if (t + y < 0 || t + y >= WC_HEIGHT)
+    if (t + y < 0 || t + y >= (int)c->height)
       continue;
     for (int x = 0; x < width; x++) {
-      if (l + x < 0 || l + x >= WC_WIDTH)
+      if (l + x < 0 || l + x >= (int)c->width)
         continue;
       unsigned coverage = slot->coverage[(y + scroll) * width + x];
       unsigned run = slot->runs ? slot->runs[(y + scroll) * width + x] : 0;
       if (coverage)
-        blend(&target(c)[(t + y) * WC_WIDTH + l + x],
+        blend(&target(c)[(size_t)(t + y) * c->width + (size_t)(l + x)],
               run && run <= run_count ? runs[run - 1].rgb : color, coverage * alpha / 255);
     }
   }
   return true;
 }
 
-#if DG_MODERN
 static bool text_font_name(const char *a,const char *b) {
   size_t an=strlen(a),bn=strlen(b);
   while(an && (a[an-1]==' ' || a[an-1]=='*'))an--;
@@ -1086,17 +1046,16 @@ static const dg_text_style_t *text_font_style(dg_runtime_t *d,const char *name,u
   }
   return match;
 }
-#endif
 // The style a text member sets in: its authored one, or NULL for the
 // builtin monospace font.
 static const wc_text_style_t *member_text_style(dg_runtime_t *d, const dg_member_t *m,
                                                 wc_text_style_t *authored, int *scroll) {
   *scroll = 0;
-#if DG_MODERN
+  if (!d || !dg_p_modern(&d->profile)) return NULL;
   const dg_text_style_t *st = m->text_style;
   const char *font = NULL;
   unsigned size = 0, align = 0, face = m->text_format_count ? m->text_formats[0].face : 0;
-  for (unsigned j = 0; d && j < d->field_count; j++)
+  for (unsigned j = 0; j < d->field_count; j++)
     if (d->field_members[j] == m->id) {
       *scroll = d->field_scroll[j];
       font = d->field_font_changed[j] ? d->field_fonts[j] : NULL;
@@ -1118,22 +1077,20 @@ static const wc_text_style_t *member_text_style(dg_runtime_t *d, const dg_member
       authored->size = size;
     }
     if (align) authored->align = align - 1;
-    for(unsigned j=0;d&&j<d->field_count;j++)if(d->field_members[j]==m->id&&d->field_line_space[j]>0)
+    for(unsigned j=0;j<d->field_count;j++)if(d->field_members[j]==m->id&&d->field_line_space[j]>0)
       authored->line_height=d->field_line_space[j];
     if (font && *font) {
       const dg_text_style_t *match=text_font_style(d,font,authored->size);
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
       // Original8.5 retains an unavailable requested .font while rendering its
       // Windows Arial fallback. Use that recovered face, never an unrelated
       // member's previous font or the host browser's implicit fallback.
-      if(!match) {
+      if(!match && dg_p_d85(&d->profile)) {
         match=text_font_style(d,"Arial",authored->size);
         if(match && d->platform.trace) {
           char note[160];snprintf(note,sizeof(note),"TEXT_FONT_FALLBACK requested=%s rendered=Arial",font);
           d->platform.trace(d->context,note);
         }
       }
-#endif
       if (!match || !match->font_id) {
         char message[160];snprintf(message,sizeof(message),"requested text font is absent from the recovered font inventory: %s",font);
         lv_fail(d->values,message);authored->font=0;
@@ -1146,14 +1103,8 @@ static const wc_text_style_t *member_text_style(dg_runtime_t *d, const dg_member
     }
     return authored;
   }
-#else
-  (void)d;
-  (void)m;
-  (void)authored;
-#endif
   return NULL;
 }
-#if DG_MODERN
 // Whole-field style mutations retain the other initial character styles.
 // Replacing the text adopts its insertion style and no longer uses the old
 // character ranges. Hosts receive the same normalized styles for images,
@@ -1198,33 +1149,33 @@ static const dg_text_format_t *member_text_formats_base(dg_runtime_t *d,const dg
 static const dg_text_format_t *member_text_formats(dg_runtime_t *d,const dg_member_t *m,
                           const char *text,const wc_text_style_t *base,unsigned *count) {
   const dg_text_format_t *formats=member_text_formats_base(d,m,text,base,count);
-#if DG_CAP_TEXT_BOX
-  dg_text_box_settings_t box;
-  unsigned flags=m->text_box_present?DG_TEXT_CLASSIC_FIELD:0;
-  if(dg_text_box_settings(d,m->id,&box) && !box.wrap)flags|=DG_TEXT_NO_WRAP;
-  if(flags && !formats && base && base->font) {
-    static dg_text_format_t single;
-    const dg_text_style_t *source=m->text_insert_style?m->text_insert_style:m->text_style;
-    uint32_t rgb=source?source->color:0;
-    for(unsigned i=0;i<d->field_count;i++)if(d->field_members[i]==m->id) {
-      lv_t color=d->values->roots[DG_FIELD_COLOR_ROOT+i];
-      if(lv_type(color)!=LV_VOID) {
-        unsigned n=(unsigned)lv_integer(d->values,color);const uint32_t *palette=dg_stage_palette(d);
-        rgb=lv_type(color)==LV_COLOR||n>255||!palette?n:palette[n];
+  if (dg_p_cap_text_box(&d->profile)) {
+    dg_text_box_settings_t box;
+    unsigned flags=m->text_box_present?DG_TEXT_CLASSIC_FIELD:0;
+    if(dg_text_box_settings(d,m->id,&box) && !box.wrap)flags|=DG_TEXT_NO_WRAP;
+    if(flags && !formats && base && base->font) {
+      static dg_text_format_t single;
+      const dg_text_style_t *source=m->text_insert_style?m->text_insert_style:m->text_style;
+      uint32_t rgb=source?source->color:0;
+      for(unsigned i=0;i<d->field_count;i++)if(d->field_members[i]==m->id) {
+        lv_t color=d->values->roots[DG_FIELD_COLOR_ROOT+i];
+        if(lv_type(color)!=LV_VOID) {
+          unsigned n=(unsigned)lv_integer(d->values,color);const uint32_t *palette=dg_stage_palette(d);
+          rgb=lv_type(color)==LV_COLOR||n>255||!palette?n:palette[n];
+        }
+        break;
       }
-      break;
+      single=(dg_text_format_t){.font=(uint8_t)base->font,.size=(uint8_t)base->size,
+        .align=(uint8_t)base->align,.face=(uint8_t)base->face,.ascent=(int16_t)base->ascent,
+        .line_height=(int16_t)base->line_height,.rgb=rgb};
+      formats=&single;*count=1;
     }
-    single=(dg_text_format_t){.font=(uint8_t)base->font,.size=(uint8_t)base->size,
-      .align=(uint8_t)base->align,.face=(uint8_t)base->face,.ascent=(int16_t)base->ascent,
-      .line_height=(int16_t)base->line_height,.rgb=rgb};
-    formats=&single;*count=1;
+    if(flags && formats && *count<=4096) {
+      static dg_text_format_t adjusted[4096];memcpy(adjusted,formats,*count*sizeof(*adjusted));
+      for(unsigned i=0;i<*count;i++)adjusted[i].layout_flags|=(uint16_t)flags;
+      return adjusted;
+    }
   }
-  if(flags && formats && *count<=4096) {
-    static dg_text_format_t adjusted[4096];memcpy(adjusted,formats,*count*sizeof(*adjusted));
-    for(unsigned i=0;i<*count;i++)adjusted[i].layout_flags|=(uint16_t)flags;
-    return adjusted;
-  }
-#endif
   return formats;
 }
 static int member_layout(wc_t *c,dg_runtime_t *d,const dg_member_t *m,const char *text,
@@ -1236,33 +1187,19 @@ static int member_layout(wc_t *c,dg_runtime_t *d,const dg_member_t *m,const char
                            layout_boxes,WC_LAYOUT_CHARS);
   return n<0?0:n>WC_LAYOUT_CHARS?WC_LAYOUT_CHARS:n;
 }
-#if DG_CAP_TEXT_BOX
 static void text_box_plane(wc_t *c, int l, int t, int r, int b, uint32_t rgb,
                            unsigned alpha) {
   int cl = l, ct = t, cr = r, cb = b;
-#if DG_D10
   film_destination_bounds(c, &cl, &ct, &cr, &cb);
-#else
-  if (cl < 0)
-    cl = 0;
-  if (ct < 0)
-    ct = 0;
-  if (cr > WC_WIDTH)
-    cr = WC_WIDTH;
-  if (cb > WC_HEIGHT)
-    cb = WC_HEIGHT;
-#endif
   for (int y = ct; y < cb; y++)
     for (int x = cl; x < cr; x++) {
       float px = x + 0.5f, py = y + 0.5f;
-#if DG_D10
       if (c->film_transform_count &&
           !dg_film_transform_point(c->film_transform, c->film_transform_count,
                                    px, py, &px, &py))
         continue;
-#endif
       if (px >= l && px < r && py >= t && py < b)
-        blend(&target(c)[(size_t)y * WC_WIDTH + x], rgb, alpha);
+        blend(&target(c)[(size_t)y * c->width + (size_t)x], rgb, alpha);
     }
 }
 static void draw_text_box(wc_t *c, dg_runtime_t *d, const dg_member_t *m,
@@ -1290,7 +1227,6 @@ static void draw_text_box(wc_t *c, dg_runtime_t *d, const dg_member_t *m,
     text_box_plane(c, right - n, top + n, right, bottom - n, 0, alpha);
   }
 }
-#endif
 static bool draw_formatted_text(wc_t *c, const char *text,
                                 const dg_text_format_t *formats, unsigned count,
                                 unsigned alpha, int l, int t, int r, int b,
@@ -1319,38 +1255,25 @@ static bool draw_formatted_text(wc_t *c, const char *text,
     slot->key=key;slot->width=width;slot->height=height;
   }
   slot->last=c->serial;
-  int cl=l<0?0:l,ct=t<0?0:t,cr=r>WC_WIDTH?WC_WIDTH:r,cb=b>WC_HEIGHT?WC_HEIGHT:b;
-#if DG_D10
+  int cl=l<0?0:l,ct=t<0?0:t,cr=r>(int)c->width?(int)c->width:r,cb=b>(int)c->height?(int)c->height:b;
   if(c->film_transform_count)film_destination_bounds(c,&cl,&ct,&cr,&cb);
-#endif
   for(int y=ct;y<cb;y++)for(int x=cl;x<cr;x++) {
     float px=x+0.5f,py=y+0.5f;
-#if DG_D10
     if(c->film_transform_count && !dg_film_transform_point(c->film_transform,c->film_transform_count,px,py,&px,&py))continue;
-#endif
     if(px<l||px>=r||py<t||py>=b)continue;
     uint32_t p=slot->rgba[(size_t)((int)(py-t)+scroll)*width+(int)(px-l)];
-    if(p>>24)blend(&target(c)[(size_t)y*WC_WIDTH+x],p&0xffffffu,(p>>24)*alpha/255);
+    if(p>>24)blend(&target(c)[(size_t)y*c->width+(size_t)x],p&0xffffffu,(p>>24)*alpha/255);
   }
   return true;
 }
 static void selection_plane(wc_t *c,int l,int t,int r,int b,unsigned alpha) {
   int cl=l,ct=t,cr=r,cb=b;
-#if DG_D10
   film_destination_bounds(c,&cl,&ct,&cr,&cb);
-#else
-  if(cl<0)cl=0;
-  if(ct<0)ct=0;
-  if(cr>WC_WIDTH)cr=WC_WIDTH;
-  if(cb>WC_HEIGHT)cb=WC_HEIGHT;
-#endif
   for(int y=ct;y<cb;y++)for(int x=cl;x<cr;x++) {
     float px=x+.5f,py=y+.5f;
-#if DG_D10
     if(c->film_transform_count&&!dg_film_transform_point(c->film_transform,c->film_transform_count,px,py,&px,&py))continue;
-#endif
     if(px>=l&&px<r&&py>=t&&py<b) {
-      uint32_t *pixel=&target(c)[(size_t)y*WC_WIDTH+x];
+      uint32_t *pixel=&target(c)[(size_t)y*c->width+(size_t)x];
       blend(pixel,(*pixel^0xffffffu)&0xffffffu,alpha);
     }
   }
@@ -1403,19 +1326,10 @@ static void draw_native_button(wc_t *c,dg_runtime_t *d,const dg_member_t *m,
   int width=r-l,height=b-t;if(width<=0||height<=0)return;
   int side=height<13?height:13,mark_top=(height-side)/2;
   int cl=l,ct=t,cr=r,cb=b;
-#if DG_D10
   film_destination_bounds(c,&cl,&ct,&cr,&cb);
-#else
-  if(cl<0)cl=0;
-  if(ct<0)ct=0;
-  if(cr>WC_WIDTH)cr=WC_WIDTH;
-  if(cb>WC_HEIGHT)cb=WC_HEIGHT;
-#endif
   for(int y=ct;y<cb;y++)for(int x=cl;x<cr;x++) {
     float px=x+.5f,py=y+.5f;
-#if DG_D10
     if(c->film_transform_count&&!dg_film_transform_point(c->film_transform,c->film_transform_count,px,py,&px,&py))continue;
-#endif
     if(px<l||px>=r||py<t||py>=b)continue;
     int u=(int)(px-l),v=(int)(py-t);uint32_t color=0;bool paint=true;
     if(kind==DG_BUTTON_PUSH) {
@@ -1440,7 +1354,7 @@ static void draw_native_button(wc_t *c,dg_runtime_t *d,const dg_member_t *m,
                 (selected&&distance<=radius*radius*.20f))color=0;
       }
     }
-    if(paint)blend(&target(c)[(size_t)y*WC_WIDTH+x],color,alpha);
+    if(paint)blend(&target(c)[(size_t)y*c->width+(size_t)x],color,alpha);
   }
   const char *text=m->text;uint32_t label_color=m->text_style?m->text_style->color:0;
   for(unsigned i=0;i<d->field_count;i++)if(d->field_members[i]==m->id) {
@@ -1463,8 +1377,6 @@ static void draw_native_button(wc_t *c,dg_runtime_t *d,const dg_member_t *m,
   if(right>left&&!draw_text(c,text,style,label_color,alpha,left,top,right,b,NULL,0,0))
     lv_fail(d->values,"native button label rasterization failed");
 }
-#endif
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
 static const dg_text_extra_t *member_color_runs(dg_runtime_t *d, const dg_member_t *m,
                                                 const char *text) {
   if (!m->text || strcmp(text, m->text)) return NULL;
@@ -1473,7 +1385,6 @@ static const dg_text_extra_t *member_color_runs(dg_runtime_t *d, const dg_member
         lv_type(d->values->roots[DG_FIELD_COLOR_ROOT + j]) != LV_VOID)) return NULL;
   return dg_text_extra(d, m->id);
 }
-#endif
 // The character at (x, y) of a text member set in a width x height box, as
 // the host laid it out: 0-based in Unicode characters, -1 for none.
 int wc_text_char_at(wc_t *c, dg_runtime_t *d, const dg_member_t *m, const char *text, int width, int height,
@@ -1487,12 +1398,9 @@ int wc_text_char_at(wc_t *c, dg_runtime_t *d, const dg_member_t *m, const char *
   if (scroll < 0) scroll = 0;
   if (scroll > 4096 || height > 4096 - scroll) return -1;
   y += scroll;
-  int count =
-#if DG_MODERN
-      member_layout(c,d,m,text,width,height+scroll,style);
-#else
-      text_layout(c,text,width,height+scroll,style);
-#endif
+  int count = dg_p_modern(&d->profile)
+      ? member_layout(c,d,m,text,width,height+scroll,style)
+      : text_layout(c,text,width,height+scroll,style);
   for (int i = 0; i < count; i++) {
     const int16_t *box = &layout_boxes[i * 4];
     int left=box[0],right=box[0]+box[2];
@@ -1510,12 +1418,9 @@ bool wc_text_position(wc_t *c,dg_runtime_t *d,const dg_member_t *m,const char *t
   const wc_text_style_t *style=member_text_style(d,m,&authored,&scroll);
   if(d->values->failed)return false;
   const char *utf8=utf8_text(text);
-  int count=
-#if DG_MODERN
-      member_layout(c,d,m,text,width,4096,style);
-#else
-      text_layout(c,utf8,width,4096,style);
-#endif
+  int count = dg_p_modern(&d->profile)
+      ? member_layout(c,d,m,text,width,4096,style)
+      : text_layout(c,utf8,width,4096,style);
   if(*utf8 && !count)return false;
   int index=position>0?position-1:0;
   if(index<count && layout_boxes[index*4+3]>0) {
@@ -1530,7 +1435,6 @@ bool wc_text_position(wc_t *c,dg_runtime_t *d,const dg_member_t *m,const char *t
   *x=style && style->align==1?width/2:style && style->align==2?width:0;
   *y=style && style->line_height>0?style->line_height-1:12;return true;
 }
-#if DG_CAP_TEXT_BOX
 int wc_text_height(wc_t *c,dg_runtime_t *d,const dg_member_t *m,const char *text,int width) {
   if(!m || !text || width<0 || width>4096 || !c->host.layout)return -1;
   wc_text_style_t authored;int scroll;
@@ -1564,8 +1468,6 @@ int wc_text_height(wc_t *c,dg_runtime_t *d,const dg_member_t *m,const char *text
   }
   return height<=4096?height:-1;
 }
-#endif
-#if DG_D10
 bool wc_member_resident(wc_t *c,dg_runtime_t *d,uint32_t member,bool load) {
   const dg_member_t *m=dg_member(d,member);
   if(!m || (m->type!=1 && m->type!=5 && m->type!=12) || !m->asset || !*m->asset)return false;
@@ -1581,9 +1483,7 @@ bool wc_read_image(wc_t *c, dg_runtime_t *d, uint32_t member, dg_pixel_image_t *
   memset(out, 0, sizeof(*out));
   const dg_member_t *m = member ? dg_member(d, member) : NULL;
   unsigned width = m ? m->width : 800, height = m ? m->height : 600;
-#if DG_CAP_TEXT_BOX
-  if(m)dg_text_dimensions(d,m->id,false,&width,&height);
-#endif
+  if(m && dg_p_cap_text_box(&d->profile))dg_text_dimensions(d,m->id,false,&width,&height);
   if ((member && !m) || !width || !height || width > 4096 || height > 4096)
     return false;
   uint32_t *pixels = malloc((size_t)width * height * sizeof(*pixels));
@@ -1595,7 +1495,7 @@ bool wc_read_image(wc_t *c, dg_runtime_t *d, uint32_t member, dg_pixel_image_t *
     for (unsigned y = 0; y < height; y++)
       for (unsigned x = 0; x < width; x++)
         pixels[(size_t)y * width + x] = c->scene[
-            (size_t)(y * WC_HEIGHT / height) * WC_WIDTH + x * WC_WIDTH / width];
+            (size_t)(y * c->height / height) * c->width + x * c->width / width];
     return !d->values->failed;
   }
   if (m->type == 1 || m->type == 5 || m->type == 12) {
@@ -1619,16 +1519,16 @@ bool wc_read_image(wc_t *c, dg_runtime_t *d, uint32_t member, dg_pixel_image_t *
     wc_text_style_t authored;
     int scroll;
     const wc_text_style_t *style = member_text_style(d, m, &authored, &scroll);
-#if DG_MODERN
-    unsigned format_count=0;const dg_text_format_t *formats=member_text_formats(d,m,text,style,&format_count);
-    if(formats) {
-      bool rich_ok=c->host.rich_text && c->host.rich_text(c->host.ctx,utf8_text(text),width,height,
-          formats,format_count,pixels);
-      free(coverage);if(rich_ok)return true;
-      free(pixels);memset(out,0,sizeof(*out));
-      lv_fail(d->values,"formatted text rasterization service unavailable or failed");return false;
+    if (dg_p_modern(&d->profile)) {
+      unsigned format_count=0;const dg_text_format_t *formats=member_text_formats(d,m,text,style,&format_count);
+      if(formats) {
+        bool rich_ok=c->host.rich_text && c->host.rich_text(c->host.ctx,utf8_text(text),width,height,
+            formats,format_count,pixels);
+        free(coverage);if(rich_ok)return true;
+        free(pixels);memset(out,0,sizeof(*out));
+        lv_fail(d->values,"formatted text rasterization service unavailable or failed");return false;
+      }
     }
-#endif
     bool ok = !d->values->failed && coverage && c->host.text && text &&
         c->host.text(c->host.ctx, utf8_text(text), (int)width, (int)height, style, coverage);
     if (ok) {
@@ -1645,24 +1545,24 @@ bool wc_read_image(wc_t *c, dg_runtime_t *d, uint32_t member, dg_pixel_image_t *
       uint32_t color = opaque_rgb(rgb) & 0xffffffu;
       for (size_t i = 0; i < (size_t)width * height; i++)
         pixels[i] = coverage[i] ? color | (uint32_t)coverage[i] << 24 : 0x00ffffffu;
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-      const dg_text_extra_t *extra = member_color_runs(d, m, text);
-      if (extra && extra->run_count) {
-        int count = text_layout(c, utf8_text(text), width, height, style);
-        unsigned run = 0;
-        for (int i = 0; i < count; i++) {
-          while (run + 1 < extra->run_count && extra->runs[run + 1].offset <= (unsigned)i) run++;
-          if (extra->runs[run].offset > (unsigned)i) continue;
-          uint32_t rgb = opaque_rgb(extra->runs[run].rgb) & 0xffffffu;
-          const int16_t *box = &layout_boxes[i * 4];
-          for (int y = box[1] < 0 ? 0 : box[1]; y < box[1] + box[3] && y < (int)height; y++)
-            for (int x = box[0] < 0 ? 0 : box[0]; x < box[0] + box[2] && x < (int)width; x++) {
-              size_t p = (size_t)y * width + x;
-              if (coverage[p]) pixels[p] = rgb | (uint32_t)coverage[p] << 24;
-            }
+      if (dg_p_d85(&d->profile)) {
+        const dg_text_extra_t *extra = member_color_runs(d, m, text);
+        if (extra && extra->run_count) {
+          int count = text_layout(c, utf8_text(text), width, height, style);
+          unsigned run = 0;
+          for (int i = 0; i < count; i++) {
+            while (run + 1 < extra->run_count && extra->runs[run + 1].offset <= (unsigned)i) run++;
+            if (extra->runs[run].offset > (unsigned)i) continue;
+            uint32_t run_rgb = opaque_rgb(extra->runs[run].rgb) & 0xffffffu;
+            const int16_t *box = &layout_boxes[i * 4];
+            for (int y = box[1] < 0 ? 0 : box[1]; y < box[1] + box[3] && y < (int)height; y++)
+              for (int x = box[0] < 0 ? 0 : box[0]; x < box[0] + box[2] && x < (int)width; x++) {
+                size_t p = (size_t)y * width + x;
+                if (coverage[p]) pixels[p] = run_rgb | (uint32_t)coverage[p] << 24;
+              }
+          }
         }
       }
-#endif
     }
     free(coverage);
     if (ok) return true;
@@ -1671,12 +1571,10 @@ bool wc_read_image(wc_t *c, dg_runtime_t *d, uint32_t member, dg_pixel_image_t *
   memset(out, 0, sizeof(*out));
   return false;
 }
-#endif
 
 static uint32_t indexed_color(const dg_runtime_t *d, unsigned index) {
   return opaque_rgb(dg_stage_palette(d)[index & 255]);
 }
-#if DG_MODERN
 static uint32_t sprite_color(const dg_runtime_t *d, const dg_sprite_t *s,
                              bool back) {
   uint32_t rgb = back ? s->value.back_rgb : s->value.fore_rgb;
@@ -1684,9 +1582,7 @@ static uint32_t sprite_color(const dg_runtime_t *d, const dg_sprite_t *s,
     return indexed_color(d, back ? s->value.back : s->value.fore);
   return opaque_rgb(rgb);
 }
-#endif
 
-#if DG_D10
 // Prompt text written into a converted Flash member's named edit fields draws
 // above the flattened card: wrapped in
 // authored member space with the field's measured advances, so the lines
@@ -1711,7 +1607,7 @@ static void draw_flash_overlays(wc_t *c, dg_runtime_t *d, unsigned channel,
     const char *text = field->text;
     int fx = field->x, fy = field->y, fw = field->width, fh = field->height;
     unsigned size = field->style->size;
-    unsigned opacity = dg_opacity(s);
+    unsigned opacity = dg_sprite_opacity(d, s);
     uint32_t color = opaque_rgb(field->style->color);
     if (lv_type(bag) == LV_PROPLIST) {
       if (!lv_truth(values, lv_get(values, NULL, "_visible", bag)))
@@ -1768,34 +1664,31 @@ static void draw_flash_field(wc_t *c, dg_runtime_t *d, unsigned parent,
   if (!dg_flash_field_plane(d, parent, member, field, layer, &layout)) return;
   unsigned width, height;
   width = layout.width; height = layout.height;
+  size_t stage_bytes = wc_stage_bytes(c);
   uint32_t *plane = malloc((size_t)width * height * sizeof(*plane));
-  uint32_t *saved = malloc(sizeof(c->pixels));
+  uint32_t *saved = malloc(stage_bytes);
   if (!plane || !saved) { free(plane); free(saved); lv_fail(d->values, "Flash field framebuffer allocation"); return; }
-  memcpy(saved, target(c), sizeof(c->pixels));
-#if DG_D10
+  memcpy(saved, target(c), stage_bytes);
   unsigned transforms=c->film_transform_count;
   c->film_transform_count=0;
-#endif
   dg_member_t local_member = *member;
   local_member.width = (uint16_t)layout.width; local_member.height = (uint16_t)layout.height;
   dg_sprite_t local_sprite = {.value = {.width = layout.width, .height = layout.height,
       .type = 16, .blend = 100}, .visible = true, .stretch = true, .custom_quad = true,
       .quad = {0, 0, (float)layout.width, 0, (float)layout.width, (float)layout.height, 0, (float)layout.height}};
-  for (unsigned top = 0; top < height && !d->values->failed; top += WC_HEIGHT)
-    for (unsigned left = 0; left < width && !d->values->failed; left += WC_WIDTH) {
-      memset(target(c), 0, sizeof(c->pixels));
+  for (unsigned top = 0; top < height && !d->values->failed; top += c->height)
+    for (unsigned left = 0; left < width && !d->values->failed; left += c->width) {
+      memset(target(c), 0, stage_bytes);
       draw_flash_overlays(c, d, parent, &local_sprite, &local_member,
           -((int)left), -((int)top), layer->name, true);
-      unsigned rows = height - top < WC_HEIGHT ? height - top : WC_HEIGHT;
-      unsigned columns = width - left < WC_WIDTH ? width - left : WC_WIDTH;
+      unsigned rows = height - top < c->height ? height - top : c->height;
+      unsigned columns = width - left < c->width ? width - left : c->width;
       for (unsigned y = 0; y < rows; y++)
         memcpy(plane + (size_t)(top + y) * width + left,
-               target(c) + (size_t)y * WC_WIDTH, columns * sizeof(*plane));
+               target(c) + (size_t)y * c->width, columns * sizeof(*plane));
     }
-  memcpy(target(c), saved, sizeof(c->pixels)); free(saved);
-#if DG_D10
+  memcpy(target(c), saved, stage_bytes); free(saved);
   c->film_transform_count=transforms;
-#endif
   if (!d->values->failed) {
     wc_image_t image = {.width = width, .height = height, .pixels = plane, .follow_alpha = true};
     image_coverage(&image);
@@ -1803,7 +1696,7 @@ static void draw_flash_field(wc_t *c, dg_runtime_t *d, unsigned parent,
     l = (l + ox); r = (r + ox);
     t = (t + oy); b = (b + oy);
     if (r > l && b > t)
-      draw_bitmap(c,d,&layout.sprite,&image,l,t,r,b,8,dg_opacity(&layout.sprite),ox,oy);
+      draw_bitmap(c,d,&layout.sprite,&image,l,t,r,b,8,dg_sprite_opacity(d, &layout.sprite),ox,oy);
   }
   free(plane);
 }
@@ -1827,9 +1720,10 @@ static bool wc_flash_text(void *context,dg_flash_instance_t *instance,const dg_f
   width = effective.width; height = effective.height;
   int left=((int)floorf(view.bounds[0])),top=((int)floorf(view.bounds[1]));
   if(!dg_flash_raster_allocate(d,out,left,top,left+(int)width,top+(int)height))return false;
-  uint32_t *saved=malloc(sizeof(c->pixels));
+  size_t stage_bytes = wc_stage_bytes(c);
+  uint32_t *saved=malloc(stage_bytes);
   if(!saved){free(out->pixels);out->pixels=NULL;lv_fail(d->values,"Flash text stage preservation allocation");return false;}
-  memcpy(saved,target(c),sizeof(c->pixels));
+  memcpy(saved,target(c),stage_bytes);
   unsigned transforms=c->film_transform_count;
   c->film_transform_count=0;
   dg_member_t member=*view.member;member.width=effective.width;member.height=effective.height;
@@ -1837,14 +1731,14 @@ static bool wc_flash_text(void *context,dg_flash_instance_t *instance,const dg_f
   dg_sprite_t sprite={.value={.type=16,.width=effective.width,.height=effective.height,.blend=100},
     .visible=true,.stretch=true,.custom_quad=true,
     .quad={0,0,effective.width,0,effective.width,effective.height,0,effective.height}};
-  for(unsigned y=0;y<height&&!d->values->failed;y+=WC_HEIGHT)
-    for(unsigned x=0;x<width&&!d->values->failed;x+=WC_WIDTH) {
-      memset(target(c),0,sizeof(c->pixels));
+  for(unsigned y=0;y<height&&!d->values->failed;y+=c->height)
+    for(unsigned x=0;x<width&&!d->values->failed;x+=c->width) {
+      memset(target(c),0,stage_bytes);
       draw_flash_overlays(c,d,DG_SPRITES,&sprite,&member,-((int)x),-((int)y),NULL,true);
-      unsigned rows=height-y<WC_HEIGHT?height-y:WC_HEIGHT,cols=width-x<WC_WIDTH?width-x:WC_WIDTH;
-      for(unsigned row=0;row<rows;row++)memcpy(out->pixels+(size_t)(y+row)*width+x,target(c)+(size_t)row*WC_WIDTH,cols*4);
+      unsigned rows=height-y<c->height?height-y:c->height,cols=width-x<c->width?width-x:c->width;
+      for(unsigned row=0;row<rows;row++)memcpy(out->pixels+(size_t)(y+row)*width+x,target(c)+(size_t)row*c->width,cols*4);
     }
-  memcpy(target(c),saved,sizeof(c->pixels));free(saved);
+  memcpy(target(c),saved,stage_bytes);free(saved);
   c->film_transform_count=transforms;
   return !d->values->failed;
 }
@@ -1861,9 +1755,7 @@ bool wc_flash_field_hit(wc_t *c, dg_runtime_t *d, struct dg_flash_instance *inst
   free(raster.pixels);
   return hit;
 }
-#endif
 
-#if DG_D5 || DG_D10
 // A digital video sprite shows the frame the host has decoded for its current
 // time, stretched to the sprite's bounds.
 static void draw_video(wc_t *c, dg_runtime_t *owner, unsigned sprite, const dg_sprite_t *s,
@@ -1878,37 +1770,32 @@ static void draw_video(wc_t *c, dg_runtime_t *owner, unsigned sprite, const dg_s
   dg_sprite_quad(owner,s,quad);
   for (unsigned at = 0; at < 8; at += 2) { quad[at] += ox; quad[at + 1] += oy; }
   int cl = l < 0 ? 0 : l, ct = t < 0 ? 0 : t;
-  int cr = r > WC_WIDTH ? WC_WIDTH : r, cb = b > WC_HEIGHT ? WC_HEIGHT : b;
-#if DG_D10
-  film_destination_bounds(c, &cl, &ct, &cr, &cb);
-#endif
+  int cr = r > (int)c->width ? (int)c->width : r, cb = b > (int)c->height ? (int)c->height : b;
+  if (dg_p_d10(&owner->profile))
+    film_destination_bounds(c, &cl, &ct, &cr, &cb);
   for (int y = ct; y < cb; y++) {
     for (int x = cl; x < cr; x++) {
       float u,v;
       float px=x+0.5f,py=y+0.5f;
-#if DG_D10
       if (c->film_transform_count &&
           !dg_film_transform_point(c->film_transform,c->film_transform_count,
                                    px,py,&px,&py)) continue;
-#endif
       if (!dg_quad_uv(quad,px,py,&u,&v)) continue;
       if (s->flip_h) u = 1 - u;
       if (s->flip_v) v = 1 - v;
       unsigned sx = (unsigned)(u*w), sy = (unsigned)(v*h);
       if (sx >= w) sx = w-1;
       if (sy >= h) sy = h-1;
-      blend(&target(c)[y * WC_WIDTH + x], frame[(size_t)sy * w + sx] & 0xffffffu,
+      blend(&target(c)[(size_t)y * c->width + (size_t)x], frame[(size_t)sy * w + sx] & 0xffffffu,
             255 * opacity / 100);
     }
   }
 }
-#endif
 
 // One sprite (or trail), as the scene draws it in channel order.
 static void draw_scene(wc_t *, dg_runtime_t *, int, int, bool);
 
 static void draw_sprite(wc_t *, dg_runtime_t *, unsigned, const dg_sprite_t *, int, int);
-#if DG_MODERN
 static void draw_transformed_text(wc_t *c, dg_runtime_t *d, unsigned channel,
     const dg_sprite_t *sprite, int l, int t, int r, int b, int ox, int oy) {
   dg_sprite_t flat = *sprite;
@@ -1919,42 +1806,33 @@ static void draw_transformed_text(wc_t *c, dg_runtime_t *d, unsigned channel,
   dg_sprite_bounds(d, &flat, &left, &top, &right, &bottom);
   if (right <= left || bottom <= top) return;
   unsigned width = (unsigned)(right - left), height = (unsigned)(bottom - top);
-#if DG_D10
-#endif
   if (width > 16384 || height > 16384 || (size_t)width * height > 16u * 1024u * 1024u) {
     lv_fail(d->values, "transformed text dimensions exceed bound"); return;
   }
+  size_t stage_bytes = wc_stage_bytes(c);
   uint32_t *plane = malloc((size_t)width * height * sizeof(*plane));
-  uint32_t *saved = malloc(sizeof(c->pixels));
+  uint32_t *saved = malloc(stage_bytes);
   if (!plane || !saved) {
     free(plane); free(saved); lv_fail(d->values, "transformed text allocation"); return;
   }
-  memcpy(saved, target(c), sizeof(c->pixels));
+  memcpy(saved, target(c), stage_bytes);
   flat.value.x -= left; flat.value.y -= top;
-#if DG_D10
   unsigned transforms=c->film_transform_count;
   c->film_transform_count=0;
-#endif
-  for (unsigned y = 0; y < height && !d->values->failed; y += WC_HEIGHT)
-    for (unsigned x = 0; x < width && !d->values->failed; x += WC_WIDTH) {
-      memset(target(c), 0, sizeof(c->pixels));
-#if DG_D10
+  for (unsigned y = 0; y < height && !d->values->failed; y += c->height)
+    for (unsigned x = 0; x < width && !d->values->failed; x += c->width) {
+      memset(target(c), 0, stage_bytes);
       draw_sprite(c,d,channel,&flat,-((int)x),-((int)y));
-#else
-      draw_sprite(c,d,channel,&flat,-(int)x,-(int)y);
-#endif
-      unsigned rows = height - y < WC_HEIGHT ? height - y : WC_HEIGHT;
-      unsigned columns = width - x < WC_WIDTH ? width - x : WC_WIDTH;
+      unsigned rows = height - y < c->height ? height - y : c->height;
+      unsigned columns = width - x < c->width ? width - x : c->width;
       for (unsigned row = 0; row < rows; row++)
-        memcpy(plane + (size_t)(y + row) * width + x, target(c) + (size_t)row * WC_WIDTH,
+        memcpy(plane + (size_t)(y + row) * width + x, target(c) + (size_t)row * c->width,
                columns * sizeof(*plane));
     }
-  memcpy(target(c), saved, sizeof(c->pixels)); free(saved);
-#if DG_D10
+  memcpy(target(c), saved, stage_bytes); free(saved);
   c->film_transform_count=transforms;
-#endif
   if (!d->values->failed) {
-    unsigned opacity = dg_opacity(sprite);
+    unsigned opacity = dg_sprite_opacity(d, sprite);
     for (size_t at = 0; at < (size_t)width * height; at++)
       plane[at] = (plane[at] & 0xffffffu) | ((plane[at] >> 24) * opacity / 100) << 24;
     wc_image_t image = {.width = width, .height = height, .pixels = plane, .follow_alpha = true};
@@ -1965,9 +1843,7 @@ static void draw_transformed_text(wc_t *c, dg_runtime_t *d, unsigned channel,
   }
   free(plane);
 }
-#endif
 
-#if DG_D10
 static void draw_film_direct(wc_t *c, dg_runtime_t *d, unsigned parent,
     const dg_sprite_t *sprite, const dg_member_t *member,
     const dg_film_frame_t *frame, int ox, int oy) {
@@ -1980,7 +1856,7 @@ static void draw_film_direct(wc_t *c, dg_runtime_t *d, unsigned parent,
   unsigned previous=c->film_transform_count;
   // The common authored800x600 container contributes no mapping or clipping
   // beyond the stage itself, so its children retain their ordinary fast paths.
-  if (previous || !dg_film_transform_full_identity(&transform,WC_WIDTH,WC_HEIGHT))
+  if (previous || !dg_film_transform_full_identity(&transform,c->width,c->height))
     c->film_transform[c->film_transform_count++]=transform;
   c->film_depth++;
   for (unsigned i=0; i<frame->count && !d->values->failed; i++) {
@@ -1994,7 +1870,7 @@ static void draw_film_direct(wc_t *c, dg_runtime_t *d, unsigned parent,
       if (!image) continue;
       int l,t,r,b;dg_sprite_bounds(d,&child,&l,&t,&r,&b);
       draw_bitmap(c,d,&child,image,l,t,
-          r,b,child.value.ink,dg_opacity(&child),0,0);
+          r,b,child.value.ink,dg_sprite_opacity(d, &child),0,0);
     } else if (!layer->value.member && layer->name && *layer->name) {
       dg_sprite_t field_parent={.value={.member=member->id,.type=16,
           .x=member->reg_x,.y=member->reg_y,.width=member->width,.height=member->height,
@@ -2006,75 +1882,62 @@ static void draw_film_direct(wc_t *c, dg_runtime_t *d, unsigned parent,
   c->film_depth--;
   c->film_transform_count=previous;
 }
-#endif
 
 static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t *s,
                         int ox, int oy) {
   lv_runtime_t *values = d->values;
-  (void)i;
+  const bool modern = dg_p_modern(&d->profile);
+  const bool d10 = dg_p_d10(&d->profile);
+  const bool d85 = dg_p_d85(&d->profile);
+  const bool d5 = dg_p_d5(&d->profile);
   const dg_member_t *m = dg_member(d, s->value.member);
-#if DG_D10
   dg_sprite_t direct_stage;
-  if (m && m->flash_direct_to_stage) {
+  if (d10 && m && m->flash_direct_to_stage) {
     direct_stage=*s; s=&direct_stage;
     direct_stage.value.ink=8; direct_stage.value.blend=100;
     direct_stage.value.thickness|=DG_HAS_BLEND;
     direct_stage.value.fore_rgb=0; direct_stage.value.back_rgb=0xffffff;
     direct_stage.value.flags|=48;
   }
-  bool driven = m && m->type == 2 && s == &d->sprites[i] && dg_film_driven(d, i);
+  bool driven = d10 && m && m->type == 2 && s == &d->sprites[i] && dg_film_driven(d, i);
   const dg_sprite_t *film_source = s;
   dg_sprite_t film_container;
-  if (dg_film_container_effects(d, m)) {
+  if (d10 && dg_film_container_effects(d, m)) {
     dg_film_container_sprite(&film_container, s);
     s = &film_container;
   }
-#endif
   // Palettes, sounds and script casts have no visual widget in Director.
   if (m && (m->type == 4 || m->type == 6 || m->type == 11 || m->type == 14))
     return;
-  if (m && (m->type == 1 || m->type == 2 || m->type == 5 || m->type == 12) && (!m->width || !m->height)
-#if DG_D10
-      && !dg_member_image(d, m->id)
-#endif
-  ) return;
+  if (m && (m->type == 1 || m->type == 2 || m->type == 5 || m->type == 12) && (!m->width || !m->height) &&
+      (!d10 || !dg_member_image(d, m->id)))
+    return;
   dg_member_t film;
   bool pose = false;
-  if (m && m->type == 2 && m->film_count
-#if DG_D10
-      && !m->film_frames && !m->film_track_count && !driven
-#endif
-  ) {
+  if (m && m->type == 2 && m->film_count &&
+      (!d10 || (!m->film_frames && !m->film_track_count && !driven))) {
     film = *m;
     film.asset = dg_film_asset(m, s);
     film.type = 1;
     m = &film;
     pose = true;
   }
-  unsigned opacity = dg_opacity(s);
+  unsigned opacity = dg_sprite_opacity(d, s);
   if (!s->visible || !s->value.type || !opacity)
     return;
   int l, t, r, b;
   dg_sprite_bounds(d, s, &l, &t, &r, &b);
   l += ox; r += ox;
   t += oy; b += oy;
-#if DG_D10
-  // Authored 800x600 geometry rasterizes onto the 640x480 stage.
-#endif
   if (r <= l || b <= t || (
-#if DG_D10
-      !c->film_transform_count &&
-#endif
-      (r <= 0 || b <= 0 || l >= WC_WIDTH || t >= WC_HEIGHT)))
+      (!d10 || !c->film_transform_count) &&
+      (r <= 0 || b <= 0 || l >= (int)c->width || t >= (int)c->height)))
     return;
-#if DG_MODERN
-  if (m && (m->type == 3 || m->type == 7) &&
+  if (modern && m && (m->type == 3 || m->type == 7) &&
       (s->value.rotation || s->value.skew || s->flip_h || s->flip_v || s->custom_quad)) {
     draw_transformed_text(c,d,i,s,l,t,r,b,ox,oy); return;
   }
-#endif
-#if DG_D10
-  if(m&&m->type==2&&m->flash_clip_count) {
+  if (d10 && m && m->type==2 && m->flash_clip_count) {
     wc_flash_context_t context={c,d};
     dg_flash_raster_host_t host={.context=&context,.scale=1.0f,
       .asset=wc_flash_asset,.text=wc_flash_text};
@@ -2086,7 +1949,7 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
     }
     free(plane.pixels);return;
   }
-  if (m && m->type == 2 && (m->film_frames || m->film_track_count || driven)) {
+  if (d10 && m && m->type == 2 && (m->film_frames || m->film_track_count || driven)) {
     unsigned width, height;
     width = m->width; height = m->height;
     if (!width || !height || (size_t)width * height > 16u * 1024u * 1024u || c->film_depth >= 8) {
@@ -2113,8 +1976,9 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
     }
     dg_film_bounds_t crop=dg_film_bounds(d,i,m,frame,width,height);
     if (!crop.width || !crop.height) { free(driven_layers); free(key.data); return; }
+    size_t stage_bytes = wc_stage_bytes(c);
     uint32_t *plane=malloc((size_t)crop.width*crop.height*sizeof(*plane));
-    if (!c->film_scratch[c->film_depth]) c->film_scratch[c->film_depth]=malloc(sizeof(c->pixels));
+    if (!c->film_scratch[c->film_depth]) c->film_scratch[c->film_depth]=malloc(WC_MAX_WIDTH * WC_MAX_HEIGHT * sizeof(uint32_t));
     if (!plane || !c->film_scratch[c->film_depth]) {
       free(plane); free(driven_layers); free(key.data);
       lv_fail(values,"film loop framebuffer allocation"); return;
@@ -2123,9 +1987,9 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
     unsigned previous_transforms=c->film_transform_count;
     c->film_transform_count=0;
     c->target=c->film_scratch[c->film_depth++];
-    for (unsigned top = 0; top < crop.height && !values->failed; top += WC_HEIGHT)
-      for (unsigned left = 0; left < crop.width && !values->failed; left += WC_WIDTH) {
-        memset(target(c), 0, sizeof(c->pixels));
+    for (unsigned top = 0; top < crop.height && !values->failed; top += c->height)
+      for (unsigned left = 0; left < crop.width && !values->failed; left += c->width) {
+        memset(target(c), 0, stage_bytes);
         for (unsigned layer = 0; layer < frame->count && !values->failed; layer++) {
           const dg_film_layer_t *item = &frame->layers[layer];
           int offset_x = -m->film_left - ((int)(crop.left+left));
@@ -2153,14 +2017,14 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
             ct = (ct + offset_y); cb = (cb + offset_y);
             if (cr > cl && cb > ct)
               draw_bitmap(c, d, &child, image, cl, ct, cr, cb, child.value.ink,
-                          dg_opacity(&child), offset_x, offset_y);
+                          dg_sprite_opacity(d, &child), offset_x, offset_y);
           } else draw_sprite(c, d, DG_SPRITES, &child, offset_x, offset_y);
         }
-        unsigned rows = crop.height - top < WC_HEIGHT ? crop.height - top : WC_HEIGHT;
-        unsigned columns = crop.width - left < WC_WIDTH ? crop.width - left : WC_WIDTH;
+        unsigned rows = crop.height - top < c->height ? crop.height - top : c->height;
+        unsigned columns = crop.width - left < c->width ? crop.width - left : c->width;
         for (unsigned y = 0; y < rows; y++)
           memcpy(plane + (size_t)(top + y) * crop.width + left,
-                 target(c) + (size_t)y * WC_WIDTH, columns * sizeof(*plane));
+                 target(c) + (size_t)y * c->width, columns * sizeof(*plane));
       }
     c->film_depth--; c->target=previous;
     c->film_transform_count=previous_transforms;
@@ -2170,7 +2034,7 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
       image_coverage(&image);
       if (s->value.ink == 9) {
         const dg_member_t *mask = dg_member(d, m->id + 1);
-        if (mask && mask->type == 1 && mask_pair(m, mask)) apply_mask(c, d, m, mask, &image);
+        if (mask && mask->type == 1 && mask_pair(d, m, mask)) apply_mask(c, d, m, mask, &image);
       }
       if (key.valid) cached=plane_keep(c,2,key.data,key.count,key.identity_bytes,&image);
       draw_bitmap(c, d, s, cached ? cached : &image, l, t, r, b, s->value.ink, opacity, ox, oy);
@@ -2179,15 +2043,11 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
     free(plane); free(driven_layers); free(key.data);
     return;
   }
-#endif
-#if DG_D5 || DG_D10
-  if (dg_is_video(m)) {
+  if ((d5 || d10) && dg_is_video(m)) {
     draw_video(c, d, i, s, l, t, r, b, opacity, ox, oy);
     return;
   }
-#endif
-#if DG_D10
-  if (m && m->type == 9) {
+  if (d10 && m && m->type == 9) {
     unsigned ink = s->value.ink;
     if (ink != 0 && ink != 8 && ink != 32 && ink != 36 && !arithmetic_ink(ink)) {
       lv_fail(values, "unsupported linked movie ink");
@@ -2195,13 +2055,14 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
     }
     unsigned width, height;
     width = m->width; height = m->height;
-    if (!width || !height || width > WC_WIDTH || height > WC_HEIGHT) {
+    if (!width || !height || width > c->width || height > c->height) {
       lv_fail(values, "linked movie source rectangle exceeds compositor");
       return;
     }
-    uint32_t *plane = malloc(sizeof(c->pixels));
+    size_t stage_bytes = wc_stage_bytes(c);
+    uint32_t *plane = malloc(stage_bytes);
     if (!plane) { lv_fail(values, "linked movie framebuffer allocation"); return; }
-    memcpy(plane, target(c), sizeof(c->pixels));
+    memcpy(plane, target(c), stage_bytes);
     dg_runtime_t *child = dg_linked_begin(d, i);
     if (!child) {
       free(plane);
@@ -2215,18 +2076,16 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
     dg_linked_end(d);
     // The temporary plane now keeps the child while the parent's stage
     // returns to the live framebuffer. Shared decoded assets stay cached.
-    for (size_t p = 0; p < (size_t)WC_WIDTH * WC_HEIGHT; p++) {
+    for (size_t p = 0; p < (size_t)c->width * c->height; p++) {
       uint32_t pixel = target(c)[p]; target(c)[p] = plane[p]; plane[p] = pixel;
     }
-    wc_image_t image = {.width = width, .height = height, .stride = WC_WIDTH,
+    wc_image_t image = {.width = width, .height = height, .stride = c->width,
         .pixels = plane, .cover_r = width, .cover_b = height, .linked_member = m};
     draw_bitmap(c, d, s, &image, l, t, r, b, s->value.ink, opacity, ox, oy);
     free(plane);
     return;
   }
-#endif
-#if DG_D10
-  const dg_pixel_image_t *mutable = m ? dg_member_image(d, m->id) : NULL;
+  const dg_pixel_image_t *mutable = d10 && m ? dg_member_image(d, m->id) : NULL;
   if (mutable) {
     unsigned ink = s->value.ink;
     if (ink != 0 && ink != 8 && ink != 9 && ink != 32 && ink != 36 && !arithmetic_ink(ink)) {
@@ -2237,7 +2096,7 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
         .depth = mutable->depth,
         .pixels = mutable->pixels, .follow_alpha = mutable->use_alpha,
         .force_opaque = !mutable->use_alpha};
-    if (!mutable->use_alpha && !dg_ink_whole_rect(ink) && ink != 36) {
+    if (!mutable->use_alpha && !dg_ink_whole_rect_v(d85, ink) && ink != 36) {
       image.coverage = dg_image_matte(d, mutable);
       if (!image.coverage) return;
     }
@@ -2251,7 +2110,7 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
     uint32_t *masked_pixels = NULL;
     if (ink == 9) {
       const dg_member_t *mask = dg_member(d, m->id + 1);
-      if (mask && mask->type == 1 && mask_pair(m, mask)) {
+      if (mask && mask->type == 1 && mask_pair(d, m, mask)) {
         masked_pixels = malloc((size_t)image.width * image.height * sizeof(*masked_pixels));
         if (!masked_pixels) { lv_fail(values, "mutable mask allocation"); return; }
         memcpy(masked_pixels, image.pixels, (size_t)image.width * image.height * sizeof(*masked_pixels));
@@ -2266,17 +2125,11 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
     free(masked_pixels);
     return;
   }
-#endif
   if (m && (m->type == 1 || m->type == 5 || m->type == 12)) {
     unsigned ink = s->value.ink;
-    if (ink != 0 && ink != 8 && ink != 36
-#if DG_MODERN
-        && ink != 32 && !arithmetic_ink(ink)
-#endif
-#if DG_D10
-        && ink != 9
-#endif
-    ) {
+    if (ink != 0 && ink != 8 && ink != 36 &&
+        !(modern && (ink == 32 || arithmetic_ink(ink))) &&
+        !(d10 && ink == 9)) {
       lv_fail(values, "unsupported native bitmap ink");
       return;
     }
@@ -2286,81 +2139,70 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
     // engine preserves the whole rectangle, including one-bit sources.
     // A background key is applied at draw time, since sprites sharing an
     // asset can choose different keys and change them without reloading.
-    unsigned decode_ink = ink == 0 && dg_blended_copy_matte(opacity) ? 8 : ink;
-#if DG_MODERN
-    if (ink == 36 && m->type != 12) decode_ink = 0;
-#endif
-#if DG_D10
-    if (ink == 9) decode_ink = 8;
-#endif
-#if defined(DIRECTOR64_NATIVE_STAGE) && DIRECTOR64_NATIVE_STAGE
-    // A film-loop pose cut to its coverage keeps its own size and draws at
-    // its offset in the loop's rectangle, by the two registration points.
-    const wc_image_t *image = wc_image(c, values, m->asset, pose ? 0 : width, pose ? 0 : height, decode_ink);
-    if (!image)
-      return;
+    unsigned decode_ink = ink == 0 && dg_blended_copy_matte_v(d85, opacity) ? 8 : ink;
+    if (modern && ink == 36 && m->type != 12) decode_ink = 0;
+    if (d10 && ink == 9) decode_ink = 8;
+    const wc_image_t *image;
     wc_image_t cropped_pose;
-    if (pose && (image->width != width || image->height != height) && width && height) {
-      cropped_pose = *image;
-      cropped_pose.source_width = width; cropped_pose.source_height = height;
-      cropped_pose.source_x = m->reg_x - image->reg_x;
-      cropped_pose.source_y = m->reg_y - image->reg_y;
-      image = &cropped_pose;
+    if (c->width > 640 || c->height > 480) {
+      // A film-loop pose cut to its coverage keeps its own size and draws at
+      // its offset in the loop's rectangle, by the two registration points.
+      image = wc_image(c, values, m->asset, pose ? 0 : width, pose ? 0 : height, decode_ink);
+      if (!image)
+        return;
+      if (pose && (image->width != width || image->height != height) && width && height) {
+        cropped_pose = *image;
+        cropped_pose.source_width = width; cropped_pose.source_height = height;
+        cropped_pose.source_x = m->reg_x - image->reg_x;
+        cropped_pose.source_y = m->reg_y - image->reg_y;
+        image = &cropped_pose;
+      }
+    } else {
+      image = wc_image(c, values, m->asset, width, height, decode_ink);
+      if (!image)
+        return;
     }
-#else
-    (void)pose;
-    const wc_image_t *image = wc_image(c, values, m->asset, width, height, decode_ink);
-    if (!image)
-      return;
-#endif
-    if (ink == 0 && image->depth == 1 && dg_blended_copy_matte(opacity)) {
+    if (ink == 0 && image->depth == 1 && dg_blended_copy_matte_v(d85, opacity)) {
       opacity = 100;
       image = wc_image(c, values, m->asset, image->width, image->height, 0);
       if (!image) return;
     }
-#if DG_D10
     wc_image_t masked = {0};
-    if (ink == 9) {
+    if (d10 && ink == 9) {
       const dg_member_t *mask = dg_member(d, m->id + 1);
-      if (mask && mask->type == 1 && mask_pair(m, mask)) {
+      if (mask && mask->type == 1 && mask_pair(d, m, mask)) {
         image = masked_image(c, d, m, mask, image, &masked);
         if (!image) return;
       }
     }
-#endif
     draw_bitmap(c, d, s, image, l, t, r, b, ink, opacity, ox, oy);
-#if DG_D10
-    free(masked.pixels);
-    draw_flash_overlays(c, d, i, s, m, ox, oy, NULL, false);
-#endif
-  }
-#if DG_MODERN
-  else if(m&&dg_button_kind(m))draw_native_button(c,d,m,opacity*255/100,l,t,r,b);
-#endif
-  else if (m && (m->type == 3 || m->type == 7)) {
-#if DG_CAP_TEXT_BOX
-    draw_text_box(c,d,m,s->value.ink&63u,opacity*255/100,l,t,r,b);
-#endif
+    if (d10) {
+      free(masked.pixels);
+      draw_flash_overlays(c, d, i, s, m, ox, oy, NULL, false);
+    }
+  } else if (modern && m && dg_button_kind(m)) {
+    draw_native_button(c,d,m,opacity*255/100,l,t,r,b);
+  } else if (m && (m->type == 3 || m->type == 7)) {
+    if (dg_p_cap_text_box(&d->profile))
+      draw_text_box(c,d,m,s->value.ink&63u,opacity*255/100,l,t,r,b);
     const char *text = m->text;
     uint32_t color = indexed_color(d, s->value.fore);
     wc_text_style_t authored;
     int scroll;
     const wc_text_style_t *style = member_text_style(d, m, &authored, &scroll);
     if(values->failed)return;
-#if DG_MODERN
-    if (m->text_style) {
-      uint32_t rgb = m->text_style->color;
-      color = opaque_rgb(rgb);
-    } else
-      color = sprite_color(d, s, false);
-#endif
+    if (modern) {
+      if (m->text_style) {
+        uint32_t rgb = m->text_style->color;
+        color = opaque_rgb(rgb);
+      } else
+        color = sprite_color(d, s, false);
+    }
     for (unsigned j = 0; j < d->field_count; j++)
       if (d->field_members[j] == m->id) {
         text = lv_cstr(values, values->roots[DG_FIELD_TEXT_ROOT + j]);
-#if DG_MODERN
-        if (d->field_text_changed[j] && m->text_insert_style)
+        if (modern && d->field_text_changed[j] && m->text_insert_style)
           color = opaque_rgb(m->text_insert_style->color);
-#endif
         lv_t field_color = values->roots[DG_FIELD_COLOR_ROOT + j];
         if (lv_type(field_color) != LV_VOID) {
           unsigned value = (unsigned)lv_integer(values, field_color);
@@ -2374,37 +2216,30 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
     // The per-pixel run plane holds 254 runs; later ones keep the last.
     static wc_text_run_t runs[254];
     unsigned run_count = 0;
-#if defined(DIRECTOR64_D85) && DIRECTOR64_D85
-    const dg_text_extra_t *extra = member_color_runs(d, m, text);
-    if (extra)
-      for (; run_count < extra->run_count && run_count < 254; run_count++)
-        runs[run_count] = (wc_text_run_t){extra->runs[run_count].offset,
-                                          opaque_rgb(extra->runs[run_count].rgb) & 0xffffffu};
-#endif
-#if DG_MODERN
-    unsigned format_count=0;const dg_text_format_t *formats=member_text_formats(d,m,text,style,&format_count);
-    if(formats) {
+    if (d85) {
+      const dg_text_extra_t *extra = member_color_runs(d, m, text);
+      if (extra)
+        for (; run_count < extra->run_count && run_count < 254; run_count++)
+          runs[run_count] = (wc_text_run_t){extra->runs[run_count].offset,
+                                            opaque_rgb(extra->runs[run_count].rgb) & 0xffffffu};
+    }
+    unsigned format_count = 0;
+    const dg_text_format_t *formats = modern ? member_text_formats(d,m,text,style,&format_count) : NULL;
+    if (formats) {
       if(!draw_formatted_text(c,text,formats,format_count,opacity*255/100,l,t,r,b,scroll))
         lv_fail(d->values,"formatted text rasterization service unavailable or failed");
-    } else
-#endif
-    if(!draw_text(c, text, style, color & 0xffffffu, opacity * 255 / 100, l, t, r, b, runs, run_count, scroll))
+    } else if(!draw_text(c, text, style, color & 0xffffffu, opacity * 255 / 100, l, t, r, b, runs, run_count, scroll))
       lv_fail(d->values,"text rasterization failed: font, allocation or dimensions");
-#if DG_MODERN
-    draw_text_selection(c,d,m,text,style,scroll,opacity*255/100,l,t,r,b);
-#endif
+    if (modern)
+      draw_text_selection(c,d,m,text,style,scroll,opacity*255/100,l,t,r,b);
   } else if ((m && m->type == 8) || s->value.type < 16) {
     unsigned thickness = s->value.thickness & 15;
     unsigned line = thickness ? thickness - 1 : 0;
     if (m && !m->filled && !line)
       return; // Invisible Director hit rectangle.
-#if DG_MODERN
-    uint32_t foreground = sprite_color(d, s, false);
-    uint32_t background = sprite_color(d, s, true);
-#else
-    uint32_t foreground = indexed_color(d, s->value.fore);
-    uint32_t background = indexed_color(d, s->value.back);
-#endif
+    uint32_t foreground = modern ? sprite_color(d, s, false) : indexed_color(d, s->value.fore);
+    uint32_t background = modern ? sprite_color(d, s, true) : indexed_color(d, s->value.back);
+    const bool rgb555_fg = dg_p_d7(&d->profile) || d85;
     unsigned kind = m ? m->shape : 1;
     unsigned pattern = dg_member_pattern(d,m);
     bool filled = !m || m->filled;
@@ -2418,88 +2253,78 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
     bool transformed = false;
     float shape_quad[8];
     int shape_width = r - l, shape_height = b - t;
-#if DG_MODERN
-    transformed = s->value.rotation || s->value.skew || s->flip_h || s->flip_v || s->custom_quad;
-    if (transformed) {
-      dg_sprite_t flat = *s;
-      flat.value.rotation = flat.value.skew = 0;
-      flat.flip_h = flat.flip_v = flat.custom_quad = false;
-      int fl, ft, fr, fb;
-      dg_sprite_bounds(d, &flat, &fl, &ft, &fr, &fb);
-      shape_width = fr - fl; shape_height = fb - ft;
-      dg_sprite_quad(d, s, shape_quad);
-      for (unsigned point = 0; point < 8; point += 2) {
-        shape_quad[point] += ox; shape_quad[point + 1] += oy;
+    if (modern) {
+      transformed = s->value.rotation || s->value.skew || s->flip_h || s->flip_v || s->custom_quad;
+      if (transformed) {
+        dg_sprite_t flat = *s;
+        flat.value.rotation = flat.value.skew = 0;
+        flat.flip_h = flat.flip_v = flat.custom_quad = false;
+        int fl, ft, fr, fb;
+        dg_sprite_bounds(d, &flat, &fl, &ft, &fr, &fb);
+        shape_width = fr - fl; shape_height = fb - ft;
+        dg_sprite_quad(d, s, shape_quad);
+        for (unsigned point = 0; point < 8; point += 2) {
+          shape_quad[point] += ox; shape_quad[point + 1] += oy;
+        }
       }
     }
-#endif
-    if (!transformed && !tile && pattern <= 1
-#if DG_D10
-        && !c->film_transform_count
-#endif
-    ) {
-      if (!dg_shape_ink_visible(true, s->value.ink, opacity, foreground, background)) return;
+    if (!transformed && !tile && pattern <= 1 && (!d10 || !c->film_transform_count)) {
+      if (!dg_shape_ink_visible_v(d85, true, s->value.ink, opacity, foreground, background)) return;
       uint32_t channels[3][256];
       for (unsigned component = 0; component < 3; component++)
         for (unsigned value = 0; value < 256; value++)
-          channels[component][value] = dg_shape_ink_channel(true, value, s->value.ink,
+          channels[component][value] = dg_shape_ink_channel_v(d85, rgb555_fg, true, value, s->value.ink,
               opacity, foreground >> (component * 8) & 255,
               background >> (component * 8) & 255) << (component * 8);
-      for (int y = t < 0 ? 0 : t; y < b && y < WC_HEIGHT; y++) {
+      for (int y = t < 0 ? 0 : t; y < b && y < (int)c->height; y++) {
         int spans[4];
         unsigned count = dg_shape_spans(kind, r-l, b-t, y-t, line, filled,
                                         m && m->line_direction == 6, spans);
         for (unsigned span = 0; span < count; span++) {
           int left = l + spans[span*2], right = l + spans[span*2+1];
           if (left < 0) left = 0;
-          if (right > WC_WIDTH) right = WC_WIDTH;
+          if (right > (int)c->width) right = (int)c->width;
           for (int x = left; x < right; x++) {
-            uint32_t *pixel = &target(c)[(size_t)y * WC_WIDTH + x], old = *pixel;
+            uint32_t *pixel = &target(c)[(size_t)y * c->width + (size_t)x], old = *pixel;
             *pixel = (old >> 24) == 255 ? 0xff000000u | channels[0][old & 255] |
                 channels[1][old >> 8 & 255] | channels[2][old >> 16 & 255] :
-                dg_rgba_shape(old, 0, false, true, s->value.ink, opacity, foreground, background);
+                dg_rgba_shape_v(d85, rgb555_fg, old, 0, false, true, s->value.ink, opacity, foreground, background);
           }
         }
       }
       return;
     }
     int shape_l=l,shape_t=t,shape_r=r,shape_b=b;
-#if DG_D10
-    film_destination_bounds(c,&shape_l,&shape_t,&shape_r,&shape_b);
-#endif
-    for (int y = shape_t < 0 ? 0 : shape_t; y < shape_b && y < WC_HEIGHT; y++) {
+    if (d10) film_destination_bounds(c,&shape_l,&shape_t,&shape_r,&shape_b);
+    for (int y = shape_t < 0 ? 0 : shape_t; y < shape_b && y < (int)c->height; y++) {
       int spans[4] = {shape_l-l, shape_r-l};
-      bool mapped_shape=transformed;
-#if DG_D10
-      mapped_shape=mapped_shape || c->film_transform_count;
-#endif
+      bool mapped_shape = transformed || (d10 && c->film_transform_count);
       unsigned n = mapped_shape ? 1 : dg_shape_spans(kind, r - l, b - t, y - t, line, filled,
                                   m && m->line_direction == 6, spans);
       for (unsigned k = 0; k < n; k++) {
         int left = l + spans[k * 2], right = l + spans[k * 2 + 1];
         if (left < 0) left = 0;
-        if (right > WC_WIDTH) right = WC_WIDTH;
+        if (right > (int)c->width) right = (int)c->width;
         for (int x = left; x < right; x++) {
           int shape_x = x - l, shape_y = y - t;
           float sample_x=x+0.5f,sample_y=y+0.5f;
-#if DG_D10
-          if (c->film_transform_count &&
-              !dg_film_transform_point(c->film_transform,c->film_transform_count,
-                  sample_x,sample_y,&sample_x,&sample_y)) continue;
-          if (c->film_transform_count && !transformed) {
-            if (sample_x<l || sample_y<t || sample_x>=r || sample_y>=b) continue;
-            shape_x=(int)(sample_x-l);shape_y=(int)(sample_y-t);
-            if (!dg_shape_contains(kind,shape_width,shape_height,shape_x,shape_y,
-                line,filled,m && m->line_direction==6)) continue;
+          if (d10 && c->film_transform_count) {
+            if (!dg_film_transform_point(c->film_transform,c->film_transform_count,
+                sample_x,sample_y,&sample_x,&sample_y)) continue;
+            if (!transformed) {
+              if (sample_x<l || sample_y<t || sample_x>=r || sample_y>=b) continue;
+              shape_x=(int)(sample_x-l);shape_y=(int)(sample_y-t);
+              if (!dg_shape_contains(kind,shape_width,shape_height,shape_x,shape_y,
+                  line,filled,m && m->line_direction==6)) continue;
+            }
           }
-#endif
           if (transformed) {
             float u, v;
             if (!dg_quad_uv(shape_quad, sample_x, sample_y, &u, &v)) continue;
-#if DG_MODERN
-            if (s->flip_h) u = 1 - u;
-            if (s->flip_v) v = 1 - v;
-#endif
+            if (modern) {
+              if (s->flip_h) u = 1 - u;
+              if (s->flip_v) v = 1 - v;
+            }
             int sx = (int)(u * shape_width), sy = (int)(v * shape_height);
             if (sx >= shape_width) sx = shape_width - 1;
             if (sy >= shape_height) sy = shape_height - 1;
@@ -2507,13 +2332,8 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
             if (!dg_shape_contains(kind, shape_width, shape_height, sx, sy, line, filled,
                                    m && m->line_direction == 6)) continue;
           }
-
-#if DG_D10
-          int stage_x = ((int)floorf(sample_x)) - ox,
-              stage_y = ((int)floorf(sample_y)) - oy;
-#else
-          int stage_x = x - ox, stage_y = y - oy;
-#endif
+          int stage_x = (int)floorf(sample_x) - ox,
+              stage_y = (int)floorf(sample_y) - oy;
           bool stroke = filled && line && dg_shape_contains(kind, shape_width, shape_height,
               shape_x, shape_y, line, false, m && m->line_direction == 6);
           bool bit = stroke || dg_shape_pattern(pattern, stage_x, stage_y);
@@ -2530,10 +2350,10 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
             }
             if (!(sample >> 24) || (s->value.ink == 36 &&
                 (sample & 0xffffffu) == (background & 0xffffffu))) continue;
-          } else if (!dg_shape_ink_visible(bit, s->value.ink, opacity, foreground, background)) continue;
-          uint32_t *destination = &target(c)[y * WC_WIDTH + x];
-          *destination=dg_rgba_shape(*destination,sample,use_tile,bit,s->value.ink,
-                                     opacity,foreground,background);
+          } else if (!dg_shape_ink_visible_v(d85, bit, s->value.ink, opacity, foreground, background)) continue;
+          uint32_t *destination = &target(c)[(size_t)y * c->width + (size_t)x];
+          *destination=dg_rgba_shape_v(d85, rgb555_fg, *destination,sample,use_tile,bit,s->value.ink,
+                                       opacity,foreground,background);
         }
       }
     }
@@ -2547,54 +2367,48 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
 // Draws a scene; `ox, oy` shift it (D5's source dialog draws its movie at
 // the dialog window's place over the suspended stage).
 static void draw_scene(wc_t *c, dg_runtime_t *d, int ox, int oy, bool retained) {
-#if DG_D10
-  const dg_pixel_image_t *stage = dg_stage_image(d);
+  const bool d10 = dg_p_d10(&d->profile);
+  const bool modern = dg_p_modern(&d->profile);
+  const dg_pixel_image_t *stage = d10 ? dg_stage_image(d) : NULL;
   if (stage) {
     int dx = ox, dy = oy;
-    for (unsigned y = 0; y < WC_HEIGHT; y++)
-      for (unsigned x = 0; x < WC_WIDTH; x++) {
+    for (unsigned y = 0; y < c->height; y++)
+      for (unsigned x = 0; x < c->width; x++) {
         int sx = (int)x - dx, sy = (int)y - dy;
-        target(c)[(size_t)y * WC_WIDTH + x] = sx >= 0 && sx < WC_WIDTH && sy >= 0 && sy < WC_HEIGHT
-            ? stage->pixels[(size_t)((unsigned)sy * stage->height / WC_HEIGHT) * stage->width +
-                            (unsigned)sx * stage->width / WC_WIDTH] | 0xff000000u
+        target(c)[(size_t)y * c->width + x] = sx >= 0 && sx < (int)c->width && sy >= 0 && sy < (int)c->height
+            ? stage->pixels[(size_t)((unsigned)sy * stage->height / c->height) * stage->width +
+                            (unsigned)sx * stage->width / c->width] | 0xff000000u
             : opaque_rgb(d->stage_color);
       }
     return;
   }
-#endif
   lv_runtime_t *values = d->values;
   const uint16_t *order;
   unsigned work_channel=c->work_channel;
   unsigned count = dg_draw_order(d, &order);
   unsigned first = 0;
-#if DG_D10
   unsigned prefix_end = 0;
   wc_film_key_t prefix = {0};
-  if (retained && !ox && !oy && !c->target)
+  if (d10 && retained && !ox && !oy && !c->target)
     prefix = prefix_key(c, d, order, count, &prefix_end);
   const wc_image_t *cached = prefix.valid ? plane_find(c, 3, prefix.data, prefix.count) : NULL;
   if (cached) {
-    memcpy(target(c), cached->pixels, sizeof(c->pixels));
+    memcpy(target(c), cached->pixels, wc_stage_bytes(c));
     c->prefix_hits++;
     first = prefix_end;
-  } else
-#else
-  (void)retained;
-#endif
-#if DG_MODERN
-  fill(c, 0, 0, WC_WIDTH, WC_HEIGHT, opaque_rgb(d->stage_color));
-#else
-  fill(c, 0, 0, WC_WIDTH, WC_HEIGHT, 0xffffffffu);
-#endif
+  } else {
+    fill(c, 0, 0, (int)c->width, (int)c->height,
+         modern ? opaque_rgb(d->stage_color) : 0xffffffffu);
+  }
   for (unsigned direct=0;direct<2;direct++)
   for (unsigned draw = direct ? 0 : first; draw < count && !values->failed; draw++) {
     unsigned i = order[draw];
-#if DG_D10
-    const dg_member_t *member=dg_member(d,d->sprites[i].value.member);
-    if ((member && member->flash_direct_to_stage)!=!!direct) continue;
-#else
-    if (direct) continue;
-#endif
+    if (d10) {
+      const dg_member_t *member=dg_member(d,d->sprites[i].value.member);
+      if ((member && member->flash_direct_to_stage)!=!!direct) continue;
+    } else if (direct) {
+      continue;
+    }
     for (unsigned pass = 0; pass <= d->trail_count; pass++) {
       if (pass < d->trail_count && d->trails[pass].channel != i)
         continue;
@@ -2603,14 +2417,10 @@ static void draw_scene(wc_t *c, dg_runtime_t *d, int ox, int oy, bool retained) 
       c->work_channel=i;
       draw_sprite(c, d, i, s, ox, oy);
     }
-#if DG_D10
-    if (!direct && !cached && prefix.valid && draw + 1 == prefix_end && !values->failed)
+    if (d10 && !direct && !cached && prefix.valid && draw + 1 == prefix_end && !values->failed)
       prefix_capture(c, &prefix, target(c));
-#endif
   }
-#if DG_D10
   free(prefix.data);
-#endif
   c->work_channel=work_channel;
 }
 
@@ -2618,12 +2428,7 @@ static void draw_scene(wc_t *c, dg_runtime_t *d, int ox, int oy, bool retained) 
 
 static bool native_cursor_plane(wc_t *, lv_runtime_t *, const dg_member_t *, uint16_t [256]);
 static bool cursor_is_color(const dg_member_t *m) {
-#if DG_D10
   return m && m->source_xtra == 5;
-#else
-  (void)m;
-  return false;
-#endif
 }
 static bool cursor_plane(wc_t *c, lv_runtime_t *values, const dg_member_t *m,
                          uint16_t out[256]) {
@@ -2688,10 +2493,11 @@ static const dg_cursor_bitmap_t *cursor_bitmap(wc_t *c, dg_runtime_t *d,
       slot = entry;
   }
   uint16_t pixels[256], coverage[256];
-  if (!(cursor_is_color(m) ? native_cursor_plane(c, d->values, m, pixels) : cursor_plane(c, d->values, m, pixels)) ||
+  bool color_cursor = cursor_is_color(m);
+  if (!(color_cursor ? native_cursor_plane(c, d->values, m, pixels) : cursor_plane(c, d->values, m, pixels)) ||
       (mask && !cursor_plane(c, d->values, mask, coverage)))
     return NULL;
-  if (!(cursor_is_color(m) ? dg_cursor_color(&slot->bitmap, pixels, m->width, m->height, m->reg_x, m->reg_y) :
+  if (!(color_cursor ? dg_cursor_color(&slot->bitmap, pixels, m->width, m->height, m->reg_x, m->reg_y) :
       dg_cursor_compose(&slot->bitmap, pixels, m->width, m->height,
                          mask ? coverage : NULL, mask ? mask->width : 0,
                          mask ? mask->height : 0, m->reg_x, m->reg_y))) {
@@ -2704,9 +2510,9 @@ static const dg_cursor_bitmap_t *cursor_bitmap(wc_t *c, dg_runtime_t *d,
   slot->last = ++c->serial;
   return &slot->bitmap;
 }
-#if defined(DIRECTOR64_SOURCE_CURSOR_MASK) && DIRECTOR64_SOURCE_CURSOR_MASK
 const wc_resource_cursor_t *wc_source_cursor(wc_t *c,lv_runtime_t *values,unsigned resource) {
-  if (resource>=32 || !(DIRECTOR64_SOURCE_CURSOR_MASK & (UINT32_C(1)<<resource))) return NULL;
+  uint32_t mask = values ? values->profile.source_cursor_mask : 0u;
+  if (resource>=32 || !(mask & (UINT32_C(1)<<resource))) return NULL;
   wc_resource_cursor_t *source=&c->resource_cursor;
   if (!source->loaded || source->resource!=resource) {
     char asset[40];
@@ -2719,15 +2525,12 @@ const wc_resource_cursor_t *wc_source_cursor(wc_t *c,lv_runtime_t *values,unsign
   }
   return source;
 }
-#endif
 int wc_native_cursor(dg_runtime_t *d) {
   dg_cursor_t cursor = dg_cursor_current(d);
   if (cursor.image || cursor.mask) return -1;
-#if defined(DIRECTOR64_SOURCE_CURSOR_MASK) && DIRECTOR64_SOURCE_CURSOR_MASK
   if (cursor.resource >= 0 && cursor.resource < 32 &&
-      (DIRECTOR64_SOURCE_CURSOR_MASK & (UINT32_C(1) << (unsigned)cursor.resource)))
+      (d->profile.source_cursor_mask & (UINT32_C(1) << (unsigned)cursor.resource)))
     return -1;
-#endif
   switch (cursor.resource) {
   case -1: case 0: return 0;
   case 1: case 2: case 3: case 4: case 200: return cursor.resource;
@@ -2738,23 +2541,21 @@ static void draw_cursor(wc_t *c, dg_runtime_t *d, dg_cursor_t cursor,
                         int pointer_x, int pointer_y) {
   if (!cursor.image && cursor.resource == 200)
     return; // Director's hidden cursor.
-#if defined(DIRECTOR64_SOURCE_CURSOR_MASK) && DIRECTOR64_SOURCE_CURSOR_MASK
   if (!cursor.image && cursor.resource >= 0 && cursor.resource < 32 &&
-      (DIRECTOR64_SOURCE_CURSOR_MASK & (UINT32_C(1) << (unsigned)cursor.resource))) {
+      (d->profile.source_cursor_mask & (UINT32_C(1) << (unsigned)cursor.resource))) {
     const wc_resource_cursor_t *source=wc_source_cursor(c,d->values,(unsigned)cursor.resource);
     if (!source) return;
     for (unsigned row=0;row<source->height;row++)
       for (unsigned column=0;column<source->width;column++) {
         int x=pointer_x-(int)source->hot_x+(int)column;
         int y=pointer_y-(int)source->hot_y+(int)row;
-        if (x>=0 && y>=0 && x<WC_WIDTH && y<WC_HEIGHT) {
-          uint32_t *pixel=&target(c)[y*WC_WIDTH+x];
+        if (x>=0 && y>=0 && x<(int)c->width && y<(int)c->height) {
+          uint32_t *pixel=&target(c)[(size_t)y*c->width+(size_t)x];
           *pixel=wc_resource_cursor_pixel(source->pixels[row*source->width+column],*pixel);
         }
       }
     return;
   }
-#endif
   const dg_cursor_bitmap_t *bitmap = cursor_bitmap(c, d, cursor);
   if (!bitmap)
     return;
@@ -2764,41 +2565,45 @@ static void draw_cursor(wc_t *c, dg_runtime_t *d, dg_cursor_t cursor,
     for (int column = 0; column < DG_CURSOR_SIZE; column++) {
       int px = pointer_x - bitmap->hot_x + column, py = pointer_y - bitmap->hot_y + row;
       uint16_t pixel = pixels[row * DG_CURSOR_SIZE + column];
-      if ((pixel & 1) && px >= 0 && py >= 0 && px < WC_WIDTH && py < WC_HEIGHT)
-        target(c)[py * WC_WIDTH + px] = from5551(pixel);
+      if ((pixel & 1) && px >= 0 && py >= 0 && px < (int)c->width && py < (int)c->height)
+        target(c)[(size_t)py * c->width + (size_t)px] = from5551(pixel);
     }
 }
 
-#if DG_D10
 void wc_capture_stage(wc_t *c, uint32_t member) {
   wc_image_t *snapshot = &c->stage_snapshot;
-  if (!snapshot->pixels) {
-    snapshot->pixels = malloc(sizeof(c->scene));
+  size_t stage_bytes = wc_stage_bytes(c);
+  if (!snapshot->pixels || snapshot->width != c->width || snapshot->height != c->height) {
+    free(snapshot->pixels);
+    snapshot->pixels = malloc(stage_bytes);
     if (!snapshot->pixels)
       return;
-    snapshot->bytes = sizeof(c->scene);
-    snapshot->width = WC_WIDTH;
-    snapshot->height = WC_HEIGHT;
+    snapshot->bytes = stage_bytes;
+    snapshot->width = c->width;
+    snapshot->height = c->height;
     // Opaque throughout (below): its cover is the whole stage.
     snapshot->cover_l = snapshot->cover_t = 0;
-    snapshot->cover_r = WC_WIDTH;
-    snapshot->cover_b = WC_HEIGHT;
+    snapshot->cover_r = c->width;
+    snapshot->cover_b = c->height;
   }
   // Before anything was composited the stage is white.
   if (c->drawn)
-    memcpy(snapshot->pixels, c->scene, sizeof(c->scene));
+    memcpy(snapshot->pixels, c->scene, stage_bytes);
   else
-    memset(snapshot->pixels, 255, sizeof(c->scene));
-  for (size_t i = 0; i < (size_t)WC_WIDTH * WC_HEIGHT; i++)
+    memset(snapshot->pixels, 255, stage_bytes);
+  for (size_t i = 0; i < (size_t)c->width * c->height; i++)
     snapshot->pixels[i] |= 0xff000000u;
   c->snapshot_member = member;
 }
-#endif
 
 #include "compositor_transitions.h"
 
 bool wc_render(wc_t *c, dg_runtime_t *d, int pointer_x, int pointer_y,
                bool pointer_shown, unsigned externals) {
+  const bool modern = dg_p_modern(&d->profile);
+  const bool d5 = dg_p_d5(&d->profile);
+  const bool d10 = dg_p_d10(&d->profile);
+  size_t stage_bytes = wc_stage_bytes(c);
   dg_cursor_t cursor = dg_cursor_current(d);
   dg_update_stage(d);
   bool transition_new=d->transition_active &&
@@ -2807,24 +2612,21 @@ bool wc_render(wc_t *c, dg_runtime_t *d, int pointer_x, int pointer_y,
       (c->transition_previous && (!d->transition_active || c->transition_tick!=d->ticks));
   if(transition_new) {
     free(c->transition_previous); free(c->transition_next);
-    c->transition_previous=malloc(sizeof(c->scene));
-    c->transition_next=malloc(sizeof(c->scene));
+    c->transition_previous=malloc(stage_bytes);
+    c->transition_next=malloc(stage_bytes);
     if(!c->transition_previous || !c->transition_next) {
       free(c->transition_previous); free(c->transition_next);
       c->transition_previous=c->transition_next=NULL;
       lv_fail(d->values,"transition snapshot allocation failed");
-    } else if(c->drawn && c->owner==d)memcpy(c->transition_previous,c->scene,sizeof(c->scene));
-    else memset(c->transition_previous,255,sizeof(c->scene));
+    } else if(c->drawn && c->owner==d)memcpy(c->transition_previous,c->scene,stage_bytes);
+    else memset(c->transition_previous,255,stage_bytes);
     c->transition_serial=d->transition_serial;
   }
-  uint32_t background = 0;
-#if DG_MODERN
-  background = d->stage_color;
-#endif
-#if DG_D5
-  externals = externals * 31 + (d->ticks < d->alert_until);
-  externals = externals * 31 + d->native_dialog;
-#endif
+  uint32_t background = modern ? d->stage_color : 0;
+  if (d5) {
+    externals = externals * 31 + (d->ticks < d->alert_until);
+    externals = externals * 31 + d->native_dialog;
+  }
   bool same_scene = !c->cache_disabled && c->drawn && c->owner == d && c->movie == d->movie &&
       c->revision == d->visual_revision && c->background == background &&
       c->externals == externals;
@@ -2840,68 +2642,63 @@ bool wc_render(wc_t *c, dg_runtime_t *d, int pointer_x, int pointer_y,
   bool same_movie=c->owner==d && c->movie==d->movie;
   c->work.frames++;
   if (same_scene || (c->transition_next && !transition_new && d->transition_active)) {
-    memcpy(target(c), c->scene, sizeof(c->pixels));
+    memcpy(target(c), c->scene, stage_bytes);
   } else {
     c->scene_renders++;
     c->work.scene_frames++;
-#if DG_D5
-  if (d->native_dialog && d->suspended_stage) {
-    // The source dialog window (416x240) over the suspended stage.
-    static uint32_t stage[WC_WIDTH * WC_HEIGHT];
-    draw_scene(c, d->suspended_stage, 0, 0, false);
-    memcpy(stage, target(c), sizeof(stage));
-    draw_scene(c, d, 112, 100, false);
-    for (int y = 0; y < WC_HEIGHT; y++)
-      for (int x = 0; x < WC_WIDTH; x++)
-        if (x < 112 || x >= 528 || y < 100 || y >= 340)
-          target(c)[y * WC_WIDTH + x] = stage[y * WC_WIDTH + x];
-  } else
-#endif
-    draw_scene(c, d, 0, 0, true);
-#if DG_D10
-  if (d->window_visible && d->window_runtime) {
-    uint32_t *plane = malloc(sizeof(c->pixels));
-    if (!plane) lv_fail(d->values, "window framebuffer allocation failed");
-    else {
-      uint32_t *previous = c->target;
-      dg_runtime_t *child = dg_window_begin(d);
-      if (child) {
-        c->target = plane;
-        draw_scene(c, child, 0, 0, false);
-        c->target = previous;
-        dg_window_end(d);
-        int left = d->window_rect[0], top = d->window_rect[1];
-        int width = d->window_rect[2] - left, height = d->window_rect[3] - top;
-        if (width > WC_WIDTH) width = WC_WIDTH;
-        if (height > WC_HEIGHT) height = WC_HEIGHT;
-        for (int y = 0; y < height; y++)
-          for (int x = 0; x < width; x++)
-            if (left + x >= 0 && left + x < WC_WIDTH && top + y >= 0 && top + y < WC_HEIGHT)
-              target(c)[(size_t)(top + y) * WC_WIDTH + left + x] = plane[(size_t)y * WC_WIDTH + x];
-      }
-      free(plane);
+    if (d5 && d->native_dialog && d->suspended_stage) {
+      // The source dialog window (416x240) over the suspended stage.
+      static uint32_t stage[WC_MAX_WIDTH * WC_MAX_HEIGHT];
+      draw_scene(c, d->suspended_stage, 0, 0, false);
+      memcpy(stage, target(c), stage_bytes);
+      draw_scene(c, d, 112, 100, false);
+      for (unsigned y = 0; y < c->height; y++)
+        for (unsigned x = 0; x < c->width; x++)
+          if (x < 112 || x >= 528 || y < 100 || y >= 340)
+            target(c)[(size_t)y * c->width + x] = stage[(size_t)y * c->width + x];
+    } else {
+      draw_scene(c, d, 0, 0, true);
     }
-  }
-#endif
-#if DG_D5
-  if (d->ticks < d->alert_until && !d->values->failed) {
-    // A recovered script alert, in the builtin monospace font.
-    fill(c, 48, 180, 592, 290, 0xffffffffu);
-    if(!draw_text(c, d->alert_text, NULL, 0, 255, 64, 201, 574, 281, NULL, 0, 0))
-      lv_fail(d->values,"alert text rasterization failed");
-  }
-#endif
-    memcpy(c->scene, target(c), sizeof(c->scene));
+    if (d10 && d->window_visible && d->window_runtime) {
+      uint32_t *plane = malloc(stage_bytes);
+      if (!plane) lv_fail(d->values, "window framebuffer allocation failed");
+      else {
+        uint32_t *previous = c->target;
+        dg_runtime_t *child = dg_window_begin(d);
+        if (child) {
+          c->target = plane;
+          draw_scene(c, child, 0, 0, false);
+          c->target = previous;
+          dg_window_end(d);
+          int left = d->window_rect[0], top = d->window_rect[1];
+          int width = d->window_rect[2] - left, height = d->window_rect[3] - top;
+          if (width > (int)c->width) width = (int)c->width;
+          if (height > (int)c->height) height = (int)c->height;
+          for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+              if (left + x >= 0 && left + x < (int)c->width && top + y >= 0 && top + y < (int)c->height)
+                target(c)[(size_t)(top + y) * c->width + (size_t)(left + x)] = plane[(size_t)y * c->width + (size_t)x];
+        }
+        free(plane);
+      }
+    }
+    if (d5 && d->ticks < d->alert_until && !d->values->failed) {
+      // A recovered script alert, in the builtin monospace font.
+      fill(c, 48, 180, 592, 290, 0xffffffffu);
+      if(!draw_text(c, d->alert_text, NULL, 0, 255, 64, 201, 574, 281, NULL, 0, 0))
+        lv_fail(d->values,"alert text rasterization failed");
+    }
+    memcpy(c->scene, target(c), stage_bytes);
   }
   if(transition_new && c->transition_previous) {
-    memcpy(c->transition_next,c->scene,sizeof(c->scene));
+    memcpy(c->transition_next,c->scene,stage_bytes);
     c->transition_l=0; c->transition_t=0;
-    c->transition_r=WC_WIDTH;c->transition_b=WC_HEIGHT;
+    c->transition_r=(int)c->width;c->transition_b=(int)c->height;
     if(d->transition_area) {
-      c->transition_l=WC_WIDTH;c->transition_t=WC_HEIGHT;
+      c->transition_l=(int)c->width;c->transition_t=(int)c->height;
       c->transition_r=c->transition_b=0;
-      for(int y=0;y<WC_HEIGHT;y++)for(int x=0;x<WC_WIDTH;x++) {
-        unsigned at=(unsigned)y*WC_WIDTH+(unsigned)x;
+      for(int y=0;y<(int)c->height;y++)for(int x=0;x<(int)c->width;x++) {
+        unsigned at=(unsigned)y*c->width+(unsigned)x;
         if(c->transition_previous[at]==c->transition_next[at])continue;
         if(x<c->transition_l)c->transition_l=x;
         if(y<c->transition_t)c->transition_t=y;
@@ -2982,12 +2779,13 @@ static bool native_cursor_plane(wc_t *c, lv_runtime_t *v, const dg_member_t *m,
          dg_fdi_be16(data + 10) == m->height;
   memset(out, 0, 256 * sizeof(*out));
   unsigned width = m->width < 16 ? m->width : 16;
+  bool color_cursor = cursor_is_color(m);
   for (unsigned y = 0; ok && y < 16 && y < m->height; y++)
     for (unsigned x = 0; ok && x < width; x++) {
       const uint8_t *p = data + 32 + ((size_t)y * m->width + x) * stride;
       if (rgba32) {
         uint32_t pixel = dg_fdi_be32(p), rgb = pixel >> 8;
-        if (cursor_is_color(m))
+        if (color_cursor)
           out[y * 16 + x] = (uint16_t)(((pixel >> 27) << 11) | (((pixel >> 19) & 31) << 6) |
                                       (((pixel >> 11) & 31) << 1) | ((pixel & 255) >= 128));
         else {
@@ -3008,7 +2806,8 @@ bool wc_cursor_bitmap(wc_t *c, lv_runtime_t *v, const dg_member_t *m,
   if (!native_cursor_plane(c, v, m, pixels) ||
       (mask && !native_cursor_plane(c, v, mask, coverage)))
     return false;
-  bool ok = cursor_is_color(m) ? dg_cursor_color(out, pixels, m->width, m->height, m->reg_x, m->reg_y) :
+  bool color_cursor = cursor_is_color(m);
+  bool ok = color_cursor ? dg_cursor_color(out, pixels, m->width, m->height, m->reg_x, m->reg_y) :
       dg_cursor_compose(out, pixels, m->width, m->height, mask ? coverage : NULL,
                               mask ? mask->width : 0, mask ? mask->height : 0,
                               m->reg_x, m->reg_y);

@@ -16,12 +16,8 @@ static const dg_movie_t *const *dg_registry;
 static const char *const *global_names;
 static unsigned dg_registry_count,global_count,closed;
 static char package_error[256];
-#if DG_D5 || DG_D10
 static void close_videos(void) {assert(host_alive&&package.bytes);closed++;}
-#endif
-#if DG_D10
 static void close_flash_audio(void) {assert(host_alive&&package.bytes);closed++;}
-#endif
 #include "../../platforms/web/lifecycle.inc"
 static const lv_movie_t code={.name="RECREATE.DXR"};
 static const dg_cast_t cast={.name="Internal",.file=1,.cast=1};

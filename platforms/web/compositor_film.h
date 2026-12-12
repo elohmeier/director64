@@ -1,6 +1,5 @@
 #ifndef DIRECTOR64_WEB_COMPOSITOR_FILM_H
 #define DIRECTOR64_WEB_COMPOSITOR_FILM_H
-#if DG_D10
 typedef struct {
   unsigned char *data;
   size_t count, capacity, identity_bytes;
@@ -139,5 +138,4 @@ static wc_film_key_t film_key(dg_runtime_t *d, unsigned parent,
   }
   return key;
 }
-#endif
 #endif

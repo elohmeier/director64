@@ -6,14 +6,13 @@
 // Android player on its surface. Both hosts draw the same Director state from
 // the same converted images through it, so they show the same game.
 #include "director.h"
-#if defined(DIRECTOR64_SOURCE_CURSOR_MASK) && DIRECTOR64_SOURCE_CURSOR_MASK
 #include "cursor_resource.h"
-#endif
 #include "film_transform.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
+enum { WC_MAX_WIDTH = 800, WC_MAX_HEIGHT = 600 };
 #if defined(DIRECTOR64_NATIVE_STAGE) && DIRECTOR64_NATIVE_STAGE
 // The authored 800x600 stage, unscaled (ink.h).
 enum { WC_WIDTH = 800, WC_HEIGHT = 600 };
@@ -46,11 +45,9 @@ typedef struct {
   // Optional; text colour runs and hit tests need it.
   int (*layout)(void *ctx, const char *utf8, int width, int height,
                 const wc_text_style_t *style, int16_t *boxes, int max_chars);
-#if DG_MODERN
   // Initial styled text, as straight-alpha RGBA, with shared character layout.
   bool (*rich_text)(void *,const char *,int,int,const dg_text_format_t *,unsigned,uint32_t *);
   int (*rich_layout)(void *,const char *,int,int,const dg_text_format_t *,unsigned,int16_t *,int);
-#endif
   void *ctx;
   // The digital video frame a sprite shows now (D5), as RGBA8888 in `out`
   // (at most `cap` pixels); returns false while none is decoded. Optional.
@@ -70,9 +67,7 @@ typedef struct {
   int source_x, source_y;
   bool follow_alpha, force_opaque, rgb555, rich_text, palette_brush;
   bool coverage_scanned, binary_coverage;
-#if DG_D10
   const dg_member_t *linked_member; // crop/center mapping for a nested scene
-#endif
   uint32_t *pixels;
   const uint8_t *coverage; // optional independent Imaging Lingo matte
   size_t bytes;
@@ -139,16 +134,15 @@ typedef struct {
 
 typedef struct {
   wc_host_t host;
-  uint32_t pixels[WC_WIDTH * WC_HEIGHT];
+  unsigned width, height;
+  uint32_t pixels[WC_MAX_WIDTH * WC_MAX_HEIGHT];
   uint32_t *target; // temporary film target; NULL selects the stage
   wc_image_t images[WC_IMAGE_SLOTS];
   struct wc_cached_plane *planes;
   size_t image_bytes, image_budget;
   wc_text_t texts[WC_TEXT_SLOTS];
   wc_cursor_t cursors[WC_CURSOR_SLOTS];
-#if defined(DIRECTOR64_SOURCE_CURSOR_MASK) && DIRECTOR64_SOURCE_CURSOR_MASK
   wc_resource_cursor_t resource_cursor;
-#endif
   unsigned serial;
   // What the last composite showed; an unchanged stage is not redrawn.
   bool drawn;
@@ -173,7 +167,7 @@ typedef struct {
   unsigned pressure_evictions, cache_pressure_run;
   // The last composited scene without its cursors, and the snapshot of it a
   // script kept as a member's image (`member.image = (the stage).image`).
-  uint32_t scene[WC_WIDTH * WC_HEIGHT];
+  uint32_t scene[WC_MAX_WIDTH * WC_MAX_HEIGHT];
   uint32_t *transition_previous, *transition_next;
   uint32_t transition_serial, transition_tick;
   int transition_l, transition_t, transition_r, transition_b;
@@ -181,22 +175,26 @@ typedef struct {
   unsigned transition_grid_w, transition_grid_h;
   uint32_t transition_polynomial, transition_random_state;
   uint32_t transition_random_done, transition_random_total;
-#if DG_D10
   uint32_t *film_scratch[8];
   unsigned film_depth;
   dg_film_transform_t film_transform[8];
   unsigned film_transform_count;
   wc_image_t stage_snapshot;
   uint32_t snapshot_member;
-#endif
 } wc_t;
 
-#if defined(DIRECTOR64_SOURCE_CURSOR_MASK) && DIRECTOR64_SOURCE_CURSOR_MASK
+static inline size_t wc_stage_bytes(const wc_t *c) {
+  return (size_t)c->width * c->height * sizeof(uint32_t);
+}
+
 // Read-only asset metadata for source cursor rendering and probe observations.
 const wc_resource_cursor_t *wc_source_cursor(wc_t *,lv_runtime_t *,unsigned resource);
-#endif
 
-void wc_init(wc_t *, wc_host_t, size_t image_budget);
+void wc_init_stage(wc_t *, wc_host_t, size_t image_budget, unsigned width,
+                   unsigned height);
+static inline void wc_init(wc_t *c, wc_host_t host, size_t image_budget) {
+  wc_init_stage(c, host, image_budget, WC_WIDTH, WC_HEIGHT);
+}
 void wc_release(wc_t *);
 // Keep immutable decoded assets; bypass scene/derived-plane reuse for an
 // independent rendering comparison without changing playback or trails.
@@ -210,15 +208,11 @@ const wc_image_t *wc_image(wc_t *, lv_runtime_t *, const char *asset,
 // other ink from the rectangle the caller already checked.
 bool wc_hit(wc_t *, lv_runtime_t *, const dg_member_t *, unsigned ink, int x,
             int y);
-// Composites the stage and the pointer. Returns false when nothing changed
-// since the last composite (the framebuffer still holds it).
-#if DG_D10
 // Keeps what the stage shows now (without cursors) as the member's image.
 void wc_capture_stage(wc_t *, uint32_t member);
 bool wc_read_image(wc_t *, dg_runtime_t *, uint32_t member, dg_pixel_image_t *);
 bool wc_member_resident(wc_t *,dg_runtime_t *,uint32_t member,bool load);
 bool wc_flash_field_hit(wc_t *, dg_runtime_t *, struct dg_flash_instance *, float, float);
-#endif
 // Which character of a text member's `text`, set in a width x height box,
 // lies at (x, y): 0-based in Unicode characters, -1 for none (the host's
 // layout callback places them).
@@ -226,9 +220,9 @@ int wc_text_char_at(wc_t *, dg_runtime_t *, const dg_member_t *, const char *tex
                     int y);
 bool wc_text_position(wc_t *,dg_runtime_t *,const dg_member_t *,const char *text,
                         int width,int position,int *x,int *y);
-#if DG_CAP_TEXT_BOX
 int wc_text_height(wc_t *,dg_runtime_t *,const dg_member_t *,const char *text,int width);
-#endif
+// Composites the stage and the pointer. Returns false when nothing changed
+// since the last composite (the framebuffer still holds it).
 bool wc_render(wc_t *, dg_runtime_t *, int pointer_x, int pointer_y,
                bool pointer_shown, unsigned externals);
 // OS-native cursor role, or -1 when source artwork/software composition is needed.
@@ -241,7 +235,13 @@ bool wc_cursor_bitmap(wc_t *, lv_runtime_t *, const dg_member_t *m,
                       const dg_member_t *mask, dg_cursor_bitmap_t *out);
 // Converts one stored image to RGBA8888, applying an ink. Exposed for the
 // contract tests.
-bool wc_decode(const uint8_t *data, uint32_t length, unsigned width,
-               unsigned height, unsigned ink, uint32_t *out,
-               bool *follow_alpha);
+bool wc_decode_v(bool d85, bool d7, bool modern, const uint8_t *data,
+                 uint32_t length, unsigned width, unsigned height, unsigned ink,
+                 uint32_t *out, bool *follow_alpha);
+static inline bool wc_decode(const uint8_t *data, uint32_t length,
+                             unsigned width, unsigned height, unsigned ink,
+                             uint32_t *out, bool *follow_alpha) {
+  return wc_decode_v(DIRECTOR64_D85 != 0, DG_FAMILY_D7, DG_MODERN, data, length,
+                     width, height, ink, out, follow_alpha);
+}
 #endif

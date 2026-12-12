@@ -1,6 +1,5 @@
 #ifndef DIRECTOR64_WEB_COMPOSITOR_PREFIX_H
 #define DIRECTOR64_WEB_COMPOSITOR_PREFIX_H
-#if DG_D10
 // Cache only the immutable leading stack. Live providers stop the prefix;
 // their clocks, fields and child state remain in the ordinary render path.
 static bool prefix_member(wc_film_key_t *key, dg_runtime_t *d,
@@ -24,7 +23,7 @@ static wc_film_key_t prefix_key(wc_t *c, dg_runtime_t *d, const uint16_t *order,
   wc_film_key_t key = {.valid = true};
   *end = 0;
   if (!d->movie || !dg_stage_palette(d) ||
-      c->image_budget < sizeof(c->pixels) || d->trail_count) {
+      c->image_budget < wc_stage_bytes(c) || d->trail_count) {
     key.valid = false;
     return key;
   }
@@ -61,10 +60,10 @@ static wc_film_key_t prefix_key(wc_t *c, dg_runtime_t *d, const uint16_t *order,
       l = 0;
     if (t < 0)
       t = 0;
-    if (r > WC_WIDTH)
-      r = WC_WIDTH;
-    if (b > WC_HEIGHT)
-      b = WC_HEIGHT;
+    if (r > (int)c->width)
+      r = (int)c->width;
+    if (b > (int)c->height)
+      b = (int)c->height;
     if (r > l && b > t) {
       area += (uint64_t)(r - l) * (b - t);
       providers++;
@@ -72,21 +71,22 @@ static wc_film_key_t prefix_key(wc_t *c, dg_runtime_t *d, const uint16_t *order,
     *end = draw + 1;
   }
   // A full-stage retained surface should replace substantial repeated work.
-  if (providers < 2 || area < (uint64_t)WC_WIDTH * WC_HEIGHT / 2)
+  if (providers < 2 || area < (uint64_t)c->width * c->height / 2)
     key.valid = false;
   return key;
 }
 
 static void prefix_capture(wc_t *c, const wc_film_key_t *key,
                            const uint32_t *pixels) {
-  uint32_t *copy = malloc(sizeof(c->pixels));
+  size_t bytes = wc_stage_bytes(c);
+  uint32_t *copy = malloc(bytes);
   if (!copy)
     return; // Optional acceleration; the completed picture is valid.
-  memcpy(copy, pixels, sizeof(c->pixels));
-  wc_image_t image = {.width = WC_WIDTH,
-                      .height = WC_HEIGHT,
-                      .cover_r = WC_WIDTH,
-                      .cover_b = WC_HEIGHT,
+  memcpy(copy, pixels, bytes);
+  wc_image_t image = {.width = c->width,
+                      .height = c->height,
+                      .cover_r = c->width,
+                      .cover_b = c->height,
                       .pixels = copy,
                       .follow_alpha = true};
   if (plane_keep(c, 3, key->data, key->count, key->identity_bytes, &image))
@@ -94,5 +94,4 @@ static void prefix_capture(wc_t *c, const wc_film_key_t *key,
   else
     free(copy);
 }
-#endif
 #endif
