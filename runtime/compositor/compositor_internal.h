@@ -87,4 +87,34 @@ bool wc_film_leaf_safe(void *context, dg_runtime_t *d,
 void wc_draw_cursor(wc_t *c, dg_runtime_t *d, dg_cursor_t cursor,
                     int pointer_x, int pointer_y);
 
+// Text, rich-text, text-box chrome, selection, and native button rendering
+// (compositor_text.c).
+bool wc_draw_text(wc_t *c, const char *text, const wc_text_style_t *style,
+                  uint32_t color, unsigned alpha, int l, int t, int r, int b,
+                  const wc_text_run_t *runs, unsigned run_count, int scroll);
+const wc_text_style_t *wc_member_text_style(dg_runtime_t *d,
+                                            const dg_member_t *m,
+                                            wc_text_style_t *authored,
+                                            int *scroll);
+const dg_text_format_t *wc_member_text_formats(dg_runtime_t *d,
+                                               const dg_member_t *m,
+                                               const char *text,
+                                               const wc_text_style_t *base,
+                                               unsigned *count);
+void wc_draw_text_box(wc_t *c, dg_runtime_t *d, const dg_member_t *m,
+                      unsigned ink, unsigned alpha, int l, int t, int r, int b);
+bool wc_draw_formatted_text(wc_t *c, const char *text,
+                            const dg_text_format_t *formats, unsigned count,
+                            unsigned alpha, int l, int t, int r, int b,
+                            int scroll);
+void wc_draw_text_selection(wc_t *c, dg_runtime_t *d, const dg_member_t *m,
+                            const char *text, const wc_text_style_t *style,
+                            int scroll, unsigned alpha, int l, int t, int r,
+                            int b);
+void wc_draw_native_button(wc_t *c, dg_runtime_t *d, const dg_member_t *m,
+                           unsigned alpha, int l, int t, int r, int b);
+const dg_text_extra_t *wc_member_color_runs(dg_runtime_t *d,
+                                            const dg_member_t *m,
+                                            const char *text);
+
 #endif

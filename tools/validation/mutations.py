@@ -104,6 +104,7 @@ def main() -> int:
             if case["compositor"]:
                 sources += [tree / case["source"],
                             root / "runtime/compositor/compositor_images.c",
+                            root / "runtime/compositor/compositor_text.c",
                             root / "runtime/compositor/compositor_cursor.c",
                             root / "runtime/director/shape.c"]
             subprocess.run([os.environ.get("CC", "cc"), *flags, *map(str, sources),

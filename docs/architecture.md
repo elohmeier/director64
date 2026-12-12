@@ -17,7 +17,7 @@ standalone per-game web app ([web.md](web.md)).
 | `runtime/interaction/` | One logical controller and pointer |
 | `runtime/storage/saves.c` | The game's files and save image, configured by `[player]` |
 | `runtime/package/` | Package loader ([package-format.md](package-format.md)) and packed asset decompression |
-| `runtime/compositor/` | Software compositor, cursor resources, and lossless WebP image decoding |
+| `runtime/compositor/` | Software compositor (`compositor.c`), image/Mask9/plane cache (`compositor_images.c`), text/rich-text/native buttons (`compositor_text.c`), cursor resources (`compositor_cursor.c`), and lossless WebP image decoding |
 | `runtime/session/` | Platform-neutral engine session, audio/video/keyboard adapters, and JSON probe protocol |
 | `platforms/web/` | Thin Emscripten glue (`web_main.c`, `library.js`), the web page (`site/`), and the Node probe (`node/`) |
 | `platforms/android/` | Android host (`jni/`), activity and controllers (`java/`) |
