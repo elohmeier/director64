@@ -137,7 +137,7 @@ int main(void) {
   lv_set(&values, NULL, "color", lv_make(LV_MEMBER, DG_ID(1,1,2)), lv_make(LV_COLOR, 0xffff00));
   render(); assert(pixel(40,40) == 0xffff); // live member edits inside recorded loops
   loop->flip_h = true; director.visual_revision++; render();
-  assert(pixel(79,40) == 0xffff && pixel(40,40) == 0xff0000);
+  assert(pixel(39,40) == 0xffff && pixel(40,40) == 0xff0000);
   loop->flip_h = false; loop->value.blend = 50; loop->value.thickness = DG_HAS_BLEND;
   director.visual_revision++; render();
 #if defined(DIRECTOR64_D85) && DIRECTOR64_D85
@@ -169,7 +169,7 @@ int main(void) {
   lv_set(&values, NULL, "blend", child, lv_num(50));
   render(); assert(pixel(44,44) == 0x807f7f);
   loop->flip_h = true; director.visual_revision++; render();
-  assert(pixel(75,44) != 0xff0000 && pixel(44,44) == 0xff0000);
+  assert(pixel(35,44) != 0xff0000 && pixel(44,44) == 0xff0000);
 #else
   assert(pixel(40,40) == 0x807f7f);
 #endif
@@ -197,7 +197,7 @@ int main(void) {
   render();
   assert(pixel(220,100) == 0xff0000 && pixel(222,100) == 0xff);
   flash->flip_h = true; director.visual_revision++; render();
-  assert(pixel(225,100) == 0xff && pixel(227,100) == 0xff0000);
+  assert(pixel(177,100) == 0xff && pixel(179,100) == 0xff0000 && pixel(222,100) == 0xff0000);
   flash->flip_h = false; director.visual_revision++;
   lv_t cover = lv_get(&values, NULL, "textCover", parent);
   lv_set(&values, NULL, "_visible", cover, lv_num(0));
@@ -225,9 +225,9 @@ int main(void) {
   lv_set(&values, NULL, "_rotation", skewed, lv_num(0));
   render(); assert(pixel(315,203) == 0xff && pixel(307,206) == 0xff0000);
   affine->flip_h = true; director.visual_revision++; render();
-  assert(pixel(314,203) == 0xff && pixel(315,203) == 0xff0000);
+  assert(pixel(284,203) == 0xff && pixel(315,203) == 0xff0000);
   lv_set(&values, NULL, "_height", skewed, lv_num(2));
-  render(); assert(pixel(314,203) == 0xff0000); // field clip before transform
+  render(); assert(pixel(284,203) == 0xff0000); // field clip before transform
   dg_sprite_t *dts=place(5,8,400,100,8,8);
   dts->value.blend=0; dts->value.thickness|=DG_HAS_BLEND; dts->value.ink=2;
   dg_sprite_t *later=place(6,4,400,100,10,10);

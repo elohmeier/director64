@@ -119,7 +119,9 @@ int main(void) {
   host.sprites[1].value.width=host.sprites[1].value.height=8;
   host.sprites[1].flip_h=host.sprites[1].flip_v=true;
   dg_sprite_changed(&host,1);render();
-  assert(pixel(42,42)==0xff && pixel(44,44)==0xffffff && pixel(40,40)==0xff0000);
+  // Flipping around reg=(0,0) at loc=(40,40) reflects [40,48) to [32,40).
+  assert(pixel(37,37)==0xffffff && pixel(35,35)==0xff && pixel(39,39)==0xff0000);
+  assert(pixel(42,42)==0xff0000);
   dg_linked_dispose(&host);dg_images_dispose(&host);wc_release(&compositor);
   puts("linked compositor: source offset, scale, crop, center, flip, clip, ordering, separate playheads, snapshot ownership and stage mutation passed");
 }

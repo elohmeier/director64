@@ -39,8 +39,12 @@ static inline float dg_film_number(lv_runtime_t *r, lv_t bag, const char *name, 
 static inline bool dg_film_layer_sprite(dg_runtime_t *d, unsigned parent,
     const dg_film_layer_t *layer, dg_sprite_t *sprite) {
   if (layer->value.member && !dg_member(d, layer->value.member)) return false;
+  bool modern = dg_p_modern(&d->profile);
   *sprite = (dg_sprite_t){.value = layer->value, .visible = true,
-      .stretch = layer->value.stretch, .film_frame = layer->film_frame};
+      .stretch = layer->value.stretch,
+      .flip_h = modern && !!(layer->value.thickness & DG_FLIP_H),
+      .flip_v = modern && !!(layer->value.thickness & DG_FLIP_V),
+      .film_frame = layer->film_frame};
   // Direct planes have top-left crop coordinates, whereas a memberless
   // Director sprite rectangle normally registers at its center.
   if (layer->asset && *layer->asset) {

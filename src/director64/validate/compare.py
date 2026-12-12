@@ -334,15 +334,28 @@ def load_browser_capture(capture_dir: Path) -> tuple[np.ndarray, list[dict], Pat
 def small(frames: np.ndarray) -> np.ndarray:
     """8x8-block grey means for fast offset and DTW alignment."""
     n, h, w, _ = frames.shape
-    grey = frames[:, : h // 8 * 8, : w // 8 * 8].mean(axis=3, dtype=np.float32)
-    return grey.reshape(n, h // 8, 8, w // 8, 8).mean(axis=(2, 4))
+    bh, bw = h // 8, w // 8
+    out = np.empty((n, bh, bw), dtype=np.float32)
+    h8, w8 = bh * 8, bw * 8
+    for i in range(n):
+        f = frames[i, :h8, :w8]
+        out[i] = f.reshape(bh, 8, bw, 8, 3).mean(axis=(1, 3, 4), dtype=np.float32)
+    return out
 
 
-def best_offset(port: np.ndarray, original: np.ndarray, indices: range | list[int],
-                search: range) -> int:
+def best_offset(
+    port: np.ndarray,
+    original: np.ndarray,
+    indices: range | list[int],
+    search: range,
+    *,
+    p_small: np.ndarray | None = None,
+    o_small: np.ndarray | None = None,
+) -> int:
     """Frames to add to a port index to reach its original counterpart: the
     offset whose single frames match best (a window would tie neighbours)."""
-    p, o = small(port), small(original)
+    p = p_small if p_small is not None else small(port)
+    o = o_small if o_small is not None else small(original)
     indices = list(indices)
     best, score = 0, float("inf")
     for offset in search:
@@ -366,6 +379,8 @@ def dtw_align(
     *,
     band: int = 25,
     fps: float = 5.0,
+    p_small: np.ndarray | None = None,
+    o_small: np.ndarray | None = None,
 ) -> dict:
     """Banded Dynamic Time Warping over 8x8 frame descriptors.
 
@@ -380,8 +395,8 @@ def dtw_align(
             "mean_drift_s": 0.0,
             "mean_cost": 0.0,
         }
-    p_all = small(port)
-    o_all = small(original)
+    p_all = p_small if p_small is not None else small(port)
+    o_all = o_small if o_small is not None else small(original)
     p_seq = p_all[indices].reshape(len(indices), -1)
     n_p = len(indices)
     n_o = len(o_all)
@@ -703,9 +718,26 @@ def compare_saves(reference_saves: dict[str, str], port_saves: dict[str, str] | 
 
 def closest(port: np.ndarray, candidates: np.ndarray) -> tuple[np.ndarray, int]:
     """Per pixel, the smallest max-channel difference to any candidate, and
-    the candidate that matches the whole frame best."""
-    diff = np.abs(candidates.astype(np.int16) - port.astype(np.int16)).max(axis=3)
-    return diff.min(axis=0), int(diff.mean(axis=(1, 2)).argmin())
+    the candidate that matches the whole frame best.
+
+    Computes `|a - b|` directly in uint8 using a single working buffer to avoid
+    allocating multi-hundred-MB int16 tensors across the candidate window.
+    """
+    best_diff = np.full(port.shape[:2], 255, dtype=np.uint8)
+    best_idx = 0
+    best_mean = float("inf")
+    for idx in range(len(candidates)):
+        cand = candidates[idx]
+        # Exact uint8 absolute difference per channel: max(a, b) - min(a, b).
+        delta = np.maximum(cand, port)
+        delta -= np.minimum(cand, port)
+        ch_max = delta.max(axis=2)
+        mean = float(ch_max.mean())
+        if mean < best_mean:
+            best_mean = mean
+            best_idx = idx
+        np.minimum(best_diff, ch_max, out=best_diff)
+    return best_diff, best_idx
 
 
 def regions(mask: np.ndarray, minimum: int) -> list[tuple[int, int, int, int, int]]:
@@ -856,8 +888,15 @@ def compare(
     # The whole recording pins a first estimate (looping scenes alone are
     # ambiguous). Input-driven games then resynchronize at every click, so each
     # movie gets its own offset near that estimate plus optional DTW refinement.
+    p_small = small(port)
+    o_small = small(original)
     offset = best_offset(
-        port, original, range(len(port)), range(-round(5 * fps), round(30 * fps))
+        port,
+        original,
+        range(len(port)),
+        range(-round(5 * fps), round(30 * fps)),
+        p_small=p_small,
+        o_small=o_small,
     )
     segments: dict[str, list[int]] = {}
     for sample in samples:
@@ -868,6 +907,8 @@ def compare(
             original,
             indices,
             range(offset - round(15 * fps), offset + round(15 * fps) + 1),
+            p_small=p_small,
+            o_small=o_small,
         )
         if len(indices) >= MIN_FRAMES
         else offset
@@ -875,7 +916,14 @@ def compare(
     }
     dtw_by_movie = {
         name: dtw_align(
-            port, original, indices, offsets[name], band=max(10, round(5 * fps)), fps=fps
+            port,
+            original,
+            indices,
+            offsets[name],
+            band=max(10, round(5 * fps)),
+            fps=fps,
+            p_small=p_small,
+            o_small=o_small,
         )
         if len(indices) >= MIN_FRAMES
         else {"mapping": {}, "pacing_ratio": 1.0, "mean_drift_s": 0.0, "mean_cost": 0.0}
@@ -981,6 +1029,33 @@ def compare(
         dtw_info = dtw_by_movie[name]
         aligned_pairs = [(p_idx, o_idx) for p_idx, o_idx, _ in movie["samples"]]
         motion = motion_metrics(port, original, aligned_pairs)
+        per_frame = [s[2] / max(total_blocks, 1) for s in movie["samples"]]
+        burst_win = max(1, min(len(per_frame), round(fps)))
+        burst_frac = 0.0
+        burst_pos = 0
+        running = sum(per_frame[:burst_win])
+        burst_frac = running / burst_win
+        for k in range(burst_win, len(per_frame)):
+            running += per_frame[k] - per_frame[k - burst_win]
+            avg = running / burst_win
+            if avg > burst_frac:
+                burst_frac = avg
+                burst_pos = k - burst_win + 1
+        burst_idx, burst_match, _ = max(
+            movie["samples"][burst_pos : burst_pos + burst_win], key=lambda s: s[2]
+        )
+        burst_image = None
+        if burst_frac >= 0.01 and float(persistent_blocks.mean()) < 0.005:
+            diff_b, _ = closest(port[burst_idx], original[burst_match : burst_match + 1])
+            burst_mask = diff_b > tolerance
+            burst_panel = panel(port[burst_idx], original[burst_match], burst_mask, None)
+            burst_image = f"{stem}-burst.png"
+            write_png(
+                output / burst_image,
+                burst_panel.shape[1],
+                burst_panel.shape[0],
+                rgba(burst_panel),
+            )
         entry = {
             "movie": name,
             "frames": movie["frames"],
@@ -993,6 +1068,9 @@ def compare(
             "persistent_fraction": round(float(persistent_blocks.mean()), 4),
             "persistent_non_text_fraction": round(non_text_blocks / max(total_blocks, 1), 4),
             "persistent_text_fraction": round(text_blocks / max(total_blocks, 1), 4),
+            "burst_diff_fraction": round(float(burst_frac), 4),
+            "burst_port_tick": samples[burst_idx]["tick"],
+            "burst_image": burst_image,
             "representative": {
                 "port_tick": sample["tick"],
                 "port_frame": sample["frame"],
@@ -1017,6 +1095,11 @@ def main(game, argv: list[str]) -> int:
     source.add_argument(
         "--journey",
         help="run this registered journey on the port, then capture the original with that input",
+    )
+    source.add_argument(
+        "--plan",
+        type=Path,
+        help="run a visual/journey plan JSON file on the port, then capture the original with it",
     )
     parser.add_argument(
         "--original",
@@ -1050,8 +1133,8 @@ def main(game, argv: list[str]) -> int:
     parser.add_argument("--start", type=float, default=0, help="seconds of replay to skip")
     parser.add_argument("--timeout", type=float, default=1800)
     args = parser.parse_args(argv)
-    if not (args.replay or args.journey or args.original):
-        parser.error("choose --replay, --journey or --original")
+    if not (args.replay or args.journey or args.plan or args.original):
+        parser.error("choose --replay, --journey, --plan or --original")
     output = (
         args.output or game.work / "compare" / datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
     ).resolve()
@@ -1101,6 +1184,7 @@ def main(game, argv: list[str]) -> int:
         options,
         backend=args.backend,
         windows_version=args.windows_version,
+        plan_path=args.plan,
     )
     return 0
 
@@ -1115,18 +1199,24 @@ def run_one(
     *,
     backend: str = "wine",
     windows_version: str | None = None,
+    plan_path: Path | None = None,
 ) -> dict:
     output.mkdir(parents=True, exist_ok=True)
     commands = None
-    if journey:
+    if journey or plan_path:
         from .journeys import plans, run_script
 
-        plan = next((p for p in plans(game) if p["name"] == journey), None)
-        if plan is None:
-            raise ValueError(f"{game.slug} has no journey {journey}")
+        if plan_path:
+            plan = json.loads(plan_path.read_text(encoding="utf-8"))
+            plan_name = plan.get("name", plan_path.stem)
+        else:
+            plan = next((p for p in plans(game) if p["name"] == journey), None)
+            if plan is None:
+                raise ValueError(f"{game.slug} has no journey {journey}")
+            plan_name = plan["name"]
         run_script(game, plan, output / "journey")
         record = json.loads((output / "journey/replay.json").read_text())
-        replay, commands = journey_replay(f"{game.slug}-{journey}", record)
+        replay, commands = journey_replay(f"{game.slug}-{plan_name}", record)
         replay_path = output / "original-replay.json"
         replay_path.write_text(json.dumps(replay, indent=2) + "\n")
     if original:
@@ -1150,11 +1240,16 @@ def run_one(
         if movie["status"] != "compared":
             print(f"{movie['movie']}: {movie['frames']} frames, {movie['status']}")
             continue
+        burst_note = (
+            f", burst={movie['burst_diff_fraction']:.1%}"
+            if movie.get("burst_diff_fraction", 0.0) >= 0.01
+            else ""
+        )
         print(
             f"{movie['movie']}: {movie['frames']} frames at {movie['offset_s']:+.1f} s, "
             f"pacing={movie['pacing_ratio']:.2f}x, motion={movie['motion']['status']}, "
             f"{movie['persistent_fraction']:.1%} diff "
-            f"(non-text {movie['persistent_non_text_fraction']:.1%}), "
+            f"(non-text {movie['persistent_non_text_fraction']:.1%}{burst_note}), "
             f"{len(movie['regions'])} regions"
         )
         for region in movie["regions"][:8]:

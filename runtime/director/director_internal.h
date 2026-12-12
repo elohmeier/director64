@@ -85,7 +85,8 @@ const lv_handler_t *dg_resolve_script(lv_runtime_t *r, lv_t script,
 void dg_event_channel_changed(dg_runtime_t *d, unsigned i);
 void dg_cursor_set(dg_runtime_t *d, dg_cursor_t *target, lv_t value);
 lv_t dg_cursor_get(dg_runtime_t *d, dg_cursor_t value);
-void dg_apply_spec(dg_sprite_t *s, const dg_spec_t *v, unsigned mask);
+void dg_apply_spec(const dg_runtime_t *d, dg_sprite_t *s, const dg_spec_t *v,
+                   unsigned mask);
 lv_t dg_get(lv_runtime_t *r, const char *name, lv_t owner);
 void dg_set(lv_runtime_t *r, const char *name, lv_t owner, lv_t value);
 bool dg_call(lv_runtime_t *r, const char *name, unsigned argc,

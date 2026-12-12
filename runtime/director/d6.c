@@ -455,7 +455,12 @@ bool d6_call(dg_runtime_t *d, const char *name, unsigned argc, const lv_t *a, lv
   if ((ln == LN_GO) && d->ending_sprites) return true;
   if ((ln == LN_QUIT) && !argc) { d->quit_requested = true; return true; }
   if ((ln == LN_PASS) && !argc) { d->pass_event = true; return true; }
-  if ((ln == LN_DONTPASSEVENT) && !argc) { d->pass_event = false; return true; }
+  if ((ln == LN_DONTPASSEVENT) && !argc) {
+    d->pass_event = false;
+    if (d->mouse_down_dispatch) d->mouse_down_dispatch = false;
+    if (d->mouse_up_dispatch) d->mouse_up_dispatch = false;
+    return true;
+  }
   // mouseH() and mouseV() read like their the-properties (Adventskalender).
   if (((ln == LN_MOUSEH) || (ln == LN_MOUSEV)) && !argc) {
     *out = lv_num(ln == LN_MOUSEH ? d->mouse_x : d->mouse_y);

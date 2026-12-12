@@ -486,10 +486,29 @@ def capture(
             ],
             check=True,
         )
-    subprocess.run(
-        ["limactl", "copy", "-r", f"{source_dir}/.", f"{vm}:{guest_job}/source"],
-        check=True,
+    # Stream extracted source as an uncompressed tar archive to Windows bsdtar
+    # (10-20x faster than file-by-file SFTP copy for multi-thousand-file discs).
+    tar_src = subprocess.Popen(
+        ["tar", "-cf", "-", "-C", str(source_dir), "."],
+        stdout=subprocess.PIPE,
     )
+    tar_dst = subprocess.Popen(
+        ["limactl", "shell", vm, "--", "tar.exe", "-xf", "-", "-C", f"{guest_job}/source"],
+        stdin=tar_src.stdout,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    assert tar_src.stdout is not None
+    tar_src.stdout.close()
+    _, tar_err = tar_dst.communicate(timeout=300)
+    src_rc = tar_src.wait(timeout=30)
+    if tar_dst.returncode != 0 or src_rc != 0:
+        # Fallback to limactl copy if bsdtar fails on unusual paths.
+        subprocess.run(
+            ["limactl", "copy", "-r", f"{source_dir}/.", f"{vm}:{guest_job}/source"],
+            check=True,
+        )
+        (out_dir / "tar-fallback.log").write_bytes(tar_err or b"")
     if layout.get("optical_drive"):
         subprocess.run(
             ["limactl", "copy", str(iso_file), f"{vm}:{guest_job}/original.iso"],

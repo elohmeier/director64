@@ -441,7 +441,7 @@ def capture(args: argparse.Namespace) -> int:
                 argv,
                 stdout=log,
                 stderr=subprocess.STDOUT,
-                timeout=replay["duration_ms"] / 1000 + 180,
+                timeout=replay["duration_ms"] / 1000 + 480,
                 check=False,
             )
     except INTERRUPT_ERRORS:

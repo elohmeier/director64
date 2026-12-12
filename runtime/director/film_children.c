@@ -256,7 +256,9 @@ static bool film_visual_equal(dg_runtime_t *d,const dg_film_layer_t *a,const dg_
     if(!member_size)return false;
   }
 #undef SAME
-  if(dg_sprite_opacity(d,&sx)!=dg_sprite_opacity(d,&sy)||(x->thickness&15)!=(y->thickness&15))return false;
+  unsigned thick_mask =
+      dg_p_modern(&d->profile) ? (15u | DG_FLIP_H | DG_FLIP_V) : 15u;
+  if(dg_sprite_opacity(d,&sx)!=dg_sprite_opacity(d,&sy)||(x->thickness&thick_mask)!=(y->thickness&thick_mask))return false;
   if((x->flags&16)&&x->fore_rgb!=y->fore_rgb)return false;
   if((x->flags&32)&&x->back_rgb!=y->back_rgb)return false;
   return a->channel==b->channel&&a->film_frame==b->film_frame&&

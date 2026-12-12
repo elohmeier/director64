@@ -249,7 +249,10 @@ def find_stage_rect(pid: int, width: int, height: int) -> tuple[int, int, int, i
         if rect[2] == width and rect[3] == height:
             return rect
     if found:
-        return max(found, key=lambda r: r[2] * r[3])
+        rx, ry, rw, rh = max(found, key=lambda r: r[2] * r[3])
+        if rw >= width and rh >= height:
+            return (rx + (rw - width) // 2, ry + (rh - height) // 2, width, height)
+        return (rx, ry, rw, rh)
     return (0, 0, width, height)
 
 
@@ -321,6 +324,23 @@ def detect_audio_input() -> list[str]:
     return ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
 
 
+def install_aliases(root: Path, aliases: dict[str, str]) -> None:
+    """Materialize ISO9660/Joliet long-name aliases on NTFS via hardlinks."""
+    root = root.resolve()
+    for long_name, short_name in sorted(aliases.items()):
+        src = (root / short_name).resolve()
+        dst = (root / long_name).resolve()
+        if not src.is_relative_to(root) or not dst.is_relative_to(root):
+            raise ValueError("disc alias escapes installed source")
+        if not src.is_file() or dst.exists():
+            continue
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.link(src, dst)
+        except OSError:
+            shutil.copy2(src, dst)
+
+
 def run_job(job_dir: Path) -> int:
     """Execute one staged Windows capture job inside interactive Session 1."""
     layout = json.loads((job_dir / "layout.json").read_text(encoding="utf-8"))
@@ -346,6 +366,7 @@ def run_job(job_dir: Path) -> int:
     try:
         source_dir = job_dir / "source"
         shutil.copytree(source_dir, installed)
+        install_aliases(installed, layout.get("aliases", {}))
         if layout.get("compatibility"):
             patches = []
             for p in layout["compatibility"]["patches"]:

@@ -12,8 +12,9 @@
 #include "flash_runtime.h"
 #include "film_render.h"
 
-static inline void apply(dg_sprite_t *s, const dg_spec_t *v, unsigned mask) {
-  dg_apply_spec(s, v, mask);
+static inline void apply(const dg_runtime_t *d, dg_sprite_t *s,
+                         const dg_spec_t *v, unsigned mask) {
+  dg_apply_spec(d, s, v, mask);
 }
 static inline lv_t reference(lv_runtime_t *r, const char *kind, lv_t value, lv_t lib) {
   return dg_reference(r, kind, value, lib);
@@ -827,6 +828,10 @@ void dg_sprite_quad(dg_runtime_t *d, const dg_sprite_t *s, float q[8]) {
     float shear = tanf(s->value.skew * (3.14159265358979323846f / 18000.0f));
     for (unsigned i = 0; i < 4; i++) {
       float xx = x[i] - s->value.x, yy = y[i] - s->value.y;
+      if (s->flip_h)
+        xx = -xx;
+      if (s->flip_v)
+        yy = -yy;
       xx += shear * yy;
       q[2 * i] = s->value.x + cs * xx - sn * yy;
       q[2 * i + 1] = s->value.y + sn * xx + cs * yy;
@@ -863,7 +868,8 @@ bool dg_quad_uv(const float q[8], float x, float y, float *u, float *v) {
 void dg_sprite_bounds(dg_runtime_t *d, const dg_sprite_t *s, int *left,
                       int *top, int *right, int *bottom) {
   if (dg_p_modern(&d->profile) &&
-      (s->value.rotation || s->value.skew || s->custom_quad)) {
+      (s->value.rotation || s->value.skew || s->flip_h || s->flip_v ||
+       s->custom_quad)) {
     float q[8];
     dg_sprite_quad(d, s, q);
     float l = q[0], t = q[1], r = q[0], b = q[1];
@@ -1205,12 +1211,14 @@ static unsigned hit_sprite(dg_runtime_t *d, int x, int y, bool active,
         float q[8];
         dg_sprite_quad(d, s, q);
         float u, v;
-        if (!dg_quad_uv(q, x, y, &u, &v))
+        if (!dg_quad_uv(q, x + 0.5f, y + 0.5f, &u, &v))
           continue;
-        if (s->flip_h)
-          u = 1 - u;
-        if (s->flip_v)
-          v = 1 - v;
+        if (s->custom_quad) {
+          if (s->flip_h)
+            u = 1 - u;
+          if (s->flip_v)
+            v = 1 - v;
+        }
         tx = u * 65536;
         ty = v * 65536;
         if (tx > 65535) tx = 65535;
@@ -1547,7 +1555,8 @@ static void reset_score(dg_runtime_t *d) {
   for (unsigned ch = 6; ch < sizeof(d->score) / sizeof(d->score[0]); ch++)
     d->score[ch].blend = 100;
 }
-void dg_apply_spec(dg_sprite_t *s, const dg_spec_t *v, unsigned mask) {
+void dg_apply_spec(const dg_runtime_t *d, dg_sprite_t *s, const dg_spec_t *v,
+                   unsigned mask) {
   if (mask & DG_MEMBER)
     set_member(s, v->member);
   if (mask & DG_POSITION) {
@@ -1579,8 +1588,15 @@ void dg_apply_spec(dg_sprite_t *s, const dg_spec_t *v, unsigned mask) {
     s->value.fore = v->fore;
   if (mask & DG_BACK)
     s->value.back = v->back;
-  if (mask & DG_THICKNESS)
+  if (mask & DG_THICKNESS) {
     s->value.thickness = v->thickness;
+    if (dg_p_modern(&d->profile)) {
+      if (!(s->auto_mask & DG_AUTO_FLIP_H))
+        s->flip_h = !!(v->thickness & DG_FLIP_H);
+      if (!(s->auto_mask & DG_AUTO_FLIP_V))
+        s->flip_v = !!(v->thickness & DG_FLIP_V);
+    }
+  }
   if (mask & DG_BLEND)
     s->value.blend = v->blend;
   if (mask & DG_TYPE)
@@ -1870,12 +1886,15 @@ static bool seek_now(dg_runtime_t *d, unsigned frame) {
       // D6 releases automatic control when the score writes that property,
       // including dimensions when it writes the cast. Whole-sprite puppets
       // stay.
-      unsigned release = mask | ((mask & DG_MEMBER) ? DG_SIZE : 0);
+      unsigned release = mask | ((mask & DG_MEMBER) ? DG_SIZE : 0) |
+                         ((mask & DG_THICKNESS)
+                              ? (DG_AUTO_FLIP_H | DG_AUTO_FLIP_V)
+                              : 0);
       if (!s->puppet && !span_kept)
         s->auto_mask &= ~release;
       mask &= ~s->auto_mask;
       if (!s->puppet && mask) {
-        apply(s, v, mask);
+        apply(d, s, v, mask);
         if (d10 && (mask & DG_MEMBER))
           set_member(s, d10_swap_member(d, s->value.member));
         if (d5)
@@ -3158,8 +3177,10 @@ bool dg_service(dg_runtime_t *d, unsigned budget) {
           dg_sprite_quad(d, sprite, quad);
           if (rr > l && b > t && dg_quad_uv(quad, d->mouse_x + 0.5f,
                                            d->mouse_y + 0.5f, &u, &v)) {
-            if (sprite->flip_h) u = 1 - u;
-            if (sprite->flip_v) v = 1 - v;
+            if (sprite->custom_quad) {
+              if (sprite->flip_h) u = 1 - u;
+              if (sprite->flip_v) v = 1 - v;
+            }
             int x = (int)(u * (rr - l)), y = (int)(v * (b - t));
             if (x >= rr - l) x = rr - l - 1;
             if (y >= b - t) y = b - t - 1;

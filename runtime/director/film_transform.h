@@ -24,8 +24,8 @@ static inline void dg_film_transform_init(dg_runtime_t *d,
   out->top = member->film_top * scale;
   out->width = member->width * scale;
   out->height = member->height * scale;
-  out->flip_h = sprite->flip_h;
-  out->flip_v = sprite->flip_v;
+  out->flip_h = sprite->custom_quad && sprite->flip_h;
+  out->flip_v = sprite->custom_quad && sprite->flip_v;
 }
 static inline bool dg_film_transform_point(const dg_film_transform_t *stack,
                                            unsigned count, float x, float y,

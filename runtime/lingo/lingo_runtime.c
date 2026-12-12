@@ -2791,11 +2791,14 @@ static lv_flow_t invoke(lv_runtime_t *r, lv_frame_t *f, const char *name,
       (lv_type(args[0]) == LV_SYMBOL || lv_type(args[0]) == LV_STRING)) {
     const char *target = lv_cstr(r, args[0]);
     lv_t receivers = args[1];
-    unsigned count = lv_type(receivers) == LV_LIST ? lv_count(r, receivers) : 1;
+    bool is_list = lv_type(receivers) == LV_LIST;
+    bool is_prop = lv_type(receivers) == LV_PROPLIST;
+    unsigned count = (is_list || is_prop) ? lv_count(r, receivers) : 1;
     lv_flow_t flow = LV_CONTINUE;
     for (unsigned i = count; i >= 1; i--) {
-      lv_t receiver =
-          lv_type(receivers) == LV_LIST ? lv_at(r, receivers, i) : receivers;
+      lv_t receiver = is_list   ? lv_at(r, receivers, i)
+                      : is_prop ? lv_at(r, receivers, i * 2)
+                                : receivers;
       lv_t context = receiver;
       const lv_movie_t *owner = NULL;
       if (lv_type(receiver) != LV_INSTANCE && lv_type(receiver) != LV_SCRIPT) continue;

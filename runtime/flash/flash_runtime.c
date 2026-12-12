@@ -1897,10 +1897,12 @@ void dg_flash_pointer(dg_runtime_t *d, int stage_x, int stage_y, bool down) {
       v = stage_y + 0.5f;
       flash_inverse(matrix, &u, &v);
     }
-    if (sprite->flip_h)
-      u = 1 - u;
-    if (sprite->flip_v)
-      v = 1 - v;
+    if (sprite->custom_quad) {
+      if (sprite->flip_h)
+        u = 1 - u;
+      if (sprite->flip_v)
+        v = 1 - v;
+    }
     float x = u * m->member->width, y = v * m->member->height;
     bool move = x != m->mouse_x || y != m->mouse_y,
          press = down && !m->mouse_down, release = !down && m->mouse_down;

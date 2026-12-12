@@ -275,10 +275,12 @@ bool linked_update(dg_runtime_t *parent, unsigned budget) {
     if (!entry) break;
     float quad[8], u = 0, v = 0;
     dg_sprite_quad(parent, s, quad);
-    bool inside = dg_quad_uv(quad, parent->mouse_x, parent->mouse_y, &u, &v) &&
+    bool inside = dg_quad_uv(quad, parent->mouse_x + 0.5f, parent->mouse_y + 0.5f, &u, &v) &&
                   dg_hit(parent, parent->mouse_x, parent->mouse_y) == i;
-    if (s->flip_h) u = 1 - u;
-    if (s->flip_v) v = 1 - v;
+    if (s->custom_quad) {
+      if (s->flip_h) u = 1 - u;
+      if (s->flip_v) v = 1 - v;
+    }
     inside = inside && dg_linked_uv(m, s, &u, &v);
     int x = inside ? m->linked_left + (int)fminf(m->width - 1, u * m->width) : -32768;
     int y = inside ? m->linked_top + (int)fminf(m->height - 1, v * m->height) : -32768;

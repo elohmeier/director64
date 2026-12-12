@@ -559,8 +559,8 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
           .force_opaque = image->force_opaque,
           .is_ink36 = is_ink36,
           .colorize = d85 && ((fore_px & 0xffffffu) != 0u || (back_px & 0xffffffu) != 0xffffffu),
-          .flip_h = modern && s->flip_h,
-          .flip_v = modern && s->flip_v,
+          .flip_h = modern && s->custom_quad && s->flip_h,
+          .flip_v = modern && s->custom_quad && s->flip_v,
           .has_quad = transformed,
       };
       if (transformed) {
@@ -904,7 +904,7 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
         if (transformed) {
           if (!dg_quad_uv(q, sample_x, sample_y, &u, &v))
             continue;
-          if (modern) {
+          if (modern && s->custom_quad) {
             if (s->flip_h) u = 1 - u;
             if (s->flip_v) v = 1 - v;
           }
@@ -1188,8 +1188,8 @@ static void draw_video(wc_t *c, dg_runtime_t *owner, unsigned sprite, const dg_s
             .dst_l = l, .dst_t = t, .dst_r = r, .dst_b = b,
             .clip_l = cl, .clip_t = ct, .clip_r = cr, .clip_b = cb,
             .opacity = opacity,
-            .flip_h = !axis_aligned && s->flip_h,
-            .flip_v = !axis_aligned && s->flip_v,
+            .flip_h = !axis_aligned && s->custom_quad && s->flip_h,
+            .flip_v = !axis_aligned && s->custom_quad && s->flip_v,
             .has_quad = !axis_aligned,
         };
         if (!axis_aligned)
@@ -1238,8 +1238,8 @@ static void draw_video(wc_t *c, dg_runtime_t *owner, unsigned sprite, const dg_s
           .back_rgb = 0xffffffu,
           .d85 = false,
           .force_opaque = true,
-          .flip_h = !axis_aligned && s->flip_h,
-          .flip_v = !axis_aligned && s->flip_v,
+          .flip_h = !axis_aligned && s->custom_quad && s->flip_h,
+          .flip_v = !axis_aligned && s->custom_quad && s->flip_v,
           .has_quad = !axis_aligned,
       };
       if (!axis_aligned)
@@ -1293,8 +1293,10 @@ static void draw_video(wc_t *c, dg_runtime_t *owner, unsigned sprite, const dg_s
           !dg_film_transform_point(c->film_transform,c->film_transform_count,
                                    px,py,&px,&py)) continue;
       if (!dg_quad_uv(quad,px,py,&u,&v)) continue;
-      if (s->flip_h) u = 1 - u;
-      if (s->flip_v) v = 1 - v;
+      if (dg_p_modern(&owner->profile) && s->custom_quad) {
+        if (s->flip_h) u = 1 - u;
+        if (s->flip_v) v = 1 - v;
+      }
       unsigned sx = (unsigned)(u*w), sy = (unsigned)(v*h);
       if (sx >= w) sx = w-1;
       if (sy >= h) sy = h-1;
@@ -1963,7 +1965,7 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
           if (transformed) {
             float u, v;
             if (!dg_quad_uv(shape_quad, sample_x, sample_y, &u, &v)) continue;
-            if (modern) {
+            if (modern && s->custom_quad) {
               if (s->flip_h) u = 1 - u;
               if (s->flip_v) v = 1 - v;
             }

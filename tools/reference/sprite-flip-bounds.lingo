@@ -1,0 +1,84 @@
+-- Synthetic flipH/flipV + off-center regPoint bounds/quad probe in Director 8.5.
+global out
+out = new(xtra("fileio"))
+out.createFile("C:\sprite-flip-bounds.txt")
+out.openFile("C:\sprite-flip-bounds.txt", 2)
+w = window("director64-probe")
+w.fileName = the applicationPath & "DEBUG\ALLGEMEI\LOGFILE.DXR"
+w.open()
+tell w
+  m = new(#bitmap)
+  img = image(120, 60, 32)
+  img.fill(rect(0, 0, 120, 60), rgb(255, 255, 255))
+  img.fill(rect(0, 0, 10, 10), rgb(255, 0, 0))
+  m.image = img
+  m.regPoint = point(26, 10)
+  puppetSprite 15, TRUE
+  sprite(15).member = m
+  sprite(15).loc = point(200, 100)
+  sprite(15).width = 120
+  sprite(15).height = 60
+  updateStage
+  repeat with fh in [0, 1]
+    repeat with fv in [0, 1]
+      sprite(15).flipH = fh
+      sprite(15).flipV = fv
+      updateStage
+      out.writeString(string(["flip", fh, fv, sprite(15).rect, sprite(15).quad]) & RETURN)
+    end repeat
+  end repeat
+  sprite(15).flipH = 1
+  sprite(15).flipV = 0
+  sprite(15).rotation = 90
+  updateStage
+  out.writeString(string(["flipH_rot90", sprite(15).rect, sprite(15).quad]) & RETURN)
+  sprite(15).rotation = 0
+  sprite(15).skew = 30
+  updateStage
+  out.writeString(string(["flipH_skew30", sprite(15).rect, sprite(15).quad]) & RETURN)
+  sprite(15).skew = 0
+  sprite(15).flipH = 0
+  m.regPoint = point(0, 0)
+  updateStage
+  out.writeString(string(["bmp_reg0_fh0", sprite(15).rect, sprite(15).quad]) & RETURN)
+  sprite(15).flipH = 1
+  updateStage
+  out.writeString(string(["bmp_reg0_fh1", sprite(15).rect, sprite(15).quad]) & RETURN)
+  sprite(15).flipH = 0
+  sprite(15).quad = [point(100, 100), point(200, 100), point(200, 150), point(100, 150)]
+  updateStage
+  out.writeString(string(["cquad_fh0", sprite(15).rect, sprite(15).quad]) & RETURN)
+  sprite(15).flipH = 1
+  updateStage
+  out.writeString(string(["cquad_fh1", sprite(15).rect, sprite(15).quad]) & RETURN)
+  ms = new(#shape)
+  puppetSprite 16, TRUE
+  sprite(16).member = ms
+  sprite(16).loc = point(200, 100)
+  sprite(16).width = 120
+  sprite(16).height = 60
+  updateStage
+  out.writeString(string(["shape_fh0", sprite(16).rect, sprite(16).quad]) & RETURN)
+  sprite(16).flipH = 1
+  updateStage
+  out.writeString(string(["shape_fh1", sprite(16).rect, sprite(16).quad]) & RETURN)
+  sprite(16).flipH = 0
+  sprite(16).rotation = 90
+  updateStage
+  out.writeString(string(["shape_rot90", sprite(16).rect, sprite(16).quad]) & RETURN)
+  mt = new(#text)
+  mt.text = "AB"
+  puppetSprite 17, TRUE
+  sprite(17).member = mt
+  sprite(17).loc = point(200, 100)
+  sprite(17).width = 120
+  sprite(17).height = 60
+  updateStage
+  out.writeString(string(["text_fh0", sprite(17).rect, sprite(17).quad]) & RETURN)
+  sprite(17).flipH = 1
+  updateStage
+  out.writeString(string(["text_fh1", sprite(17).rect, sprite(17).quad]) & RETURN)
+end tell
+w.close()
+w.forget()
+out.closeFile()

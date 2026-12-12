@@ -81,8 +81,9 @@ static inline void cursor_set(dg_runtime_t *d, dg_cursor_t *target, lv_t value) 
 static inline lv_t cursor_get(dg_runtime_t *d, dg_cursor_t value) {
   return dg_cursor_get(d, value);
 }
-static inline void apply(dg_sprite_t *s, const dg_spec_t *v, unsigned mask) {
-  dg_apply_spec(s, v, mask);
+static inline void apply(const dg_runtime_t *d, dg_sprite_t *s,
+                         const dg_spec_t *v, unsigned mask) {
+  dg_apply_spec(d, s, v, mask);
 }
 static inline bool call(lv_runtime_t *r, const char *name, unsigned argc,
                         const lv_t *a, lv_t *out, bool *yield) {
@@ -822,10 +823,12 @@ void dg_set_value(lv_runtime_t *r, const char *name, lv_t owner, lv_t value) {
       }
       if (ln == LN_FLIPH) {
         s->flip_h = lv_truth(r, value);
+        s->auto_mask |= DG_AUTO_FLIP_H;
         return;
       }
       if (ln == LN_FLIPV) {
         s->flip_v = lv_truth(r, value);
+        s->auto_mask |= DG_AUTO_FLIP_V;
         return;
       }
       if (ln == LN_SCRIPTINSTANCELIST) {
@@ -2130,7 +2133,7 @@ bool dg_call_value(lv_runtime_t *r, const char *name, unsigned argc,
       if (!s->puppet) {
         s->auto_mask = 0;
         if (old && index > 0) {
-          apply(s, &d->score[index + 5], DG_ALL);
+          apply(d, s, &d->score[index + 5], DG_ALL);
           if (d10)
             set_member(s, d10_swap_member(d, s->value.member));
         }

@@ -1649,8 +1649,22 @@ bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
     return true;
   }
   if ((ln == LN_PARAM) && argc == 1) { *out = lv_param(r, (unsigned)lv_integer(r, a[0])); return true; }
-  // The rest of the sprite's behaviors skip the current event.
-  if ((ln == LN_STOPEVENT) && !argc) { d->behavior_channel = d->behavior_cursor = 0; return true; }
+  // The rest of the sprite's behaviors (or a primary event script's pending
+  // sprite dispatch) skip the current event.
+  if ((ln == LN_STOPEVENT) && !argc) {
+    d->behavior_channel = d->behavior_cursor = 0;
+    if (d->mouse_down_dispatch) {
+      d->mouse_down_dispatch = false;
+      if (dg_p_d85(&d->profile)) {
+        d->await_release = d->mouse_down;
+        d->mouse_down = false;
+        d->mouse_released = d->mouse_up_dispatch = false;
+      }
+    }
+    if (d->mouse_up_dispatch)
+      d->mouse_up_dispatch = false;
+    return true;
+  }
   // An Xtra's serial-number registration (PrintOMatic's register).
   if (ln == LN_REGISTER) { *out = lv_num(0); return true; }
   if ((ln == LN_GETOSDIRECTORY) && !argc) { *out = lv_text(r, "C:\\WINDOWS", false); return true; }

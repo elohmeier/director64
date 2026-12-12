@@ -68,6 +68,9 @@
 // Set in seek_now's change masks for every channel a delta wrote, whatever
 // the delta's own mask says, so the frame pass can skip the rest.
 #define DG_TOUCHED 0x4000u
+// Per-sprite auto_mask bits for script flipH/flipV overrides (above 16-bit score delta masks).
+#define DG_AUTO_FLIP_H 0x10000u
+#define DG_AUTO_FLIP_V 0x20000u
 #define DG_BEHAVIOR_ROOT (DG_FIELD_COLOR_ROOT + DG_FIELDS)
 // Sixteen authored timeout objects; each slot roots its callback target.
 // The slot after the sprite behavior roots holds the actorList.
@@ -95,6 +98,9 @@ _Static_assert(DG_BEHAVIOR_ROOT + DG_SPRITES < LV_ROOTS,
 _Static_assert(DG_BEHAVIOR_ROOT + DG_SPRITES < DG_TEXT_PROBE_ROOT,
                "text measurement root must not overlap behavior roots");
 #define DG_HAS_BLEND 16u
+// Director 7+ score channel byte 22 high flags (preserved in dg_spec_t.thickness).
+#define DG_FLIP_H 32u
+#define DG_FLIP_V 64u
 
 typedef struct {
   const char *font_name;

@@ -192,9 +192,11 @@ int main(void) {
   tick(39,41,false);
   lv_set(&values,NULL,"rotation",lv_make(LV_SPRITE,1),lv_num(90));
   lv_set(&values,NULL,"fliph",lv_make(LV_SPRITE,1),lv_num(1));
-  tick(39,41,true);
+  // Director 8.5 flips around the registration point (loc=(40,40), reg=(0,0))
+  // before rotation, so the 8x8 rect moves from [32,40,40,48] to [32,32,40,40].
+  tick(39,33,true);
   assert(first->mouse_down && first->mouse_x==13 && first->mouse_y==20);
-  tick(39,41,false);
+  tick(39,33,false);
   // Keys route to the selected child; release stays with its original target
   // if another child is selected while the key remains held.
   dg_key(&host,0,'a',true);tick(0,0,false);
