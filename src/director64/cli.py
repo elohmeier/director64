@@ -63,6 +63,8 @@ def _windows_vm_cli(argv: list[str]) -> int:
     p_status.add_argument("--vm", default=windows_runner.DEFAULT_VM_NAME)
     p_check = sub.add_parser("check", help="verify guest Session 1 runner, Python, FFmpeg, audio")
     p_check.add_argument("--vm", default=windows_runner.DEFAULT_VM_NAME)
+    p_boot = sub.add_parser("bootstrap", help="install Python, FFmpeg, and Session 1 guest runner")
+    p_boot.add_argument("--vm", default=windows_runner.DEFAULT_VM_NAME)
     p_render = sub.add_parser("render-config", help="render lima.yaml from lima.yaml.tmpl")
     p_render.add_argument("--iso", type=Path, required=True, help="path to Windows x64 ISO")
     p_render.add_argument("--cpus", type=int, default=6)
@@ -81,6 +83,10 @@ def _windows_vm_cli(argv: list[str]) -> int:
         return 0
     if args.action == "check":
         info = windows_runner.vm_check(args.vm)
+        print(json.dumps(info, indent=2))
+        return 0 if info.get("ready") else 1
+    if args.action == "bootstrap":
+        info = windows_runner.vm_bootstrap(args.vm)
         print(json.dumps(info, indent=2))
         return 0 if info.get("ready") else 1
     if args.action == "render-config":

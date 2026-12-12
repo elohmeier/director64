@@ -161,9 +161,18 @@ def replay_commands(replay: dict) -> list[str]:
 def journey_replay(name: str, record: dict) -> tuple[dict, list[str]]:
     """A port journey's recorded probe commands and the same input as a timed
     original-projector replay. Text entry, which the TV's dialog delivers to
-    the field at once, becomes letters typed just before that moment."""
+    the field at once, becomes letters typed just before that moment.
+
+    Multi-launch journeys containing `reboot` are truncated to the first
+    launch prefix because a single original-projector capture cannot restart
+    the process mid-recording.
+    """
     actions, x, y, down, tick = [], None, None, 0, 0
+    kept_commands: list[str] = []
     for command in record["commands"]:
+        if command.split(" ", 1)[0] == "reboot":
+            break
+        kept_commands.append(command)
         step = STEP.match(command)
         if step:
             ticks, nx, ny, ndown = (int(v) for v in step.groups())
@@ -200,11 +209,15 @@ def journey_replay(name: str, record: dict) -> tuple[dict, list[str]]:
         else:
             raise ValueError(f"journey command has no original equivalent: {command}")
     states = record["states"]
+    max_at_ms = round(tick * 1000 / 60)
     for checkpoint in record["checkpoints"]:
         at = round(states[checkpoint["state"]]["tick"] * 1000 / 60)
-        actions.append({"at_ms": at, "type": "checkpoint", "id": checkpoint["label"]})
+        if at <= max_at_ms:
+            actions.append({"at_ms": at, "type": "checkpoint", "id": checkpoint["label"]})
+    if not any(a["type"] == "checkpoint" for a in actions):
+        actions.append({"at_ms": max_at_ms, "type": "checkpoint", "id": "end"})
     actions.sort(key=lambda a: a["at_ms"])
-    duration = round(tick * 1000 / 60) + 1000
+    duration = max_at_ms + 1000
     if duration > 600_000:
         raise ValueError("the journey exceeds the original runner's ten-minute limit")
     replay = {
@@ -214,7 +227,7 @@ def journey_replay(name: str, record: dict) -> tuple[dict, list[str]]:
         "duration_ms": duration,
         "actions": actions,
     }
-    return replay, [*record["commands"], f"step 60 {x or 0} {y or 0} 0"]
+    return replay, [*kept_commands, f"step 60 {x or 0} {y or 0} 0"]
 
 
 def port_frames(game, commands: list[str], duration_ms: int, fps: float, scratch: Path,

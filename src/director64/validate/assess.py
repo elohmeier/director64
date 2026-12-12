@@ -226,6 +226,7 @@ def render_scorecard_html(scorecard: dict) -> str:
 
 def main(game: GameSpec | None, argv: list[str]) -> int:
     from .compare import run_one
+    from .fuzz import ProbeFailure
     from .journeys import plans
     from .oracle import DEFAULT_ORACLES, evaluate_oracle
     from .windows_runner import vm_status
@@ -343,7 +344,7 @@ def main(game: GameSpec | None, argv: list[str]) -> int:
                         "report": str(run_dir / "report.json"),
                         "triage": triage,
                     })
-                except (OSError, ValueError, subprocess.CalledProcessError) as error:
+                except (OSError, ValueError, subprocess.CalledProcessError, ProbeFailure) as error:
                     journey_results.append({
                         "game": g.slug,
                         "journey": plan["name"],

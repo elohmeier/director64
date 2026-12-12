@@ -37,9 +37,10 @@ video:
   display: vnc
 
 audio:
-  # Null-backed virtual audio device so WASAPI loopback captures lossless game
-  # PCM audio headlessly without requiring host speakers.
-  device: "qemu"
+  # Null-backed virtual Intel HDA device so Windows sees a real audio endpoint
+  # and WASAPI loopback captures lossless game PCM headlessly without speakers.
+  device: "none"
+  interface: "hda"
 
 provision:
 - mode: dependency
@@ -158,9 +159,10 @@ provision:
     # this daemon executes captures inside console Session 1 and listens on 127.0.0.1:18640.
     $launcher = Join-Path $dir 'start-runner.ps1'
     Set-Content -Path $launcher -Encoding ascii -Value @"
+    `$env:Path = 'C:\Director64\python;C:\Director64\bin;' + `$env:Path
     `$py = (Get-Command python -ErrorAction SilentlyContinue).Source
     if (`$py -and (Test-Path '$dir\guest_runner.py')) {
-        Start-Process -FilePath `$py -ArgumentList "'$dir\guest_runner.py' --serve --port 18640" -WindowStyle Hidden
+        Start-Process -FilePath `$py -ArgumentList '$dir\guest_runner.py','--serve','--port','18640' -WindowStyle Hidden
     }
     "@
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' `

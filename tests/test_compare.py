@@ -230,3 +230,16 @@ def test_journey_replay_supports_pad_and_special_keys():
     assert keys == ["Return", "1"]
     cmds = replay_commands(replay)
     assert "key 36 13 1" in cmds and "key 18 49 1" in cmds
+
+
+def test_journey_replay_truncates_multi_launch_reboot_cleanly():
+    from director64.validate.compare import journey_replay
+
+    record = {
+        "commands": ["step 60 10 20 0", "reboot", "step 60 30 40 0"],
+        "states": [{"tick": 0}, {"tick": 60}, {"tick": 60}, {"tick": 120}],
+        "checkpoints": [{"label": "first", "state": 1}, {"label": "after-reboot", "state": 3}],
+    }
+    replay, cmds = journey_replay("multi-launch", record)
+    assert [c for c in cmds if c.startswith("reboot")] == []
+    assert [a["id"] for a in replay["actions"] if a["type"] == "checkpoint"] == ["first"]

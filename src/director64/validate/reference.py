@@ -262,8 +262,11 @@ def compare_experiment(game, name: str, output: Path) -> int:
         raise ValueError("ink-precision comparison currently qualifies Director 8.5 only")
     capture = json.loads((output / "capture.json").read_text())
     modules = capture.get("loaded_modules", {})
-    engines = {Path(p).name.lower(): info for p, info in modules.items()
-               if Path(p).name.lower() in {"dirapi.dll", "iml32.dll"}}
+    engines = {
+        p.replace("\\", "/").split("/")[-1].lower(): info
+        for p, info in modules.items()
+        if p.replace("\\", "/").split("/")[-1].lower() in {"dirapi.dll", "iml32.dll"}
+    }
     if (set(engines) != {"dirapi.dll", "iml32.dll"} or not capture.get("experiment_complete")
             or not all(any(v.startswith("8.5") for v in info.get("file_versions", []))
                        and re.fullmatch(r"[a-f0-9]{64}", info.get("sha256", ""))

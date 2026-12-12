@@ -37,6 +37,13 @@ from .reference_runner import (
 DEFAULT_VM_NAME = "director64-windows"
 DEFAULT_SNAPSHOT = "clean-ready"
 GUEST_RUNNER_PORT = 18640
+DEFAULT_PYTHON_EMBED_URL = (
+    "https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip"
+)
+DEFAULT_FFMPEG_ZIP_URL = (
+    "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/"
+    "ffmpeg-master-latest-win64-gpl.zip"
+)
 
 
 def render_lima_config(
@@ -113,6 +120,10 @@ def restore_warm_snapshot(vm_name: str, snapshot: str = DEFAULT_SNAPSHOT) -> dic
     output = str(reply.get("return", "")).strip()
     if output:
         return {"restored": False, "reason": output}
+    # Restoring VM RAM invalidates existing TCP/SSH connections; drop Lima's
+    # ControlMaster mux socket so the next `limactl shell`/`copy` reconnects cleanly.
+    ssh_sock = Path.home() / ".lima" / vm_name / "ssh.sock"
+    ssh_sock.unlink(missing_ok=True)
     return {"restored": True, "snapshot": snapshot}
 
 
@@ -164,6 +175,7 @@ def vm_check(vm_name: str = DEFAULT_VM_NAME) -> dict:
         return {**base, "ready": False}
     probe = _lima_powershell(
         vm_name,
+        "$env:Path = 'C:\\Director64\\python;C:\\Director64\\bin;' + $env:Path; "
         f"$health = $null; try {{ $health = Invoke-RestMethod -Uri "
         f"'http://127.0.0.1:{GUEST_RUNNER_PORT}/health' -TimeoutSec 3 }} catch {{}}; "
         "$os = Get-CimInstance Win32_OperatingSystem; "
@@ -186,6 +198,106 @@ def vm_check(vm_name: str = DEFAULT_VM_NAME) -> dict:
         and guest["runner_health"].get("ok")
     )
     return {**base, "ready": ready, "guest": guest}
+
+
+def vm_bootstrap(
+    vm_name: str = DEFAULT_VM_NAME,
+    *,
+    python_url: str = DEFAULT_PYTHON_EMBED_URL,
+    ffmpeg_url: str = DEFAULT_FFMPEG_ZIP_URL,
+    root: Path | None = None,
+) -> dict:
+    """Install stdlib Python + FFmpeg + Session 1 guest runner inside the Windows VM."""
+    root = root or repository()
+    base = vm_status(vm_name)
+    if not base.get("available"):
+        raise ValueError(f"Lima Windows VM {vm_name!r} is not running")
+    guest_script = root / "tools/reference/windows-vm/guest_runner.py"
+    if not guest_script.is_file():
+        raise ValueError(f"missing guest runner script: {guest_script}")
+
+    prep = _lima_powershell(
+        vm_name,
+        "New-Item -Path 'C:\\Director64\\bin','C:\\Director64\\python','C:\\Director64\\jobs' "
+        "-ItemType Directory -Force | Out-Null",
+        timeout=60.0,
+    )
+    if prep.returncode != 0:
+        raise RuntimeError(f"failed creating C:\\Director64 dirs: {prep.stderr}")
+
+    subprocess.run(
+        ["limactl", "copy", str(guest_script), f"{vm_name}:C:/Director64/guest_runner.py"],
+        check=True,
+    )
+
+    install_ps = f"""
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$dir = 'C:\\Director64'
+$pyExe = "$dir\\python\\python.exe"
+if (-not (Test-Path $pyExe)) {{
+    $zip = "$dir\\python-embed.zip"
+    Invoke-WebRequest -Uri '{python_url}' -OutFile $zip
+    Expand-Archive -Path $zip -DestinationPath "$dir\\python" -Force
+    Remove-Item $zip -Force
+}}
+$ffExe = "$dir\\bin\\ffmpeg.exe"
+if (-not (Test-Path $ffExe)) {{
+    $zip = "$dir\\ffmpeg.zip"
+    $tmp = "$dir\\ffmpeg-tmp"
+    Invoke-WebRequest -Uri '{ffmpeg_url}' -OutFile $zip
+    Expand-Archive -Path $zip -DestinationPath $tmp -Force
+    Get-ChildItem -Path $tmp -Recurse -Include ffmpeg.exe,ffprobe.exe |
+        ForEach-Object {{ Copy-Item $_.FullName -Destination "$dir\\bin\\" -Force }}
+    Remove-Item $zip,$tmp -Recurse -Force
+}}
+$machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+foreach ($entry in @("$dir\\python", "$dir\\bin")) {{
+    if ($machinePath -notlike "*$entry*") {{
+        $machinePath = "$entry;$machinePath"
+    }}
+}}
+[Environment]::SetEnvironmentVariable('Path', $machinePath, 'Machine')
+
+# Stop any prior guest_runner.py process before restarting in interactive Session 1.
+Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
+    Where-Object {{ $_.CommandLine -like '*guest_runner.py*' }} |
+    ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}
+
+$launcher = "$dir\\start-runner.ps1"
+Set-Content -Path $launcher -Encoding ascii -Value @"
+`$env:Path = 'C:\\Director64\\python;C:\\Director64\\bin;' + `$env:Path
+`$py = 'C:\\Director64\\python\\python.exe'
+`$al = @('C:\\Director64\\guest_runner.py', '--serve', '--port', '{GUEST_RUNNER_PORT}')
+Start-Process -FilePath `$py -ArgumentList `$al -WindowStyle Hidden
+"@
+
+$user = "$env:COMPUTERNAME\\$env:USERNAME"
+$taskArg = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$launcher`""
+$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $taskArg
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+$principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
+Register-ScheduledTask -TaskName 'GuestRunner' -TaskPath '\\Director64VM\\' `
+    -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
+Start-ScheduledTask -TaskName 'GuestRunner' -TaskPath '\\Director64VM\\'
+
+$ok = $false
+for ($i = 0; $i -lt 30; $i++) {{
+    Start-Sleep -Milliseconds 500
+    try {{
+        $h = Invoke-RestMethod -Uri 'http://127.0.0.1:{GUEST_RUNNER_PORT}/health' -TimeoutSec 2
+        if ($h.ok) {{ $ok = $true; break }}
+    }} catch {{}}
+}}
+if (-not $ok) {{ throw 'GuestRunner did not respond on 127.0.0.1:{GUEST_RUNNER_PORT}/health' }}
+Write-Output 'BOOTSTRAP_OK'
+"""
+    res = _lima_powershell(vm_name, install_ps, timeout=600.0)
+    if res.returncode != 0 or "BOOTSTRAP_OK" not in res.stdout:
+        raise RuntimeError(
+            f"Windows VM bootstrap failed (rc={res.returncode}):\n{res.stdout}\n{res.stderr}"
+        )
+    return vm_check(vm_name)
 
 
 def _lima_powershell(

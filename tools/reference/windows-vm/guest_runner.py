@@ -20,7 +20,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import struct
 import subprocess
 import sys
@@ -421,7 +420,6 @@ def run_job(job_dir: Path) -> int:
         recorder = subprocess.Popen(
             [
                 "ffmpeg",
-                "-nostdin",
                 "-hide_banner",
                 "-loglevel",
                 "warning",
@@ -456,6 +454,7 @@ def run_job(job_dir: Path) -> int:
                 "2",
                 str(job_dir / "original.mkv"),
             ],
+            stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
         )
@@ -522,11 +521,18 @@ def run_job(job_dir: Path) -> int:
             **query_loaded_modules(proc.pid),
         }
         if recorder.poll() is None:
-            recorder.send_signal(signal.CTRL_C_EVENT if sys.platform == "win32" else signal.SIGINT)
             try:
+                if recorder.stdin:
+                    recorder.stdin.write(b"q\n")
+                    recorder.stdin.flush()
+                    recorder.stdin.close()
                 recorder.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                recorder.kill()
+            except (OSError, subprocess.TimeoutExpired):
+                recorder.terminate()
+                try:
+                    recorder.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    recorder.kill()
 
         subprocess.run(
             [
