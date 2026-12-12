@@ -147,7 +147,7 @@ def pe32_gui_launcher(path: Path) -> bool:
 def layout_for(game, source: Path, *, iso: Path | None = None,
                windows_version: str = "win95", inventory: dict | None = None,
                unmodified: bool = False) -> dict:
-    from .web import native_stage
+    from .runtime_build import native_stage
 
     stage = [800, 600] if native_stage(game) else [640, 480]
     if game.slug == "findus-workshop":

@@ -433,13 +433,13 @@ def repair_game(tmp_path):
 def fake_conversion(monkeypatch):
     """convert.convert around a converter that writes the selected image's
     name into every output, counting its runs; no host tools run."""
-    from director64 import web
+    from director64 import runtime_build
 
     runs, during = [], []
     monkeypatch.setattr(convert, "converter_revision", lambda root: "converter")
     monkeypatch.setattr(convert, "profile_sha256", lambda game: json.dumps(profile))
-    monkeypatch.setattr(web, "abi_digest", lambda root: b"abi")
-    monkeypatch.setattr(web, "validate_package", lambda *args: None)
+    monkeypatch.setattr(runtime_build, "abi_digest", lambda root: b"abi")
+    monkeypatch.setattr(runtime_build, "validate_package", lambda *args: None)
     profile = {"policy": {}}
 
     class Converter:
@@ -464,7 +464,7 @@ def fake_conversion(monkeypatch):
 
 
 def test_a_conversion_is_reused_until_its_inputs_or_outputs_change(tmp_path, fake_conversion):
-    from director64 import web
+    from director64 import runtime_build
 
     runs, profile, _ = fake_conversion
     game, _, _ = repair_game(tmp_path)
@@ -485,7 +485,7 @@ def test_a_conversion_is_reused_until_its_inputs_or_outputs_change(tmp_path, fak
     def rejected(*args):
         raise ValueError("runtime rejected converted package")
 
-    web.validate_package = rejected
+    runtime_build.validate_package = rejected
     with pytest.raises(ValueError, match="runtime rejected"):
         convert.convert(game, out)
 

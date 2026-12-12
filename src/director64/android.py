@@ -24,7 +24,7 @@ import zipfile
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from . import web
+from . import runtime_build
 from .android_packs import stage_packs
 from .build_lock import conversion
 from .convert import convert, source_digest
@@ -98,20 +98,16 @@ def launcher_title(game: GameSpec) -> str:
 
 
 def makefile(game: GameSpec, output: Path, abis: list[str], *, validation: bool = False) -> Path:
-    """The game's runtime as make rules: the browser runtime's sources
-    (without its Emscripten glue) and flags, with the Android host."""
+    """The game's runtime as make rules: the shared C engine sources and flags
+    (runtime_build.py), with the Android host."""
     root = game.root
     gen = output / "gen"
     gen.mkdir(parents=True, exist_ok=True)
-    header = web.profile_header(game)
+    header = runtime_build.profile_header(game)
     if not (gen / "game_profile.h").is_file() or (gen / "game_profile.h").read_text() != header:
         (gen / "game_profile.h").write_text(header)
-    command = web.compile_command(game, output)
-    arguments = command[1 : command.index("--js-library")]
-    sources = [a for a in arguments if a.endswith(".c") and a != "platforms/web/web_main.c"] + list(
-        HOST_SOURCES
-    )
-    flags = [a for a in arguments if not a.endswith(".c")] + [
+    sources = runtime_build.runtime_sources(game) + list(HOST_SOURCES)
+    flags = runtime_build.runtime_flags(game, output) + [
         "-Iplatforms/android/jni",
         f"-DWEB_IMAGE_BUDGET={IMAGE_BUDGET}u",
         "-fPIC",
@@ -173,7 +169,7 @@ def artwork(game: GameSpec, res: Path) -> None:
     magick = shutil.which("magick")
     if not magick:
         return
-    font = str(game.root / web.FONT)
+    font = str(game.root / runtime_build.FONT)
     title = [
         "(",
         "-size",
@@ -328,20 +324,20 @@ def apk_input_digest(game: GameSpec, abis: list[str], *, validation: bool = Fals
     paths.update(root / name for name in (
         "src/director64/android.py", "src/director64/android_packs.py",
         "src/director64/project.py",
-        "src/director64/web.py", str(web.FONT),
+        "src/director64/runtime_build.py", str(runtime_build.FONT),
         "tools/director/validate-package.c",
     ))
     digest = hashlib.sha256(json.dumps({
         "source": game.source["sha256"], "abis": abis,
         **game.image_identity,
-        "profile": web.profile_entry(game),
+        "profile": runtime_build.profile_entry(game),
         "launcher_title": launcher_title(game),
         "converter": source_digest(root),
         "validation": validation,
     }, sort_keys=True).encode())
     for path in sorted(paths):
         digest.update(path.relative_to(root).as_posix().encode() + b"\0")
-        digest.update(bytes.fromhex(web.sha256(path)))
+        digest.update(bytes.fromhex(runtime_build.sha256(path)))
     return digest.hexdigest()
 
 
@@ -358,7 +354,7 @@ def verify_apk(game: GameSpec, *, validation: bool = False) -> Path:
                     for key, value in game.image_identity.items())
             and receipt["inputs"] == inputs
             and bool(receipt.get("validation", False)) == validation
-            and receipt["apk_sha256"] == web.sha256(path)
+            and receipt["apk_sha256"] == runtime_build.sha256(path)
         )
     except (OSError, KeyError, ValueError, TypeError):
         valid = False
@@ -412,15 +408,17 @@ def _build(game: GameSpec, jobs: int, abis: list[str], reconvert: bool,
         )
         + "\n"
     )
-    shutil.copyfile(root / web.FONT, assets / "monogram.ttf")
+    shutil.copyfile(root / runtime_build.FONT, assets / "monogram.ttf")
     (assets / "NOTICES.txt").write_text(
-        web.notices(root, "Director64 Android TV player\n============================\n\n")
+        runtime_build.notices(
+            root, "Director64 Android TV player\n============================\n\n"
+        )
     )
     res = work / "res"
     if res.exists():
         shutil.rmtree(res)
     artwork(game, res)
-    revision = web.git_revision(root)
+    revision = runtime_build.git_revision(root)
     version = revision["commit"][:12] + ("-dirty" if revision["dirty"] else "")
     manifest = ((root / "platforms/android/AndroidManifest.xml")
         .read_text()
@@ -488,7 +486,7 @@ rm -f {w}/out/aligned.apk {out}.idsig
     receipt = {
         "source_sha256": game.source["sha256"], "abis": abis, "inputs": identity,
         **game.image_identity,
-        "apk_sha256": web.sha256(apk), "bytes": apk.stat().st_size,
+        "apk_sha256": runtime_build.sha256(apk), "bytes": apk.stat().st_size,
         "asset_packs": packed,
         "validation": validation, "package": package,
         "conversion": json.loads((data / "manifest.json").read_text()),

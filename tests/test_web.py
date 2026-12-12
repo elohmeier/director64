@@ -128,8 +128,6 @@ def test_runtime_receipt_detects_header_changes_during_compile(tmp_path, monkeyp
 
 
 def test_web_build_holds_conversion_lock_until_shared_assets_are_consumed(tmp_path, monkeypatch):
-    from director64 import android
-
     game = replace(GameSpec.load("findus-birthday"), root=tmp_path)
     observed = []
 
@@ -151,7 +149,7 @@ def test_web_build_holds_conversion_lock_until_shared_assets_are_consumed(tmp_pa
         held("asset-copy")
         return game.dist / "web"
 
-    monkeypatch.setattr(android, "convert", convert)
+    monkeypatch.setattr(web, "convert", convert)
     monkeypatch.setattr(web, "container_engine", lambda: "unused")
     monkeypatch.setattr(web, "build_runtime", runtime)
     monkeypatch.setattr(web, "build_site", site)

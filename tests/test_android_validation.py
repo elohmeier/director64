@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from director64 import android
+from director64 import android, runtime_build
 from director64 import android_validation as validation
 from director64.project import GameSpec
 from director64.visual import assess_capture, write_png
@@ -22,7 +22,7 @@ def test_validation_apk_identity_and_receipt_are_separate(tmp_path, monkeypatch)
     isolated.write_bytes(b"test APK")
     monkeypatch.setattr(android, "apk_input_digest", lambda *args, **kwargs: "inputs")
     receipt = {"source_sha256": "disc", "abis": ["x86_64"], "inputs": "inputs",
-               "apk_sha256": android.web.sha256(isolated)}
+               "apk_sha256": runtime_build.sha256(isolated)}
     stamp = android.apk_receipt_path(game, validation=True)
     stamp.write_text(json.dumps(receipt))
     with pytest.raises(ValueError, match="stale"):

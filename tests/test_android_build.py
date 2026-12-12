@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from director64 import android, web
+from director64 import android, runtime_build
 from director64.project import GameSpec
 
 
@@ -42,7 +42,7 @@ def test_apk_install_requires_current_source_and_untampered_build_receipt(tmp_pa
         "source_sha256": "disc",
         "abis": ["armeabi-v7a"],
         "inputs": "current",
-        "apk_sha256": web.sha256(path),
+        "apk_sha256": runtime_build.sha256(path),
     }
     stamp = android.apk_receipt_path(game)
     stamp.write_text(json.dumps(receipt))
@@ -84,12 +84,13 @@ def test_apk_receipt_tracks_selected_image_without_changing_edition(tmp_path, mo
     for name in (
         "src/director64/android.py", "src/director64/android_packs.py",
         "src/director64/project.py",
-        "src/director64/web.py", web.FONT, "tools/director/validate-package.c",
+        "src/director64/runtime_build.py", runtime_build.FONT,
+        "tools/director/validate-package.c",
     ):
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("fixture")
-    monkeypatch.setattr(web, "profile_entry", lambda game: {"source": game.source})
+    monkeypatch.setattr(runtime_build, "profile_entry", lambda game: {"source": game.source})
     monkeypatch.setattr(android, "source_digest", lambda root: "converter")
     game.dist.mkdir(parents=True)
     apk = android.apk_path(game)
@@ -99,7 +100,8 @@ def test_apk_receipt_tracks_selected_image_without_changing_edition(tmp_path, mo
     def receipt():
         value = {
             "source_sha256": edition, "abis": abis,
-            "inputs": android.apk_input_digest(game, abis), "apk_sha256": web.sha256(apk),
+            "inputs": android.apk_input_digest(game, abis),
+            "apk_sha256": runtime_build.sha256(apk),
             "source_image": {key: game.image[key] for key in ("file", "sha256", "bytes")},
         }
         android.apk_receipt_path(game).write_text(json.dumps(value))

@@ -835,7 +835,7 @@ def prepared_policy(game: GameSpec, work: Path, extracted: Path) -> Path:
 
 
 def profile_sha256(game: GameSpec) -> str:
-    from .web import profile_entry
+    from .runtime_build import profile_entry
 
     return hashlib.sha256(json.dumps(profile_entry(game), sort_keys=True).encode()).hexdigest()
 
@@ -845,7 +845,7 @@ def convert(game: GameSpec, out: Path | None = None, force: bool = False) -> Pat
     build/<slug>/<source>/converted/), unless a complete conversion by the same
     converter and runtime ABI is there already."""
     from .iso import file_sha256
-    from .web import abi_digest, validate_package
+    from .runtime_build import abi_digest, validate_package
 
     out = out or game.work / "converted"
     media = game.media

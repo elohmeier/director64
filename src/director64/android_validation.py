@@ -19,7 +19,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import android, android_pacing, journeys, web
+from . import android, android_pacing, journeys, runtime_build
 from .project import GameSpec
 
 
@@ -194,7 +194,7 @@ class Session:
         self.game, self.adb, self.output = game, adb, output
         self.package = android.package_name(game, validation=True)
         self.component = self.package + "/org.director64.tv.GameActivity"
-        self.stage = (800, 600) if web.native_stage(game) else (640, 480)
+        self.stage = (800, 600) if runtime_build.native_stage(game) else (640, 480)
         self.surface: list[int] | None = None
         self.down = False
         self.last_point: tuple[int, int] | None = None
@@ -360,7 +360,7 @@ class Session:
         if png_size(stage.read_bytes()) != self.stage:
             raise ValueError("captured Android stage has incorrect dimensions")
         item = {"label": label, "android": observation, "observation": {}, "screen": full.name,
-                "stage": stage.name, "sha256": web.sha256(stage),
+                "stage": stage.name, "sha256": runtime_build.sha256(stage),
                 "scope": ("system-ui" if observation.get("paused")
                           or not observation.get("has_surface", True) else "stage-viewport"),
                 "frames": [{"png": stage.name, "state": observation["state"]}]}
@@ -483,14 +483,14 @@ def run(game: GameSpec, plan: dict, adb: Adb, output: Path, *, install: bool = T
               "clock": "host-monotonic; real-time Android worker",
               "plan": plan, "plan_sha256": hashlib.sha256(
                   json.dumps(plan, sort_keys=True).encode()).hexdigest(),
-              "runner_sha256": web.sha256(Path(__file__)), "checkpoints": []}
+              "runner_sha256": runtime_build.sha256(Path(__file__)), "checkpoints": []}
     package = android.package_name(game, validation=True)
     session = None
     started = False
     try:
         validate_plan(plan)
         apk = android.verify_apk(game, validation=True)
-        report["apk_sha256"] = web.sha256(apk)
+        report["apk_sha256"] = runtime_build.sha256(apk)
         report["receipt"] = json.loads(android.apk_receipt_path(game, validation=True).read_text())
         report["device"] = adb.identity()
         adb.deadline = time.monotonic() + timeout

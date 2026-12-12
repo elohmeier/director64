@@ -49,7 +49,7 @@ FEATURES = {
 
 
 def game_features(game) -> dict:
-    from .web import native_stage
+    from .runtime_build import native_stage
 
     port = game.data["port"]
     return FEATURES | {
