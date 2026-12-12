@@ -1,5 +1,5 @@
 // The converter's image packer (src/director64/convert.py): a stored image as
-// lossless WebP in a "D64W" container (platforms/web/webp_image.h), kept only
+// lossless WebP in a "D64W" container (runtime/compositor/webp_image.h), kept only
 // when the runtime's decoder gives back exactly the stored bytes.
 //   d64-webp pack METHOD QUALITY   then "IN<TAB>OUT" lines on stdin: writes
 //                                  OUT for each image that packs, no OUT for

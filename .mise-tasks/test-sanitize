@@ -9,13 +9,13 @@ export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"
 flags=(-std=c17 -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined
        -Wall -Wextra -Werror -pedantic
        -Iruntime/director -Iruntime/lingo -Iruntime/interaction -Iruntime/storage
-       -Iruntime/package -Iplatforms/web)
+       -Iruntime/package -Iruntime/compositor -Iruntime/session)
 profile=(-DDIRECTOR64_NATIVE_STAGE=1 -DDIRECTOR64_DIRECTOR_VERSION=10
          -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1)
 core_objs=()
 for src in runtime/lingo/lingo_runtime.c runtime/director/director.c \
            runtime/director/shape.c runtime/interaction/input.c \
-           runtime/package/package.c platforms/web/compositor.c; do
+           runtime/package/package.c runtime/compositor/compositor.c; do
     obj="build/sanitize/$(basename "$src" .c).o"
     "$cc" "${flags[@]}" -c "$src" -o "$obj"
     core_objs+=("$obj")

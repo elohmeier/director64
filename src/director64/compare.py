@@ -69,7 +69,7 @@ def original_frames(capture: Path, fps: float, width: int, height: int,
 
 
 STEP = re.compile(r"step (\d+) (-?\d+) (-?\d+) ([01])\Z")
-# Macintosh virtual key codes of typed letters (platforms/web/keyboard.inc).
+# Macintosh virtual key codes of typed letters (runtime/session/keyboard.inc).
 LETTERS = (0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13,
            7, 16, 6)
 

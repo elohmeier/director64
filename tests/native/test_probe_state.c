@@ -18,7 +18,7 @@ static void emit(const char *format, ...) {
   output_length+=(size_t)n;
 }
 static void raw_state(void) { emit("{\"movie\":\"SYNTHETIC\",\"nested\":{\"x\":1}}\n"); }
-#include "../../platforms/web/probe_state.inc"
+#include "../../runtime/session/probe_state.inc"
 static const lv_movie_t code={.name="SYNTHETIC"};
 static const dg_cast_t cast={.name="Internal",.file=1,.cast=1};
 static const dg_frame_t frame={0};

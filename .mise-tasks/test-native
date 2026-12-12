@@ -6,7 +6,7 @@ mkdir -p build/tests
 python3 tools/reference/generate_avm1_fixtures.py build/tests/avm1_original.h
 cc="${CC:-cc}"
 cflags=(-std=c17 -Wall -Wextra -Werror -pedantic)
-includes=(-Iruntime/director -Iruntime/lingo -Iruntime/interaction -Iruntime/storage -Iruntime/package -idirafter platforms/web)
+includes=(-Iruntime/director -Iruntime/lingo -Iruntime/interaction -Iruntime/storage -Iruntime/package -Iruntime/compositor -idirafter runtime/session)
 
 # Compile the unified C runtime once into a static archive and link every test against it.
 core_sources=(
@@ -15,7 +15,7 @@ core_sources=(
     runtime/director/shape.c
     runtime/interaction/input.c
     runtime/package/package.c
-    platforms/web/compositor.c
+    runtime/compositor/compositor.c
 )
 core_objs=()
 for src in "${core_sources[@]}"; do
@@ -25,7 +25,7 @@ for src in "${core_sources[@]}"; do
 done
 rm -f build/tests/libdirector64.a
 ar rcs build/tests/libdirector64.a "${core_objs[@]}"
-"$cc" "${cflags[@]}" -fopenmp "${includes[@]}" -c platforms/web/compositor.c -o build/tests/compositor_omp.o
+"$cc" "${cflags[@]}" -fopenmp "${includes[@]}" -c runtime/compositor/compositor.c -o build/tests/compositor_omp.o
 
 compile() {
     local name=$1
@@ -85,7 +85,7 @@ done
 compile xml_optional_alias_d85 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 \
     tests/native/test_xml_optional_alias.c
 compile_standalone audio_release tests/native/test_audio_release.c
-compile_standalone packed_asset tests/native/test_packed_asset.c platforms/web/packed_asset.c -lz
+compile_standalone packed_asset tests/native/test_packed_asset.c runtime/package/packed_asset.c -lz
 compile_standalone stream_path tests/native/test_stream_path.c
 compile_standalone cursor_resource tests/native/test_cursor_resource.c
 compile_standalone json_text tests/native/test_json_text.c

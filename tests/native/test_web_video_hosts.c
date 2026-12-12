@@ -6,7 +6,7 @@
 static dg_runtime_t director;
 static lv_runtime_t values;
 static web_host_t host;
-#include "../../platforms/web/video.inc"
+#include "../../runtime/session/video.inc"
 
 typedef struct {
   unsigned id, serial;

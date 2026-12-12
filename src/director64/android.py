@@ -319,7 +319,7 @@ def apk_input_digest(game: GameSpec, abis: list[str], *, validation: bool = Fals
     root = game.root
     paths = set()
     for directory in (
-        "runtime", "platforms/web", "platforms/android", "docker/android",
+        "runtime", "platforms/android", "docker/android",
         f"games/{game.slug}/runtime", f"games/{game.slug}/probe",
     ):
         paths.update(p for p in (root / directory).rglob("*") if p.is_file())

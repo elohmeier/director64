@@ -12,8 +12,8 @@ Machine-specific settings go in ignored `*.local.toml` files.
 # Repository map and checks
 
 - `compiler/` — Rust converter (`director64-aot`): ISO/ZIP, analysis, media, Lingo compiler, package writer (`ports.rs`).
-- `runtime/` — C engine (`lingo/`, `director/`, `interaction/`, `storage/`, `package/`).
-- `platforms/{android,web}/` — Android TV host (JNI + Java) and standalone web app (Emscripten + JS + Node probe). Note: `platforms/web/compositor.c` and `platforms/web/web_runtime.c` are compiled by both Web and Android.
+- `runtime/` — C engine (`lingo/`, `director/`, `compositor/`, `session/`, `interaction/`, `storage/`, `package/`).
+- `platforms/{android,web}/` — Android TV host (JNI + Java) and standalone web app (Emscripten glue + JS + Node probe).
 - `src/director64/` — Python CLI, conversion driver, platform builds, and validation tools (`uv run --locked director64 ...`).
 - `games/<slug>/` — Per-game `game.toml`, `host/source-policy.json`, journeys, and tests.
 

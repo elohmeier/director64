@@ -1,6 +1,6 @@
 // Exercise the player-facing controller API, including physical-pointer
 // handoff into editable-field entry. No game package or retail assets.
-#include "../../platforms/web/web_runtime.c"
+#include "../../runtime/session/web_runtime.c"
 #include <assert.h>
 static const lv_movie_t input_code = {.name="INPUT.DXR"};
 static const dg_cast_t input_cast = {.name="Internal",.file=1,.cast=1};

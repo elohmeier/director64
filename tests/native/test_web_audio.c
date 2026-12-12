@@ -5,7 +5,7 @@
 static dg_runtime_t director;
 static lv_runtime_t values;
 static web_host_t host;
-#include "../../platforms/web/audio.inc"
+#include "../../runtime/session/audio.inc"
 
 static unsigned starts, pauses, releases;
 static void play(void *ctx, unsigned channel, const char *asset, bool looping,

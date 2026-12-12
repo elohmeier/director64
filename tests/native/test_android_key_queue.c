@@ -8,7 +8,7 @@ static dg_runtime_t director;
 static lv_runtime_t values;
 static bool booted;
 #define EMSCRIPTEN_KEEPALIVE
-#include "../../platforms/web/keyboard.inc"
+#include "../../runtime/session/keyboard.inc"
 static unsigned downs, ups;
 static lv_flow_t keyboard(lv_runtime_t *r, lv_frame_t *f) {
   (void)r;

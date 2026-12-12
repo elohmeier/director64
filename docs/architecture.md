@@ -15,8 +15,10 @@ standalone per-game web app ([web.md](web.md)).
 | `runtime/director/` | Score, sprites, inks, film loops, Flash, shapes, events, sound and video services |
 | `runtime/interaction/` | One logical controller and pointer |
 | `runtime/storage/saves.c` | The game's files and save image, configured by `[player]` |
-| `runtime/package/` | Package loader ([package-format.md](package-format.md)) |
-| `platforms/web/` | Runtime host, software compositor, the web page, the Node probe |
+| `runtime/package/` | Package loader ([package-format.md](package-format.md)) and packed asset decompression |
+| `runtime/compositor/` | Software compositor, cursor resources, and lossless WebP image decoding |
+| `runtime/session/` | Platform-neutral engine session, audio/video/keyboard adapters, and JSON probe protocol |
+| `platforms/web/` | Thin Emscripten glue (`web_main.c`, `library.js`), the web page (`site/`), and the Node probe (`node/`) |
 | `platforms/android/` | Android host (`jni/`), activity and controllers (`java/`) |
 | `games/<slug>/` | `game.toml`, source policy, optional runtime code, probe hooks, journeys, tests |
 
@@ -69,7 +71,7 @@ automatically. Reconstructed content is not original content.
 ## Runtime
 
 Android and the web compile the same unified C runtime: the engine,
-`platforms/web/web_runtime.c`, the software compositor, and any optional
+`runtime/session/web_runtime.c`, the software compositor (`runtime/compositor/`), and any optional
 per-game `games/<slug>/runtime/*.c`. The runtime only loads game packages; no
 game-specific code is generated. The score runs on a 60 Hz service clock (at
 most four ticks per pass, twelve ticks of backlog) and presents a 640×480 stage,

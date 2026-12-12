@@ -26,35 +26,35 @@ def main() -> int:
              "-DDIRECTOR64_NATIVE_STAGE=1", "-DDIRECTOR64_D85=1"]
     flags += [f"-I{root / path}" for path in (
         "runtime/director", "runtime/lingo", "runtime/interaction",
-        "runtime/storage", "platforms/web")]
+        "runtime/storage", "runtime/compositor", "runtime/session")]
     cases = [
         {"id": "old-stage-bounds", "test": "tests/native/test_probe_state.c",
-         "source": "platforms/web/probe_state.inc", "compositor": False,
+         "source": "runtime/session/probe_state.inc", "compositor": False,
          "replace": [
              ("director.profile.stage_width ? director.profile.stage_width : 640u", "639u"),
              ("director.profile.stage_height ? director.profile.stage_height : 480u", "479u"),
          ]},
         {"id": "stale-scene", "test": "tests/native/test_web_metamorphic.c",
-         "source": "platforms/web/compositor.c", "compositor": True,
+         "source": "runtime/compositor/compositor.c", "compositor": True,
          "replace": [("c->revision == d->visual_revision &&", "")]},
         {"id": "opaque-popup", "test": "tests/native/test_director_d85_blend.c",
          "source": "runtime/director/director.c", "compositor": False,
          "replace": [("s->auto_mask |= DG_BLEND;", "")]},
         {"id": "full-film-scan", "test": "tests/native/test_web_film_work.c",
-         "source": "platforms/web/compositor.c", "compositor": True,
+         "source": "runtime/compositor/compositor.c", "compositor": True,
          # Separable film axes also keep the scan tight; remove both.
          "replace": [("if(!c->film_clip_disabled) {cl=tl;ct=tt;cr=tr;cb=tb;}",
                       "if(false) {cl=tl;ct=tt;cr=tr;cb=tb;}"),
                      ("!c->film_clip_disabled &&\n      dg_film_transform_separable",
                       "false &&\n      dg_film_transform_separable")]},
         {"id": "film-axis-phase", "test": "tests/native/test_web_film_work.c",
-         "source": "platforms/web/compositor.c", "compositor": True,
+         "source": "runtime/compositor/compositor.c", "compositor": True,
          "replace": [("x + 0.5f, &sample_x)", "x + 0.25f, &sample_x)")]},
         {"id": "ignored-idle-period", "test": "tests/native/test_idle_period.c",
          "source": "runtime/director/director.c", "compositor": False,
          "replace": [("d->idle_handler_period > 0 ?", "false ?")]},
         {"id": "hidden-inverse-offender", "test": "tests/native/test_web_film_work.c",
-         "source": "platforms/web/compositor.c", "compositor": True,
+         "source": "runtime/compositor/compositor.c", "compositor": True,
          "replace": [("if(pixels>samples*WC_INVERSE_SCAN_RATIO && "
                       "waste>bad->pixels-bad->sampled_pixels)",
                       "if(pixels>samples*WC_INVERSE_SCAN_RATIO && waste>previous && "

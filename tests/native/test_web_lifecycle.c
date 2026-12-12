@@ -18,7 +18,7 @@ static unsigned dg_registry_count,global_count,closed;
 static char package_error[256];
 static void close_videos(void) {assert(host_alive&&package.bytes);closed++;}
 static void close_flash_audio(void) {assert(host_alive&&package.bytes);closed++;}
-#include "../../platforms/web/lifecycle.inc"
+#include "../../runtime/session/lifecycle.inc"
 static const lv_movie_t code={.name="RECREATE.DXR"};
 static const dg_cast_t cast={.name="Internal",.file=1,.cast=1};
 static const dg_frame_t frame={0};

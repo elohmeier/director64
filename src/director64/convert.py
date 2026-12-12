@@ -106,13 +106,13 @@ def webp_tool(root: Path) -> Path:
     def build(folder: Path) -> None:
         subprocess.run(
             [os.environ.get("CC", "cc"), "-std=gnu11", "-O2", f"-I{WEBP}", "-Iruntime/director",
-             "-Iplatforms/web", *sources, "platforms/web/webp_image.c",
+             "-Iruntime/compositor", *sources, "runtime/compositor/webp_image.c",
              "tools/convert/webp_tool.c", "-lm", "-lpthread", "-o", folder / "d64-webp"],
             cwd=root, check=True,
         )
 
-    inputs = [str(WEBP / "src"), str(WEBP / "sharpyuv"), "platforms/web/webp_image.c",
-              "platforms/web/webp_image.h", "runtime/director/bitmap_tiles.h",
+    inputs = [str(WEBP / "src"), str(WEBP / "sharpyuv"), "runtime/compositor/webp_image.c",
+              "runtime/compositor/webp_image.h", "runtime/director/bitmap_tiles.h",
               "tools/convert/webp_tool.c"]
     return built(root, "webp", inputs, build) / "d64-webp"
 
@@ -147,7 +147,7 @@ def source_digest(root: Path) -> str:
         "tools/director/dump.mjs", "tools/director/dump-format.mjs",
         "tools/director/afterburner.mjs",
         str(WEBP / "src"), str(FREETYPE),
-        "platforms/web/webp_image.c", "src/director64/convert.py",
+        "runtime/compositor/webp_image.c", "src/director64/convert.py",
         "src/director64/mpeg_recovery.py",
         "src/director64/system_fonts.py", "runtime/director/director.h",
         "runtime/package/package.h", "runtime/lingo/names.txt",

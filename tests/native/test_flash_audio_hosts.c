@@ -20,7 +20,7 @@ const dg_runtime_t *dg_linked_movie(const dg_runtime_t *d,unsigned ch){return li
 dg_runtime_t *dg_linked_begin(dg_runtime_t *d,unsigned ch){(void)d;(void)ch;return &child;}
 void dg_linked_end(dg_runtime_t *d){(void)d;}
 const dg_member_t *dg_member(dg_runtime_t *d,uint32_t id){(void)d;(void)id;return &link;}
-#include "../../platforms/web/flash_audio.inc"
+#include "../../runtime/session/flash_audio.inc"
 static unsigned updates,stops;static dg_flash_audio_t received[3];
 static void update(void *ctx,uint32_t id,const dg_flash_audio_t *v){(void)ctx;assert(id<3);
   if(v){received[id]=*v;updates++;}else stops++;}

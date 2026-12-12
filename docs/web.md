@@ -88,7 +88,7 @@ and `journey` drive it ([fuzzing.md](fuzzing.md)). In the page,
 | Piece | Responsibility |
 | --- | --- |
 | `platforms/web/site/` | The page: shell and menu, player clock and input, audio, video, saves, controllers, preferences |
-| `platforms/web/web_runtime.c` | Engine instance, platform callbacks, save device, service step, probe protocol (shared with Android) |
-| `platforms/web/compositor.c` | Software compositor (shared with Android) |
-| `platforms/web/webp_image.c` | Lossless WebP image decoding |
+| `runtime/session/web_runtime.c` | Engine instance, platform callbacks, save device, service step, probe protocol (shared with Android) |
+| `runtime/compositor/compositor.c` | Software compositor (shared with Android) |
+| `runtime/compositor/webp_image.c` | Lossless WebP image decoding |
 | `platforms/web/web_main.c`, `library.js` | Emscripten glue |

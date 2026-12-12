@@ -220,7 +220,7 @@ WEBP = Path("third_party/libwebp")
 
 def webp_decoder_sources(root: Path) -> list[str]:
     """The vendored libwebp decoder (third_party/libwebp), for the images the
-    importer packs as WebP (platforms/web/webp_image.c)."""
+    importer packs as WebP (runtime/compositor/webp_image.c)."""
     found = []
     for folder in ("src/dec", "src/dsp", "src/utils"):
         for p in sorted((root / WEBP / folder).glob("*.c")):
@@ -240,10 +240,10 @@ def sources(game: GameSpec) -> list[str]:
     )
     return [
         "platforms/web/web_main.c",
-        "platforms/web/packed_asset.c",
-        "platforms/web/web_runtime.c",
-        "platforms/web/compositor.c",
-        "platforms/web/webp_image.c",
+        "runtime/package/packed_asset.c",
+        "runtime/session/web_runtime.c",
+        "runtime/compositor/compositor.c",
+        "runtime/compositor/webp_image.c",
         *webp_decoder_sources(game.root),
         "runtime/lingo/lingo_runtime.c",
         "runtime/director/director.c",
@@ -267,7 +267,8 @@ def compile_command(game: GameSpec, output: Path) -> list[str]:
         "runtime/interaction",
         "runtime/storage",
         "runtime/package",
-        "platforms/web",
+        "runtime/compositor",
+        "runtime/session",
         f"games/{game.slug}/runtime",
         f"games/{game.slug}/probe",
         f"{generated}/gen",
