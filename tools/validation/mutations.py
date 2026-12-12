@@ -88,6 +88,9 @@ def main() -> int:
             binary = tree / "contract"
             director = (tree if case["source"] == "runtime/director/director.c" else root)
             sources = [tree / case["test"], director / "runtime/director/director.c",
+                       root / "runtime/director/text_fields.c",
+                       root / "runtime/director/film_children.c",
+                       root / "runtime/director/linked_windows.c",
                        root / "runtime/director/imaging.c", root / "runtime/director/user_files.c",
                        root / "runtime/flash/avm1.c", root / "runtime/flash/avm1_native.c",
                        root / "runtime/flash/flash_runtime.c", root / "runtime/flash/flash_bridge.c",

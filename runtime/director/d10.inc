@@ -208,7 +208,7 @@ static void d10_cast_store_bind(dg_runtime_t *d, const dg_cast_t *lib,
     d->platform.trace(d->context, text);
   }
 }
-static void d10_window_share(dg_runtime_t *d) {
+void d10_window_share(dg_runtime_t *d) {
   d10_window_share_one(d, d->window_home);
   d10_window_share_one(d, d->window_movie);
   // The controller's cast archives stay resident with it: its resident code
@@ -225,7 +225,7 @@ static void d10_window_share(dg_runtime_t *d) {
   for (unsigned i = 0; i < d->cast_swap_count; i++)
     d10_window_share_one(d, d->cast_swaps[i].target);
 }
-static bool d10_stage_uses(const dg_runtime_t *d, const dg_movie_t *m) {
+bool d10_stage_uses(const dg_runtime_t *d, const dg_movie_t *m) {
   if (!m) return false;
   if (d->movie == m) return true;
   for (unsigned i = 0; i < d->movie->cast_count; i++)

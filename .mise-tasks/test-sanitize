@@ -14,6 +14,8 @@ profile=(-DDIRECTOR64_NATIVE_STAGE=1 -DDIRECTOR64_DIRECTOR_VERSION=10
          -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1)
 core_objs=()
 for src in runtime/lingo/lingo_runtime.c runtime/director/director.c \
+           runtime/director/text_fields.c runtime/director/film_children.c \
+           runtime/director/linked_windows.c \
            runtime/director/imaging.c runtime/director/user_files.c \
            runtime/director/shape.c runtime/flash/avm1.c \
            runtime/flash/avm1_native.c runtime/flash/flash_runtime.c \

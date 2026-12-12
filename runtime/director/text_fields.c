@@ -1,4 +1,337 @@
-static unsigned format_name_id(lv_runtime_t *r,const char *name) {
+// Text fields, text-box chrome/measurement, rich-text format runs, and native
+// button controls.
+#include "director_internal.h"
+#include "buttons.h"
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static inline bool eq(const char *a, const char *b) { return dg_eq(a, b); }
+static inline void error(dg_runtime_t *d, const char *op, const char *name) {
+  dg_error(d, op, name);
+}
+static inline int field(dg_runtime_t *d, uint32_t member) {
+  return dg_field(d, member);
+}
+
+int dg_field(dg_runtime_t *d, uint32_t member) {
+  for (unsigned i = 0; i < d->field_count; i++)
+    if (d->field_members[i] == member)
+      return (int)i;
+  if (d->field_count == DG_FIELDS) {
+    error(d, "field capacity", "exceeded");
+    return -1;
+  }
+  unsigned i = d->field_count++;
+  d->field_members[i] = member;
+  d->field_patterns[i] = 0;
+  const dg_member_t *m = dg_member(d, member);
+  d->values->roots[DG_FIELD_COLOR_ROOT + i] = (lv_t){0};
+  d->values->roots[DG_FIELD_TEXT_ROOT + i] =
+      lv_text(d->values, m && m->text ? m->text : "", false);
+  snprintf(d->field_fonts[i], sizeof(d->field_fonts[i]), "%s",
+           m && m->text_style && m->text_style->font_name
+               ? m->text_style->font_name : "");
+  d->field_text_changed[i] = false;
+  d->field_font_changed[i] = d->field_face_changed[i] = d->field_size_changed[i] = false;
+  d->field_scroll[i] = 0;
+  d->field_sizes[i] = d->field_align[i] = d->field_faces[i] = 0;
+  d->field_line_space[i]=d->field_char_spacing[i]=0;d->field_spacing_changed[i]=false;
+  d->field_box_live[i]=m&&m->text_box_present;d->field_box_types[i]=m&&m->text_box_present?m->text_box_type:1;
+  d->field_margins[i]=m&&m->text_box_present?m->text_margin:0;
+  d->field_borders[i]=m&&m->text_box_present?m->text_border:0;
+  d->field_box_shadows[i]=m&&m->text_box_present?m->text_box_shadow:0;
+  d->field_box_bg[i]=m&&m->text_box_present?m->text_box_bg:0xffffff;
+  d->field_box_paint[i]=m&&m->text_box_present;
+  d->field_word_wrap[i]=!m||!m->text_box_present||m->text_word_wrap;
+  d->field_widths[i]=m?m->width:0;d->field_heights[i]=m?m->height:0;
+  d->field_content_heights[i]=0;d->field_measure_revision[i]=0;
+  d->field_editable[i] = m && m->editable;
+  return (int)i;
+}
+
+// Original8.5 distinguishes intrinsic text bounds from the displayed page:
+// fixed/scroll retain pageHeight, while adjust follows wrapped content height.
+// Host line placement is shared by visible glyphs, images and text hit testing.
+#include "buttons.h"
+bool dg_text_box_settings(dg_runtime_t *d, uint32_t id,
+                          dg_text_box_settings_t *out) {
+  const dg_member_t *m = dg_member(d, id);
+  if (!m || (m->type != 3 && m->type != 7))
+    return false;
+  *out = (dg_text_box_settings_t){
+      .margin = m->text_box_present ? m->text_margin : 0,
+      .border = m->text_box_present ? m->text_border : 0,
+      .shadow = m->text_box_present ? m->text_box_shadow : 0,
+      .bg_rgb = m->text_box_present ? m->text_box_bg : 0xffffff,
+      .present = m->text_box_present,
+      .wrap = !m->text_box_present || m->text_word_wrap};
+  for (unsigned i = 0; i < d->field_count; i++)
+    if (d->field_members[i] == id) {
+      out->margin = d->field_margins[i];
+      out->border = d->field_borders[i];
+      out->shadow = d->field_box_shadows[i];
+      out->wrap = d->field_word_wrap[i];
+      out->bg_rgb = d->field_box_bg[i];
+      out->present = d->field_box_paint[i];
+      break;
+    }
+  return true;
+}
+bool text_box_property(dg_runtime_t *d, unsigned ln, uint32_t id,
+                              lv_t *out) {
+  dg_text_box_settings_t settings;
+  if (ln != LN_MARGIN && ln != LN_BORDER && ln != LN_BOXDROPSHADOW &&
+      ln != LN_WORDWRAP && ln != LN_BGCOLOR)
+    return false;
+  if (!dg_text_box_settings(d, id, &settings))
+    return false;
+  if (ln == LN_BGCOLOR) {
+    *out = lv_make(LV_COLOR, settings.bg_rgb);
+    return true;
+  }
+  *out = lv_num(ln == LN_MARGIN          ? settings.margin
+                : ln == LN_BORDER        ? settings.border
+                : ln == LN_BOXDROPSHADOW ? settings.shadow
+                                         : settings.wrap);
+  return true;
+}
+int text_mouse_line(dg_runtime_t *d) {
+  unsigned channel = dg_hit(d, d->mouse_x, d->mouse_y);
+  if (!channel || channel >= DG_SPRITES)
+    return -1;
+  const dg_member_t *m = dg_member(d, d->sprites[channel].value.member);
+  if (!m || (m->type != 3 && m->type != 7))
+    return -1;
+  int l, t, r, b;
+  dg_sprite_bounds(d, &d->sprites[channel], &l, &t, &r, &b);
+  int x = d->mouse_x - l, y = d->mouse_y - t, width = r - l;
+  if (width <= 0 || b <= t || x < 0 || x >= width || y < 0 || y >= b - t)
+    return -1;
+  lv_t text = lv_get(d->values, NULL, "text", lv_make(LV_MEMBER, m->id));
+  unsigned lines = lv_chunk_count(d->values, "line", text);
+  if (!lines)
+    return -1;
+  int index = -1;
+  if (d->platform.text_char_at) {
+    index = d->platform.text_char_at(d->context, m->id, channel, x, y);
+    // A line remains selectable to the right of its final glyph. Query its
+    // first occupied cell instead of requiring ink under the pointer.
+    if (index < 0)
+      index = d->platform.text_char_at(d->context, m->id, channel, 0, y);
+  }
+  if (index >= 0) {
+    unsigned line = 1;
+    if (index) {
+      lv_t prefix = lv_chunk(d->values, "char", text, lv_num(1), lv_num(index));
+      const char *s = lv_cstr(d->values, prefix);
+      for (unsigned i = 0; i < lv_byte_count(d->values, prefix); i++)
+        if (s[i] == '\r')
+          line++;
+    }
+    return line;
+  }
+  int pitch = lv_integer(d->values, lv_get(d->values, NULL, "lineHeight",
+                                           lv_make(LV_MEMBER, m->id)));
+  int scroll = 0;
+  for (unsigned i = 0; i < d->field_count; i++)
+    if (d->field_members[i] == m->id)
+      scroll = d->field_scroll[i];
+  unsigned line =
+      pitch > 0 ? (unsigned)((y + (scroll > 0 ? scroll : 0)) / pitch) + 1 : 0;
+  return line && line <= lines ? (int)line : -1;
+}
+bool dg_text_dimensions(dg_runtime_t *d, uint32_t id, bool content,
+                        unsigned *width, unsigned *height) {
+  const dg_member_t *m = dg_member(d, id);
+  if (!m || (m->type != 3 && m->type != 7))
+    return false;
+  if(dg_button_kind(m))return false;
+  for (unsigned i = 0; i < d->field_count; i++)
+    if (d->field_members[i] == id && d->field_box_live[i]) {
+      *width = d->field_widths[i];
+      if(!content&&d->field_box_types[i]!=1){*height=d->field_heights[i];return true;}
+      if (*width && d->field_measure_revision[i] != d->visual_revision + 1) {
+        int measured = d->platform.text_height
+                           ? d->platform.text_height(d->context, id, *width)
+                           : -1;
+        if (measured < 1 || measured > 4096) {
+          error(
+              d,
+              "text box line measurement unavailable or outside 1..4096 pixels",
+              m->name);
+          return true;
+        }
+        d->field_content_heights[i] = (uint16_t)measured;
+        d->field_measure_revision[i] = d->visual_revision + 1;
+      }
+      *height = content || d->field_box_types[i] == 1
+                    ? d->field_content_heights[i]
+                    : d->field_heights[i];
+      return true;
+    }
+  *width = m->width;
+  *height = m->height;
+  if(m->text_box_present && *width && (content||m->text_box_type==1)) {
+    int measured=d->platform.text_height?d->platform.text_height(d->context,id,*width):-1;
+    if(measured<1||measured>4096)error(d,"source text box line measurement unavailable or outside 1..4096 pixels",m->name);
+    else *height=(unsigned)measured;
+  }
+  return true;
+}
+bool text_box_accepts_key(dg_runtime_t *d,uint32_t id,const char *proposed) {
+  const dg_member_t *m=dg_member(d,id);if(!m)return false;
+  unsigned kind=m->text_box_present?m->text_box_type:1;
+  for(unsigned i=0;i<d->field_count;i++)if(d->field_members[i]==id)kind=d->field_box_types[i];
+  if(kind!=4)return true;
+  int fi=field(d,id);if(fi<0)return false;
+  if(!d->field_widths[fi]||!d->field_heights[fi])return false;
+  lv_runtime_t *r=d->values;
+  if(lv_type(r->roots[DG_TEXT_PROBE_ROOT])!=LV_VOID){error(d,"recursive limited field measurement",m->name);return false;}
+  r->roots[DG_TEXT_PROBE_ROOT]=r->roots[DG_FIELD_TEXT_ROOT+fi];
+  lv_t value=lv_text(r,proposed,false);
+  bool changed=d->field_text_changed[fi];r->roots[DG_FIELD_TEXT_ROOT+fi]=value;d->field_text_changed[fi]=true;
+  unsigned width=d->field_widths[fi],height=d->field_heights[fi];
+  int measured=d->platform.text_height?d->platform.text_height(d->context,id,width):-1;
+  bool accepted=measured>=1&&(unsigned)measured<=height;
+  if(measured<1)error(d,"limited field line measurement unavailable",m->name);
+  if(accepted&&!d->field_word_wrap[fi]) {
+    int x=0,y=0;unsigned position=lv_chunk_count(r,"char",value)+1;
+    if(!d->platform.text_position||!d->platform.text_position(d->context,id,(int)position,&x,&y)) {
+      error(d,"limited field caret measurement unavailable",m->name);accepted=false;
+    } else accepted=x>=0&&(unsigned)x<=width;
+  }
+  r->roots[DG_FIELD_TEXT_ROOT+fi]=r->roots[DG_TEXT_PROBE_ROOT];r->roots[DG_TEXT_PROBE_ROOT]=(lv_t){0};d->field_text_changed[fi]=changed;
+  return accepted&&!r->failed;
+}
+bool text_box_set(dg_runtime_t *d, unsigned ln, uint32_t id,
+                         lv_t value) {
+  const dg_member_t *m = dg_member(d, id);
+  if (!m || (m->type != 3 && m->type != 7) ||
+      (ln != LN_WIDTH && ln != LN_HEIGHT && ln != LN_RECT && ln != LN_BOXTYPE &&
+       ln != LN_MARGIN && ln != LN_BORDER && ln != LN_BOXDROPSHADOW &&
+       ln != LN_WORDWRAP && ln != LN_BGCOLOR))
+    return false;
+  int index = field(d, id);
+  if (index < 0)
+    return true;
+  unsigned i = (unsigned)index;
+  d->field_box_live[i] = true;
+  if (ln == LN_BGCOLOR) {
+    uint32_t rgb = (uint32_t)lv_integer(d->values, value);
+    const uint32_t *palette = dg_stage_palette(d);
+    d->field_box_bg[i] = lv_type(value) == LV_COLOR || rgb > 255 || !palette
+                             ? rgb & 0xffffff
+                             : palette[rgb];
+    d->field_box_paint[i] = true;
+    return true;
+  }
+  if (ln == LN_WORDWRAP) {
+    d->field_word_wrap[i] = lv_truth(d->values, value);
+    return true;
+  }
+  if (ln == LN_MARGIN || ln == LN_BORDER || ln == LN_BOXDROPSHADOW) {
+    d->field_box_paint[i] = true;
+    int n = lv_integer(d->values, value);
+    if (n < 0 || n > 255) {
+      error(d, "text box decoration outside 0..255", m->name);
+      return true;
+    }
+    if (ln == LN_MARGIN)
+      d->field_margins[i] = (uint8_t)n;
+    else if (ln == LN_BORDER)
+      d->field_borders[i] = (uint8_t)n;
+    else
+      d->field_box_shadows[i] = (uint8_t)n;
+    return true;
+  }
+  if (ln == LN_BOXTYPE) {
+    const char *kind = lv_cstr(d->values, value);
+    if (eq(kind, "adjust"))
+      d->field_box_types[i] = 1;
+    else if (eq(kind, "fixed"))
+      d->field_box_types[i] = 2;
+    else if (eq(kind, "scroll"))
+      d->field_box_types[i] = 3;
+    else if (eq(kind, "limit"))
+      d->field_box_types[i] = 4;
+    else
+      error(d, "invalid text boxType", kind);
+    return true;
+  }
+  int width = d->field_widths[i], height = d->field_heights[i];
+  if (ln == LN_WIDTH)
+    width = lv_integer(d->values, value);
+  else if (ln == LN_HEIGHT)
+    height = lv_integer(d->values, value);
+  else {
+    if (lv_type(value) != LV_LIST || lv_count(d->values, value) != 4) {
+      error(d, "invalid text rectangle", m->name);
+      return true;
+    }
+    width = lv_integer(d->values, lv_at(d->values, value, 3)) -
+            lv_integer(d->values, lv_at(d->values, value, 1));
+    height = lv_integer(d->values, lv_at(d->values, value, 4)) -
+             lv_integer(d->values, lv_at(d->values, value, 2));
+  }
+  if (width < 0 || height < 0 || width > 4096 || height > 4096) {
+    error(d, "text dimensions outside 0..4096 pixels", m->name);
+    return true;
+  }
+  d->field_widths[i] = (uint16_t)width;
+  d->field_heights[i] = (uint16_t)height;
+  return true;
+}
+
+#include "buttons.h"
+// Separate from field slots: checkbox state survives text edits, casts and
+// window context switches, without consuming the bounded mutable field table.
+#define DG_BUTTON_STATE_ROOT (LV_ROOTS - 2)
+_Static_assert(DG_BEHAVIOR_ROOT+DG_SPRITES < DG_BUTTON_STATE_ROOT,"button roots must be independent");
+_Static_assert(DG_HELD_RESULT_ROOT < DG_BUTTON_STATE_ROOT,"button roots must be independent");
+unsigned dg_button_kind(const dg_member_t *m) {
+  return m && m->type==7 && m->shape>=DG_BUTTON_PUSH && m->shape<=DG_BUTTON_RADIO?m->shape:0;
+}
+static unsigned button_slot(dg_runtime_t *d,uint32_t member) {
+  lv_runtime_t *r=d->values;lv_t state=r->roots[DG_BUTTON_STATE_ROOT];
+  if(lv_type(state)!=LV_PROPLIST)return 0;
+  for(unsigned i=1;i<=lv_count(r,state);i++)
+    if((uint32_t)lv_numeric(lv_at(r,state,i*2-1))==member)return i;
+  return 0;
+}
+bool dg_button_hilite(dg_runtime_t *d,uint32_t member) {
+  const dg_member_t *m=dg_member(d,member);if(!m || m->type!=7)return false;
+  unsigned slot=button_slot(d,member);
+  lv_t value=slot?lv_at(d->values,d->values->roots[DG_BUTTON_STATE_ROOT],slot*2):(lv_t){0};
+  return lv_type(value)==LV_VOID?(dg_button_kind(m)&&m->filled!=0):lv_truth(d->values,value);
+}
+void dg_button_set_hilite(dg_runtime_t *d,uint32_t member,bool value) {
+  const dg_member_t *m=dg_member(d,member);if(!m || m->type!=7)return;
+  if(dg_button_hilite(d,member)==value)return;
+  lv_runtime_t *r=d->values;unsigned slot=button_slot(d,member);
+  if(lv_type(r->roots[DG_BUTTON_STATE_ROOT])==LV_VOID)
+    r->roots[DG_BUTTON_STATE_ROOT]=lv_list(r,0,NULL,true);
+  lv_t state=r->roots[DG_BUTTON_STATE_ROOT];
+  if(!slot){slot=lv_count(r,state)+1;lv_set_at(r,state,slot*2-1,lv_num(member));}
+  lv_set_at(r,state,slot*2,lv_num(value));d->visual_revision++;
+}
+void button_forget(dg_runtime_t *d,uint32_t member) {
+  unsigned slot=button_slot(d,member);
+  if(slot)lv_set_at(d->values,d->values->roots[DG_BUTTON_STATE_ROOT],slot*2,(lv_t){0});
+}
+void button_press(dg_runtime_t *d,unsigned channel) {
+  const dg_member_t *m=channel<DG_SPRITES?dg_member(d,d->sprites[channel].value.member):NULL;
+  if(dg_button_kind(m)==DG_BUTTON_PUSH)dg_button_set_hilite(d,m->id,true);
+}
+void button_release(dg_runtime_t *d,unsigned channel,bool inside) {
+  const dg_member_t *m=channel<DG_SPRITES?dg_member(d,d->sprites[channel].value.member):NULL;
+  unsigned kind=dg_button_kind(m);if(!kind)return;
+  if(kind==DG_BUTTON_PUSH)dg_button_set_hilite(d,m->id,false);
+  else if(inside)dg_button_set_hilite(d,m->id,kind==DG_BUTTON_RADIO || !dg_button_hilite(d,m->id));
+}
+
+unsigned format_name_id(lv_runtime_t *r,const char *name) {
   if(eq(name,"textfont"))return LN_FONT;
   if(eq(name,"textsize"))return LN_FONTSIZE;
   if(eq(name,"textstyle"))return LN_FONTSTYLE;
@@ -31,7 +364,7 @@ static const dg_text_style_t *format_font(dg_runtime_t *d,const char *name,unsig
   }
   return best;
 }
-static unsigned format_units(const char *text,size_t bytes) {
+unsigned format_units(const char *text,size_t bytes) {
   unsigned count=0;
   for(size_t i=0;i<bytes&&text[i];) {
     const unsigned char *p=(const unsigned char *)text+i;size_t n=1;unsigned units=1;
@@ -61,7 +394,7 @@ static unsigned format_pool(dg_runtime_t *d,uint32_t member,unsigned *count) {
 const dg_text_format_t *dg_text_formats(dg_runtime_t *d,uint32_t member,unsigned *count) {
   unsigned start=format_pool(d,member,count);return *count?d->text_format_runs+start:NULL;
 }
-static void format_clear(dg_runtime_t *d,uint32_t member) {
+void format_clear(dg_runtime_t *d,uint32_t member) {
   unsigned at=0;for(unsigned i=0;i<d->text_format_count;i++)if(d->text_format_members[i]!=member) {
     d->text_format_members[at]=d->text_format_members[i];d->text_format_runs[at++]=d->text_format_runs[i];
   }
@@ -152,7 +485,7 @@ static bool format_property(unsigned ln) {
   return ln==LN_FONT||ln==LN_FONTSIZE||ln==LN_FONTSTYLE||ln==LN_ALIGNMENT||ln==LN_COLOR||
     ln==LN_FORECOLOR||ln==LN_CHARSPACING||ln==LN_FIXEDLINESPACE;
 }
-static bool format_apply(dg_runtime_t *d,const dg_member_t *m,unsigned start,unsigned end,unsigned ln,lv_t value) {
+bool format_apply(dg_runtime_t *d,const dg_member_t *m,unsigned start,unsigned end,unsigned ln,lv_t value) {
   static dg_text_format_t runs[1026];int fi=field(d,m->id);if(fi<0)return false;
   unsigned count=format_collect(d,m,(unsigned)fi,runs);if(!count)return false;
   format_boundary(runs,&count,start);format_boundary(runs,&count,end);
@@ -259,7 +592,7 @@ static unsigned format_palette_index(dg_runtime_t *d,uint32_t rgb) {
   }
   return best;
 }
-static bool format_hilite(dg_runtime_t *d,lv_t owner) {
+bool format_hilite(dg_runtime_t *d,lv_t owner) {
   uint32_t member=0;unsigned start=0,end=0;
   if(lv_type(owner)==LV_MEMBER||lv_type(owner)==LV_FIELD) {
     member=(uint32_t)lv_id(owner);const dg_member_t *m=dg_member(d,member);
@@ -314,7 +647,7 @@ bool dg_text_format_property_set(lv_runtime_t *r,lv_t owner,const char *name,lv_
   if(!r->failed)(void)format_apply(d,dg_member(d,member),start,end,ln,value);
   return true;
 }
-static bool format_member_set(dg_runtime_t *d,uint32_t member,unsigned ln,lv_t value) {
+bool format_member_set(dg_runtime_t *d,uint32_t member,unsigned ln,lv_t value) {
   if(!format_property(ln))return false;
   const dg_member_t *m=dg_member(d,member);if(!m||(m->type!=3&&m->type!=7))return false;
   unsigned count=0;(void)format_pool(d,member,&count);
@@ -334,7 +667,7 @@ static bool format_member_set(dg_runtime_t *d,uint32_t member,unsigned ln,lv_t v
   else if(ln==LN_COLOR||ln==LN_FORECOLOR)d->values->roots[DG_FIELD_COLOR_ROOT+fi]=value;
   return true;
 }
-static bool format_member_get(dg_runtime_t *d,uint32_t member,unsigned ln,lv_t *out) {
+bool format_member_get(dg_runtime_t *d,uint32_t member,unsigned ln,lv_t *out) {
   if(!format_property(ln))return false;
   const dg_member_t *m=dg_member(d,member);if(!m||(m->type!=3&&m->type!=7))return false;
   unsigned count=0;const dg_text_format_t *formats=dg_text_formats(d,member,&count);

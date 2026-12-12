@@ -1,3 +1,25 @@
+// Film-loop child sprites, poses, temporal recursion, tells, and overrides.
+#include "director_internal.h"
+#include "film_render.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static inline void error(dg_runtime_t *d, const char *op, const char *name) {
+  dg_error(d, op, name);
+}
+static inline unsigned member_cast(dg_runtime_t *d, uint32_t id) {
+  return dg_member_cast(d, id);
+}
+static inline lv_t reference(lv_runtime_t *r, const char *kind, lv_t value, lv_t lib) {
+  return dg_reference(r, kind, value, lib);
+}
+static inline void sprite_rect(dg_runtime_t *d, const dg_sprite_t *s,
+                               int *l, int *t, int *r, int *b) {
+  dg_sprite_rect(d, s, l, t, r, b);
+}
+
 #include "film_track.h"
 #include "film_channels.h"
 // Director film subchannels expose their authored coordinates. The compositor
@@ -300,7 +322,7 @@ static const dg_member_t *film_child_context(dg_runtime_t *d, lv_t sprite) {
   }
   return film;
 }
-static lv_t film_child_get(dg_runtime_t *d, unsigned ln, lv_t sprite) {
+lv_t film_child_get(dg_runtime_t *d, unsigned ln, lv_t sprite) {
   lv_runtime_t *r = d->values;
   const dg_member_t *film = film_child_context(d, sprite);
   if (!film) return (lv_t){0};
@@ -351,7 +373,7 @@ static lv_t film_child_get(dg_runtime_t *d, unsigned ln, lv_t sprite) {
   error(d, "film child property read", "unsupported property");
   return (lv_t){0};
 }
-static void film_child_set(dg_runtime_t *d, unsigned ln, lv_t sprite, lv_t value) {
+void film_child_set(dg_runtime_t *d, unsigned ln, lv_t sprite, lv_t value) {
   lv_runtime_t *r = d->values;
   const dg_member_t *film = film_child_context(d, sprite);
   if (!film) return;
@@ -565,7 +587,7 @@ bool dg_film_visual_state(dg_runtime_t *d,unsigned parent,const dg_sprite_t *spr
   if(!node||d->values->failed)return false;
   *instance=node->generation;*revision=node->visual_revision;return true;
 }
-static bool film_picture_changed(dg_runtime_t *d,const dg_sprite_t *sprite) {
+bool film_picture_changed(dg_runtime_t *d,const dg_sprite_t *sprite) {
   film_node_t *node=film_node(d,sprite->film_instance);
   if(!node)return false;
   const dg_member_t *member=dg_member(d,node->member);
@@ -573,7 +595,7 @@ static bool film_picture_changed(dg_runtime_t *d,const dg_sprite_t *sprite) {
     dg_film_prepare(d,node->channel,sprite,member);
   return node->visual_revision!=node->staged_revision;
 }
-static void film_picture_committed(dg_runtime_t *d,const dg_sprite_t *sprite) {
+void film_picture_committed(dg_runtime_t *d,const dg_sprite_t *sprite) {
   film_node_t *node=film_node(d,sprite->film_instance);
   if(node)node->staged_revision=node->visual_revision;
 }

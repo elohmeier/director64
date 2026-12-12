@@ -58,6 +58,63 @@ static inline unsigned dg_utf8_next(const char **text) {
 void dg_error(dg_runtime_t *d, const char *operation, const char *name);
 dg_sprite_t *dg_sprite(dg_runtime_t *d, lv_t owner);
 bool dg_member_looping(dg_runtime_t *d, const dg_member_t *m);
+unsigned dg_member_cast(dg_runtime_t *d, uint32_t id);
+lv_t dg_reference(lv_runtime_t *r, const char *kind, lv_t value, lv_t library);
+void dg_sprite_rect(dg_runtime_t *d, const dg_sprite_t *s, int *left, int *top,
+                    int *right, int *bottom);
+const char *dg_basename(const char *path);
+unsigned dg_frame_number(dg_runtime_t *d, lv_t value);
+dg_runtime_t *dg_sound_host(dg_runtime_t *d);
+bool dg_sprite_event(dg_runtime_t *d, const char *event, unsigned channel,
+                     unsigned mask);
+
+// Text fields, text boxes, rich-text formats, and native buttons (text_fields.c).
+int dg_field(dg_runtime_t *d, uint32_t member);
+bool text_box_property(dg_runtime_t *d, unsigned ln, uint32_t id, lv_t *out);
+int text_mouse_line(dg_runtime_t *d);
+bool text_box_accepts_key(dg_runtime_t *d, uint32_t id, const char *proposed);
+bool text_box_set(dg_runtime_t *d, unsigned ln, uint32_t id, lv_t value);
+unsigned format_name_id(lv_runtime_t *r, const char *name);
+unsigned format_units(const char *text, size_t bytes);
+void format_clear(dg_runtime_t *d, uint32_t member);
+bool format_apply(dg_runtime_t *d, const dg_member_t *m, unsigned start,
+                  unsigned end, unsigned ln, lv_t value);
+bool format_hilite(dg_runtime_t *d, lv_t owner);
+bool format_member_set(dg_runtime_t *d, uint32_t member, unsigned ln, lv_t value);
+bool format_member_get(dg_runtime_t *d, uint32_t member, unsigned ln, lv_t *out);
+void button_forget(dg_runtime_t *d, uint32_t member);
+void button_press(dg_runtime_t *d, unsigned channel);
+void button_release(dg_runtime_t *d, unsigned channel, bool inside);
+
+// Film-loop child sprites & playback (film_children.c).
+lv_t film_child_get(dg_runtime_t *d, unsigned ln, lv_t sprite);
+void film_child_set(dg_runtime_t *d, unsigned ln, lv_t sprite, lv_t value);
+bool film_picture_changed(dg_runtime_t *d, const dg_sprite_t *sprite);
+void film_picture_committed(dg_runtime_t *d, const dg_sprite_t *sprite);
+
+// Linked movies and MIAW windows (linked_windows.c).
+const dg_movie_t *linked_loaded(const dg_runtime_t *d, unsigned file,
+                                const lv_movie_t *code);
+void linked_reset(dg_runtime_t *d);
+bool linked_update(dg_runtime_t *parent, unsigned budget);
+bool linked_key(dg_runtime_t *parent, unsigned code, unsigned character, bool down);
+bool linked_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out);
+bool linked_call(dg_runtime_t *d, const char *name, unsigned argc,
+                 const lv_t *a, lv_t *out);
+dg_runtime_t *window_target(dg_runtime_t *d);
+dg_runtime_t *window_access_target(dg_runtime_t *d, lv_t owner);
+dg_runtime_t *window_native_begin(dg_runtime_t *base, lv_t owner);
+void window_native_end(dg_runtime_t *base, dg_runtime_t *target);
+bool window_tell(dg_runtime_t *d, unsigned ln, unsigned argc, const lv_t *a);
+bool window_load(dg_runtime_t *d, const dg_movie_t *movie);
+void window_dispose(dg_runtime_t *d);
+void window_pointer(dg_runtime_t *d, int *x, int *y, bool *down);
+bool window_key(dg_runtime_t *d, unsigned code, unsigned character, bool down);
+bool window_update(dg_runtime_t *d, unsigned budget);
+
+// D10/D8.5 helpers used by linked_windows.c.
+void d10_window_share(dg_runtime_t *d);
+bool d10_stage_uses(const dg_runtime_t *d, const dg_movie_t *m);
 
 // Owned Imaging Lingo surfaces implemented in imaging.c.
 typedef struct dg_image_entry {

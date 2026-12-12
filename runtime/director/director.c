@@ -13,32 +13,25 @@
 #include "film_render.h"
 
 static void apply(dg_sprite_t *, const dg_spec_t *, unsigned);
-static const char *basename_(const char *);
-static lv_t reference(lv_runtime_t *, const char *, lv_t, lv_t);
 static const dg_movie_t *d10_cast_target(dg_runtime_t *, const char *);
 static int d10_window_member(dg_runtime_t *, const char *, lv_t, uint32_t *);
 static const char *d10_cast_store(dg_runtime_t *, uint32_t);
 static const dg_cast_t *d10_castlib(dg_runtime_t *, int32_t);
 static int32_t d10_castlib_id(dg_runtime_t *, const char *);
 static lv_t behavior_property(dg_runtime_t *, unsigned, const char *);
-static bool linked_update(dg_runtime_t *, unsigned);
-static void linked_reset(dg_runtime_t *);
-static bool linked_key(dg_runtime_t *, unsigned, unsigned, bool);
-static const dg_movie_t *linked_loaded(const dg_runtime_t *, unsigned, const lv_movie_t *);
-static bool linked_get(dg_runtime_t *, const char *, lv_t, lv_t *);
-static bool linked_call(dg_runtime_t *, const char *, unsigned, const lv_t *, lv_t *);
-static bool window_load(dg_runtime_t *, const dg_movie_t *);
-static bool window_update(dg_runtime_t *, unsigned);
-static void window_dispose(dg_runtime_t *);
-static bool window_key(dg_runtime_t *, unsigned, unsigned, bool);
-static void window_pointer(dg_runtime_t *, int *, int *, bool *);
-static dg_runtime_t *window_target(dg_runtime_t *);
-static bool window_tell(dg_runtime_t *, unsigned, unsigned, const lv_t *);
-static dg_runtime_t *window_access_target(dg_runtime_t *, lv_t);
-static dg_runtime_t *window_native_begin(dg_runtime_t *, lv_t);
-static void window_native_end(dg_runtime_t *, dg_runtime_t *);
-static bool film_picture_changed(dg_runtime_t *, const dg_sprite_t *);
-static void film_picture_committed(dg_runtime_t *, const dg_sprite_t *);
+static inline int field(dg_runtime_t *d, uint32_t member) { return dg_field(d, member); }
+static inline const char *basename_(const char *path) { return dg_basename(path); }
+static inline lv_t reference(lv_runtime_t *r, const char *kind, lv_t value, lv_t lib) {
+  return dg_reference(r, kind, value, lib);
+}
+static inline void sprite_rect(dg_runtime_t *d, const dg_sprite_t *s, int *l,
+                               int *t, int *r, int *b) {
+  dg_sprite_rect(d, s, l, t, r, b);
+}
+static inline bool sprite_event(dg_runtime_t *d, const char *event,
+                                unsigned channel, unsigned mask) {
+  return dg_sprite_event(d, event, channel, mask);
+}
 
 _Static_assert(DG_FIELD_COLOR_ROOT + DG_FIELDS <= LV_ROOTS,
                "field text and style must fit in the GC roots");
@@ -315,11 +308,12 @@ bool dg_member_looping(dg_runtime_t *d, const dg_member_t *m) {
 static inline bool member_looping(dg_runtime_t *d, const dg_member_t *m) {
   return dg_member_looping(d, m);
 }
-static dg_runtime_t *sound_host(dg_runtime_t *d) {
+dg_runtime_t *dg_sound_host(dg_runtime_t *d) {
   while (d->linked_parent || d->window_parent)
     d = d->linked_parent ? d->linked_parent : d->window_parent;
   return d;
 }
+static inline dg_runtime_t *sound_host(dg_runtime_t *d) { return dg_sound_host(d); }
 static void play_member(dg_runtime_t *d, unsigned channel,
                         const dg_member_t *m) {
   d->sound_paused[channel] = false;
@@ -390,7 +384,7 @@ static uint32_t reference_id(dg_runtime_t *d, unsigned cast, unsigned member) {
   }
   return DG_ID(lib->file, lib->cast, member);
 }
-static unsigned member_cast(dg_runtime_t *d, uint32_t id) {
+unsigned dg_member_cast(dg_runtime_t *d, uint32_t id) {
   for (unsigned c = 0; c < d->movie->cast_count; c++) {
     if (dg_p_d10(&d->profile)) {
       const dg_movie_t *swap = d10_cast_target(d, d->movie->casts[c].name);
@@ -405,6 +399,9 @@ static unsigned member_cast(dg_runtime_t *d, uint32_t id) {
       return c + 1;
   }
   return 0;
+}
+static inline unsigned member_cast(dg_runtime_t *d, uint32_t id) {
+  return dg_member_cast(d, id);
 }
 unsigned dg_member_pattern(const dg_runtime_t *d, const dg_member_t *m) {
   if (!m) return 1;
@@ -720,8 +717,8 @@ void dg_bounds(dg_runtime_t *d, unsigned index, int *left, int *top, int *right,
   }
   dg_sprite_bounds(d, &d->sprites[index], left, top, right, bottom);
 }
-static void sprite_rect(dg_runtime_t *d, const dg_sprite_t *s, int *left,
-                        int *top, int *right, int *bottom) {
+void dg_sprite_rect(dg_runtime_t *d, const dg_sprite_t *s, int *left,
+                    int *top, int *right, int *bottom) {
   const dg_member_t *m = dg_member(d, s->value.member);
   // Script-created pixels retain their own dimensions and registration.
   dg_member_t resized;
@@ -1325,50 +1322,13 @@ dg_sprite_t *dg_sprite(dg_runtime_t *d, lv_t owner) {
 static inline dg_sprite_t *sprite(dg_runtime_t *d, lv_t owner) {
   return dg_sprite(d, owner);
 }
-static int field(dg_runtime_t *d, uint32_t member) {
-  for (unsigned i = 0; i < d->field_count; i++)
-    if (d->field_members[i] == member)
-      return (int)i;
-  if (d->field_count == DG_FIELDS) {
-    error(d, "field capacity", "exceeded");
-    return -1;
-  }
-  unsigned i = d->field_count++;
-  d->field_members[i] = member;
-  d->field_patterns[i] = 0;
-  const dg_member_t *m = dg_member(d, member);
-  d->values->roots[DG_FIELD_COLOR_ROOT + i] = (lv_t){0};
-  d->values->roots[DG_FIELD_TEXT_ROOT + i] =
-      lv_text(d->values, m && m->text ? m->text : "", false);
-  snprintf(d->field_fonts[i], sizeof(d->field_fonts[i]), "%s",
-           m && m->text_style && m->text_style->font_name
-               ? m->text_style->font_name : "");
-  d->field_text_changed[i] = false;
-  d->field_font_changed[i] = d->field_face_changed[i] = d->field_size_changed[i] = false;
-  d->field_scroll[i] = 0;
-  d->field_sizes[i] = d->field_align[i] = d->field_faces[i] = 0;
-  d->field_line_space[i]=d->field_char_spacing[i]=0;d->field_spacing_changed[i]=false;
-  d->field_box_live[i]=m&&m->text_box_present;d->field_box_types[i]=m&&m->text_box_present?m->text_box_type:1;
-  d->field_margins[i]=m&&m->text_box_present?m->text_margin:0;
-  d->field_borders[i]=m&&m->text_box_present?m->text_border:0;
-  d->field_box_shadows[i]=m&&m->text_box_present?m->text_box_shadow:0;
-  d->field_box_bg[i]=m&&m->text_box_present?m->text_box_bg:0xffffff;
-  d->field_box_paint[i]=m&&m->text_box_present;
-  d->field_word_wrap[i]=!m||!m->text_box_present||m->text_word_wrap;
-  d->field_widths[i]=m?m->width:0;d->field_heights[i]=m?m->height:0;
-  d->field_content_heights[i]=0;d->field_measure_revision[i]=0;
-  d->field_editable[i] = m && m->editable;
-  return (int)i;
-}
-#include "text_box.inc"
-#include "buttons.inc"
-static void format_clear(dg_runtime_t *,uint32_t);
 #include "d6.inc"
-static unsigned frame_number(dg_runtime_t *d, lv_t value);
+static inline unsigned frame_number(dg_runtime_t *d, lv_t value) {
+  return dg_frame_number(d, value);
+}
 #include "d5.inc"
 #include "d10.inc"
 #include "swa.inc"
-#include "text_format.inc"
 static lv_t behavior_property(dg_runtime_t *d, unsigned channel, const char *name) {
   lv_runtime_t *r = d->values;
   lv_t list = r->roots[DG_BEHAVIOR_ROOT + channel];
@@ -1416,7 +1376,6 @@ static __attribute__((noinline)) lv_t marker_list(lv_runtime_t *r, dg_runtime_t 
     lv_set_at(r, result, i + 1, lv_text(r, d->movie->labels[i].name, false));
   return result;
 }
-#include "film_children.inc"
 static lv_t get(lv_runtime_t *, const char *, lv_t);
 static void set(lv_runtime_t *, const char *, lv_t, lv_t);
 static bool call(lv_runtime_t *, const char *, unsigned, const lv_t *, lv_t *, bool *);
@@ -2477,14 +2436,14 @@ static void set_value(lv_runtime_t *r, const char *name, lv_t owner, lv_t value)
   error(d, "unimplemented property setter", name);
 #endif
 }
-static const char *basename_(const char *path) {
+const char *dg_basename(const char *path) {
   const char *base = path;
   for (; *path; path++)
     if (*path == '/' || *path == '\\' || *path == ':')
       base = path + 1;
   return base;
 }
-static unsigned frame_number(dg_runtime_t *d, lv_t value) {
+unsigned dg_frame_number(dg_runtime_t *d, lv_t value) {
   if (lv_type(value) == LV_NUMBER)
     return (unsigned)lv_integer(d->values, value);
   const char *name = lv_cstr(d->values, value);
@@ -3600,7 +3559,7 @@ static bool call_value(lv_runtime_t *r, const char *name, unsigned argc,
 #undef N
 #undef ARITY
 }
-static lv_t reference(lv_runtime_t *r, const char *kind, lv_t value, lv_t library) {
+lv_t dg_reference(lv_runtime_t *r, const char *kind, lv_t value, lv_t library) {
   dg_runtime_t *base = r->context;
   dg_runtime_t *target = NULL;
   bool d10 = dg_p_d10(&base->profile);
@@ -4224,8 +4183,8 @@ static unsigned sprite_member_script(dg_runtime_t *d, unsigned channel) {
   }
   return member;
 }
-static bool sprite_event(dg_runtime_t *d, const char *event, unsigned channel,
-                          unsigned mask) {
+bool dg_sprite_event(dg_runtime_t *d, const char *event, unsigned channel,
+                     unsigned mask) {
   if (dg_p_d10(&d->profile) && d->linked_parent && !(d->linked_flags & 16)) return false;
   if (!channel || channel >= dg_p_sprite_limit(&d->profile))
     return false;
@@ -5453,5 +5412,3 @@ bool dg_service(dg_runtime_t *d, unsigned budget) {
   }
   return !r->failed;
 }
-#include "linked.inc"
-#include "window.inc"

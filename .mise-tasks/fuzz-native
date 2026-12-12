@@ -51,6 +51,8 @@ for profile in d6 d85; do
     binary="build/validation/native-fuzz/fuzz-runtime-$profile"
     "$cc" "${flags[@]}" "${options[@]}" -fsanitize=fuzzer,address,undefined \
         tools/validation/fuzz-runtime.c runtime/compositor/compositor.c runtime/director/director.c \
+        runtime/director/text_fields.c runtime/director/film_children.c \
+        runtime/director/linked_windows.c \
         runtime/director/imaging.c runtime/director/user_files.c runtime/director/shape.c \
         runtime/flash/avm1.c runtime/flash/avm1_native.c runtime/flash/flash_runtime.c \
         runtime/flash/flash_bridge.c runtime/lingo/lingo_runtime.c runtime/package/package.c \
