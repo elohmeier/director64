@@ -32,8 +32,11 @@
 #define DG_FIELD_COLOR_ROOT (DG_FIELD_TEXT_ROOT + DG_FIELDS)
 #define DG_TRAILS 256
 // Stage commits no longer yield per object. Bound service work so dense script
-// loops leave time for input, audio and drawing at the 60 Hz service rate.
-#define DG_SERVICE_BUDGET 288
+// loops leave time for input, audio and drawing at the 60 Hz service rate, while
+// allowing multi-sprite idle sweeps (e.g. Findus 8.5 HOF's 30-sprite IdleObjekt
+// loop + updateStage) to finish atomically within a single tick without exposing
+// torn intermediate film-loop poses.
+#define DG_SERVICE_BUDGET 2048
 // A member id packs its file, its cast within that file and its number:
 // file << 21 | cast << 16 | number. Five cast bits hold the 17 cast
 // libraries a Findus 8.5 movie keeps in one file.
