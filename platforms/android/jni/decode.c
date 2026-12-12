@@ -179,9 +179,13 @@ static bool append(growing_t *g, const int16_t *frames, size_t count, unsigned i
     g->pcm = grown;
     g->cap = cap;
   }
-  for (size_t i = 0; i < count; i++)
-    for (unsigned c = 0; c < out_channels; c++)
-      g->pcm[(g->frames + i) * out_channels + c] = frames[i * in_channels + c];
+  if (in_channels == out_channels) {
+    memcpy(&g->pcm[g->frames * out_channels], frames, count * out_channels * sizeof(*frames));
+  } else {
+    for (size_t i = 0; i < count; i++)
+      for (unsigned c = 0; c < out_channels; c++)
+        g->pcm[(g->frames + i) * out_channels + c] = frames[i * in_channels + c];
+  }
   g->frames += count;
   return true;
 }

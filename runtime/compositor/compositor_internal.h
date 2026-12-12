@@ -9,6 +9,7 @@
 // relevant state, not a hash: collisions cannot reuse the wrong picture.
 typedef struct wc_cached_plane {
   struct wc_cached_plane *next;
+  struct wc_cached_plane *hash_next;
   wc_image_t image;
   uint64_t key_hash;
   size_t key_bytes;
@@ -58,8 +59,52 @@ static inline void film_destination_bounds(const wc_t *c, int *l, int *t,
   wc_clip_rect(c, l, t, r, b);
 }
 
+// For a separable (raster-aligned translation) film stack, maps child rect
+// [l,t,r,b) to stage coordinates via net integer offset (*dx,*dy) and clips
+// it against every ancestor film rect and c->clip_{l,t,r,b}.
+static inline bool wc_film_separable_rect(const wc_t *c, int l, int t, int r, int b,
+                                          int *dx_out, int *dy_out,
+                                          int *cl_out, int *ct_out,
+                                          int *cr_out, int *cb_out) {
+  if (!c->film_transform_count) {
+    *dx_out = *dy_out = 0;
+    *cl_out = l; *ct_out = t; *cr_out = r; *cb_out = b;
+    wc_clip_rect(c, cl_out, ct_out, cr_out, cb_out);
+    return true;
+  }
+  if (!dg_film_transform_separable(c->film_transform, c->film_transform_count))
+    return false;
+  int64_t dx = 0, dy = 0;
+  int64_t fl = l, ft = t, fr = r, fb = b;
+  for (unsigned i = c->film_transform_count; i-- > 0;) {
+    const dg_film_transform_t *f = &c->film_transform[i];
+    int64_t sx = (int64_t)f->quad[0] - (int64_t)f->left;
+    int64_t sy = (int64_t)f->quad[1] - (int64_t)f->top;
+    dx += sx; dy += sy;
+    fl += sx; fr += sx; ft += sy; fb += sy;
+    if (fl < (int64_t)f->quad[0]) fl = (int64_t)f->quad[0];
+    if (ft < (int64_t)f->quad[1]) ft = (int64_t)f->quad[1];
+    if (fr > (int64_t)f->quad[4]) fr = (int64_t)f->quad[4];
+    if (fb > (int64_t)f->quad[5]) fb = (int64_t)f->quad[5];
+  }
+  if (fl < c->clip_l) fl = c->clip_l;
+  if (ft < c->clip_t) ft = c->clip_t;
+  if (fr > c->clip_r) fr = c->clip_r;
+  if (fb > c->clip_b) fb = c->clip_b;
+  *dx_out = (int)dx;
+  *dy_out = (int)dy;
+  *cl_out = (int)fl;
+  *ct_out = (int)ft;
+  *cr_out = (int)fr;
+  *cb_out = (int)fb;
+  return true;
+}
+
 // Image decoding, LRU cache, derived plane cache, and Mask9 composition
 // (compositor_images.c).
+uint32_t wc_alloc_gpu_id(wc_t *c);
+void wc_gpu_flush_cpu(wc_t *c);
+void wc_gpu_prepare_cpu(wc_t *c, int l, int t, int r, int b);
 void wc_evict_image(wc_t *c, wc_image_t *image);
 void wc_plane_evict(wc_t *c, wc_cached_plane_t *plane);
 const wc_image_t *wc_plane_find(wc_t *c, unsigned kind, const void *key,

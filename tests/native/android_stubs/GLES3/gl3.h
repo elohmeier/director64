@@ -33,7 +33,9 @@ typedef ptrdiff_t GLsizeiptr;
 #define GL_TEXTURE_2D 0x0DE1
 #define GL_UNSIGNED_BYTE 0x1401
 #define GL_FLOAT 0x1406
+#define GL_RED 0x1903
 #define GL_RGBA 0x1908
+#define GL_R8 0x8229
 #define GL_NEAREST 0x2600
 #define GL_LINEAR 0x2601
 #define GL_TEXTURE_MAG_FILTER 0x2800
@@ -46,6 +48,7 @@ typedef ptrdiff_t GLsizeiptr;
 #define GL_CLAMP_TO_EDGE 0x812F
 #define GL_TEXTURE0 0x84C0
 #define GL_TEXTURE1 0x84C1
+#define GL_TEXTURE2 0x84C2
 #define GL_ARRAY_BUFFER 0x8892
 #define GL_STREAM_DRAW 0x88E0
 #define GL_FRAGMENT_SHADER 0x8B30
@@ -104,6 +107,7 @@ void glTexSubImage2D(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLen
 void glUniform1i(GLint, GLint);
 void glUniform1ui(GLint, GLuint);
 void glUniform2f(GLint, GLfloat, GLfloat);
+void glUniform2fv(GLint, GLsizei, const GLfloat *);
 void glUniform2i(GLint, GLint, GLint);
 void glUniform3ui(GLint, GLuint, GLuint, GLuint);
 void glUseProgram(GLuint);

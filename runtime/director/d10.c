@@ -748,21 +748,27 @@ static void d10_video_init(dg_runtime_t *d, dg_sprite_t *s) {
   const dg_member_t *m = dg_member(d, s->value.member);
   s->media_member = s->value.member;
   s->media_frame = UINT32_MAX;
+  s->media_kind = (m && m->source_xtra == 1 && m->film_count) ? 2u
+                  : dg_is_video(m)                            ? 1u
+                                                              : 0u;
   s->video_time = 0;
   s->video_start = 0;
   s->video_stop = 0;
   s->video_volume = 255;
   s->video_serial++;
-  s->video_rate = dg_is_video(m) && m->samples && !(m->video_flags & 256) ? 1 : 0;
+  s->video_rate = s->media_kind == 1u && m->samples && !(m->video_flags & 256) ? 1 : 0;
 }
 void d10_video_tick(dg_runtime_t *d) {
   for (unsigned i = 1; i < DG_SPRITES; i++) {
     dg_sprite_t *s = &d->sprites[i];
     if (!s->value.type && !s->media_member)
       continue;
-    d10_video_init(d, s);
-    const dg_member_t *m = s->value.type ? dg_member(d, s->value.member) : NULL;
-    if (m && m->source_xtra == 1 && m->film_count) {
+    if (s->media_member != s->value.member)
+      d10_video_init(d, s);
+    if (!s->value.type || !s->media_kind)
+      continue;
+    const dg_member_t *m = dg_member(d, s->value.member);
+    if (s->media_kind == 2u && m) {
       dg_flash_tick(d,s,m);
       if (m->flash_direct_to_stage && dg_flash_rate(d,m,s,NULL) && dg_flash_step_sprite(d,s,m))
         dg_sprite_changed(d,i);

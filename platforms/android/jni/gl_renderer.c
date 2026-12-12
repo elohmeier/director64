@@ -41,18 +41,20 @@ struct d64_gl {
 
   GLint max_tex_size;
   GLuint vao;
-  GLuint vbo;
   GLuint scene_fbo;
   GLuint scene_tex;
   GLuint stage_tex;
   GLuint transient_tex;
   unsigned transient_w, transient_h;
+  GLuint video_y_tex, video_u_tex, video_v_tex;
+  unsigned video_w, video_h, video_rev;
   GLuint cursor_tex;
   uint64_t cursor_key;
   unsigned cursor_w, cursor_h;
 
   GLuint sprite_prog;
   GLint loc_inv_stage;
+  GLint loc_quad;
   GLint loc_tex;
   GLint loc_src_size;
   GLint loc_src_origin;
@@ -67,11 +69,23 @@ struct d64_gl {
   GLint loc_ink36_key;
   GLint loc_ink36_fore;
 
+  GLuint yuv_prog;
+  GLint loc_yuv_inv_stage;
+  GLint loc_yuv_quad;
+  GLint loc_yuv_y;
+  GLint loc_yuv_u;
+  GLint loc_yuv_v;
+  GLint loc_yuv_size;
+  GLint loc_yuv_uv_size;
+  GLint loc_yuv_flip;
+  GLint loc_yuv_opacity;
+
   GLuint present_prog;
   GLint loc_present_tex;
 
   GLuint cursor_prog;
   GLint loc_cursor_inv_stage;
+  GLint loc_cursor_quad;
   GLint loc_cursor_tex;
   GLint loc_cursor_scene;
   GLint loc_cursor_size;
@@ -90,13 +104,16 @@ struct d64_gl {
 
 static const char SPRITE_VS[] =
     "#version 300 es\n"
-    "layout(location = 0) in vec2 a_pos;\n"
-    "layout(location = 1) in vec2 a_uv;\n"
     "uniform vec2 u_inv_stage;\n"
+    "uniform vec2 u_quad[4];\n"
     "out vec2 v_uv;\n"
     "void main() {\n"
-    "  gl_Position = vec4(a_pos * u_inv_stage - 1.0, 0.0, 1.0);\n"
-    "  v_uv = a_uv;\n"
+    "  const int idx[6] = int[6](0, 1, 2, 0, 2, 3);\n"
+    "  const vec2 uvs[4] = vec2[4](vec2(0.0, 0.0), vec2(1.0, 0.0),\n"
+    "                              vec2(1.0, 1.0), vec2(0.0, 1.0));\n"
+    "  int i = idx[gl_VertexID];\n"
+    "  gl_Position = vec4(u_quad[i] * u_inv_stage - 1.0, 0.0, 1.0);\n"
+    "  v_uv = uvs[i];\n"
     "}\n";
 
 static const char SPRITE_FS[] =
@@ -161,6 +178,38 @@ static const char SPRITE_FS[] =
     "  frag_color = vec4(vec3(s.rgb) / 255.0, alpha);\n"
     "}\n";
 
+static const char VIDEO_YUV_FS[] =
+    "#version 300 es\n"
+    "precision highp float;\n"
+    "precision highp int;\n"
+    "in vec2 v_uv;\n"
+    "uniform sampler2D u_tex_y;\n"
+    "uniform sampler2D u_tex_u;\n"
+    "uniform sampler2D u_tex_v;\n"
+    "uniform ivec2 u_vid_size;\n"
+    "uniform ivec2 u_uv_size;\n"
+    "uniform ivec2 u_flip;\n"
+    "uniform uint u_opacity;\n"
+    "out vec4 frag_color;\n"
+    "void main() {\n"
+    "  vec2 uv = v_uv;\n"
+    "  if (u_flip.x != 0) uv.x = 1.0 - uv.x;\n"
+    "  if (u_flip.y != 0) uv.y = 1.0 - uv.y;\n"
+    "  int sx = clamp(int(floor(uv.x * float(u_vid_size.x))), 0, u_vid_size.x - 1);\n"
+    "  int sy = clamp(int(floor(uv.y * float(u_vid_size.y))), 0, u_vid_size.y - 1);\n"
+    "  int cx = clamp(sx >> 1, 0, u_uv_size.x - 1);\n"
+    "  int cy = clamp(sy >> 1, 0, u_uv_size.y - 1);\n"
+    "  int yv = int(round(texelFetch(u_tex_y, ivec2(sx, sy), 0).r * 255.0));\n"
+    "  int d = int(round(texelFetch(u_tex_u, ivec2(cx, cy), 0).r * 255.0)) - 128;\n"
+    "  int e = int(round(texelFetch(u_tex_v, ivec2(cx, cy), 0).r * 255.0)) - 128;\n"
+    "  int c = (yv - 16) * 298;\n"
+    "  int r = clamp((c + 409 * e + 128) >> 8, 0, 255);\n"
+    "  int g = clamp((c - 100 * d - 208 * e + 128) >> 8, 0, 255);\n"
+    "  int b = clamp((c + 516 * d + 128) >> 8, 0, 255);\n"
+    "  float alpha = (u_opacity >= 100u) ? 1.0 : (float((255u * u_opacity) / 100u) / 255.0);\n"
+    "  frag_color = vec4(float(r) / 255.0, float(g) / 255.0, float(b) / 255.0, alpha);\n"
+    "}\n";
+
 static const char PRESENT_VS[] =
     "#version 300 es\n"
     "out vec2 v_uv;\n"
@@ -184,16 +233,20 @@ static const char PRESENT_FS[] =
 
 static const char CURSOR_VS[] =
     "#version 300 es\n"
-    "layout(location = 0) in vec2 a_pos;\n"
-    "layout(location = 1) in vec2 a_uv;\n"
     "uniform vec2 u_inv_stage;\n"
+    "uniform vec2 u_quad[4];\n"
     "out vec2 v_cuv;\n"
     "out vec2 v_suv;\n"
     "void main() {\n"
-    "  vec2 ndc = a_pos * u_inv_stage - 1.0;\n"
+    "  const int idx[6] = int[6](0, 1, 2, 0, 2, 3);\n"
+    "  const vec2 uvs[4] = vec2[4](vec2(0.0, 0.0), vec2(1.0, 0.0),\n"
+    "                              vec2(1.0, 1.0), vec2(0.0, 1.0));\n"
+    "  int i = idx[gl_VertexID];\n"
+    "  vec2 pos = u_quad[i];\n"
+    "  vec2 ndc = pos * u_inv_stage - 1.0;\n"
     "  gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);\n"
-    "  v_cuv = a_uv;\n"
-    "  v_suv = a_pos * (u_inv_stage * 0.5);\n"
+    "  v_cuv = uvs[i];\n"
+    "  v_suv = pos * (u_inv_stage * 0.5);\n"
     "}\n";
 
 static const char CURSOR_FS[] =
@@ -501,12 +554,14 @@ static bool init_gl_programs(d64_gl_t *gl) {
     gl->max_tex_size = 2048;
 
   gl->sprite_prog = link_program(SPRITE_VS, SPRITE_FS);
+  gl->yuv_prog = link_program(SPRITE_VS, VIDEO_YUV_FS);
   gl->present_prog = link_program(PRESENT_VS, PRESENT_FS);
   gl->cursor_prog = link_program(CURSOR_VS, CURSOR_FS);
-  if (!gl->sprite_prog || !gl->present_prog || !gl->cursor_prog)
+  if (!gl->sprite_prog || !gl->yuv_prog || !gl->present_prog || !gl->cursor_prog)
     return false;
 
   gl->loc_inv_stage = glGetUniformLocation(gl->sprite_prog, "u_inv_stage");
+  gl->loc_quad = glGetUniformLocation(gl->sprite_prog, "u_quad");
   gl->loc_tex = glGetUniformLocation(gl->sprite_prog, "u_tex");
   gl->loc_src_size = glGetUniformLocation(gl->sprite_prog, "u_src_size");
   gl->loc_src_origin = glGetUniformLocation(gl->sprite_prog, "u_src_origin");
@@ -521,29 +576,27 @@ static bool init_gl_programs(d64_gl_t *gl) {
   gl->loc_ink36_key = glGetUniformLocation(gl->sprite_prog, "u_ink36_key");
   gl->loc_ink36_fore = glGetUniformLocation(gl->sprite_prog, "u_ink36_fore");
 
+  gl->loc_yuv_inv_stage = glGetUniformLocation(gl->yuv_prog, "u_inv_stage");
+  gl->loc_yuv_quad = glGetUniformLocation(gl->yuv_prog, "u_quad");
+  gl->loc_yuv_y = glGetUniformLocation(gl->yuv_prog, "u_tex_y");
+  gl->loc_yuv_u = glGetUniformLocation(gl->yuv_prog, "u_tex_u");
+  gl->loc_yuv_v = glGetUniformLocation(gl->yuv_prog, "u_tex_v");
+  gl->loc_yuv_size = glGetUniformLocation(gl->yuv_prog, "u_vid_size");
+  gl->loc_yuv_uv_size = glGetUniformLocation(gl->yuv_prog, "u_uv_size");
+  gl->loc_yuv_flip = glGetUniformLocation(gl->yuv_prog, "u_flip");
+  gl->loc_yuv_opacity = glGetUniformLocation(gl->yuv_prog, "u_opacity");
+
   gl->loc_present_tex = glGetUniformLocation(gl->present_prog, "u_tex");
 
   gl->loc_cursor_inv_stage = glGetUniformLocation(gl->cursor_prog, "u_inv_stage");
+  gl->loc_cursor_quad = glGetUniformLocation(gl->cursor_prog, "u_quad");
   gl->loc_cursor_tex = glGetUniformLocation(gl->cursor_prog, "u_cursor");
   gl->loc_cursor_scene = glGetUniformLocation(gl->cursor_prog, "u_scene");
   gl->loc_cursor_size = glGetUniformLocation(gl->cursor_prog, "u_cursor_size");
   gl->loc_cursor_stage_size = glGetUniformLocation(gl->cursor_prog, "u_stage_size");
 
   glGenVertexArrays(1, &gl->vao);
-  glGenBuffers(1, &gl->vbo);
-  if (!gl->vao || !gl->vbo)
-    return false;
-  glBindVertexArray(gl->vao);
-  glBindBuffer(GL_ARRAY_BUFFER, gl->vbo);
-  glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(6 * 4 * sizeof(float)), NULL,
-               GL_STREAM_DRAW);
-  glEnableVertexAttribArray(0);
-  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (const void *)0);
-  glEnableVertexAttribArray(1);
-  glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float),
-                        (const void *)(2 * sizeof(float)));
-  glBindVertexArray(0);
-  return true;
+  return gl->vao != 0;
 }
 
 static void destroy_gl_objects(d64_gl_t *gl) {
@@ -560,6 +613,11 @@ static void destroy_gl_objects(d64_gl_t *gl) {
     gl->transient_tex = 0;
     gl->transient_w = gl->transient_h = 0;
   }
+  GLuint vtex[3] = {gl->video_y_tex, gl->video_u_tex, gl->video_v_tex};
+  for (int i = 0; i < 3; i++)
+    if (vtex[i]) glDeleteTextures(1, &vtex[i]);
+  gl->video_y_tex = gl->video_u_tex = gl->video_v_tex = 0;
+  gl->video_w = gl->video_h = gl->video_rev = 0;
   if (gl->cursor_tex) {
     glDeleteTextures(1, &gl->cursor_tex);
     gl->cursor_tex = 0;
@@ -567,10 +625,6 @@ static void destroy_gl_objects(d64_gl_t *gl) {
     gl->cursor_w = gl->cursor_h = 0;
   }
   destroy_stage_resources(gl);
-  if (gl->vbo) {
-    glDeleteBuffers(1, &gl->vbo);
-    gl->vbo = 0;
-  }
   if (gl->vao) {
     glDeleteVertexArrays(1, &gl->vao);
     gl->vao = 0;
@@ -578,6 +632,10 @@ static void destroy_gl_objects(d64_gl_t *gl) {
   if (gl->sprite_prog) {
     glDeleteProgram(gl->sprite_prog);
     gl->sprite_prog = 0;
+  }
+  if (gl->yuv_prog) {
+    glDeleteProgram(gl->yuv_prog);
+    gl->yuv_prog = 0;
   }
   if (gl->present_prog) {
     glDeleteProgram(gl->present_prog);
@@ -751,31 +809,104 @@ static bool gl_draw_bitmap(void *ctx, const wc_gpu_bitmap_t *cmd) {
                (cmd->ink36_fore_rgb >> 8) & 255u,
                (cmd->ink36_fore_rgb >> 16) & 255u);
 
-  float x0, y0, x1, y1, x2, y2, x3, y3;
+  float quad[8];
   if (cmd->has_quad) {
-    x0 = cmd->quad[0]; y0 = cmd->quad[1];
-    x1 = cmd->quad[2]; y1 = cmd->quad[3];
-    x2 = cmd->quad[4]; y2 = cmd->quad[5];
-    x3 = cmd->quad[6]; y3 = cmd->quad[7];
+    memcpy(quad, cmd->quad, sizeof(quad));
   } else {
-    x0 = (float)cmd->dst_l; y0 = (float)cmd->dst_t;
-    x1 = (float)cmd->dst_r; y1 = (float)cmd->dst_t;
-    x2 = (float)cmd->dst_r; y2 = (float)cmd->dst_b;
-    x3 = (float)cmd->dst_l; y3 = (float)cmd->dst_b;
+    quad[0] = (float)cmd->dst_l; quad[1] = (float)cmd->dst_t;
+    quad[2] = (float)cmd->dst_r; quad[3] = (float)cmd->dst_t;
+    quad[4] = (float)cmd->dst_r; quad[5] = (float)cmd->dst_b;
+    quad[6] = (float)cmd->dst_l; quad[7] = (float)cmd->dst_b;
   }
-  const float verts[6 * 4] = {
-      x0, y0, 0.0f, 0.0f,
-      x1, y1, 1.0f, 0.0f,
-      x2, y2, 1.0f, 1.0f,
-      x0, y0, 0.0f, 0.0f,
-      x2, y2, 1.0f, 1.0f,
-      x3, y3, 0.0f, 1.0f,
-  };
+  glUniform2fv(gl->loc_quad, 4, quad);
   glBindVertexArray(gl->vao);
-  glBindBuffer(GL_ARRAY_BUFFER, gl->vbo);
-  glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)sizeof(verts), verts);
   glDrawArrays(GL_TRIANGLES, 0, 6);
   glBindVertexArray(0);
+  return true;
+}
+
+static void upload_r8_plane(GLuint tex, unsigned w, unsigned h,
+                            unsigned stride, const uint8_t *plane, bool alloc) {
+  glBindTexture(GL_TEXTURE_2D, tex);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, stride && stride != w ? (GLint)stride : 0);
+  if (alloc) {
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, (GLsizei)w, (GLsizei)h, 0,
+                 GL_RED, GL_UNSIGNED_BYTE, plane);
+  } else {
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)w, (GLsizei)h,
+                    GL_RED, GL_UNSIGNED_BYTE, plane);
+  }
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+}
+
+static bool gl_draw_video_yuv(void *ctx, const wc_gpu_video_yuv_t *cmd) {
+  d64_gl_t *gl = (d64_gl_t *)ctx;
+  if (!gl || !gl->scene_bound || !cmd || !cmd->y || !cmd->u || !cmd->v ||
+      !cmd->width || !cmd->height)
+    return false;
+  if ((GLint)cmd->width > gl->max_tex_size || (GLint)cmd->height > gl->max_tex_size)
+    return false;
+  unsigned uv_w = (cmd->width + 1u) / 2u;
+  unsigned uv_h = (cmd->height + 1u) / 2u;
+  if (!gl->video_y_tex) {
+    GLuint t[3] = {0, 0, 0};
+    glGenTextures(3, t);
+    gl->video_y_tex = t[0];
+    gl->video_u_tex = t[1];
+    gl->video_v_tex = t[2];
+    if (!gl->video_y_tex || !gl->video_u_tex || !gl->video_v_tex)
+      return false;
+  }
+  bool realloc_tex = gl->video_w != cmd->width || gl->video_h != cmd->height;
+  if (realloc_tex || gl->video_rev != cmd->revision || cmd->revision == 0) {
+    upload_r8_plane(gl->video_y_tex, cmd->width, cmd->height, cmd->y_stride,
+                    cmd->y, realloc_tex);
+    upload_r8_plane(gl->video_u_tex, uv_w, uv_h, cmd->u_stride, cmd->u,
+                    realloc_tex);
+    upload_r8_plane(gl->video_v_tex, uv_w, uv_h, cmd->v_stride, cmd->v,
+                    realloc_tex);
+    gl->video_w = cmd->width;
+    gl->video_h = cmd->height;
+    gl->video_rev = cmd->revision;
+  }
+  glScissor(cmd->clip_l, cmd->clip_t, cmd->clip_r - cmd->clip_l,
+            cmd->clip_b - cmd->clip_t);
+  glUseProgram(gl->yuv_prog);
+  glUniform2f(gl->loc_yuv_inv_stage, 2.0f / (float)gl->stage_w,
+              2.0f / (float)gl->stage_h);
+  float quad[8];
+  if (cmd->has_quad) {
+    memcpy(quad, cmd->quad, sizeof(quad));
+  } else {
+    quad[0] = (float)cmd->dst_l; quad[1] = (float)cmd->dst_t;
+    quad[2] = (float)cmd->dst_r; quad[3] = (float)cmd->dst_t;
+    quad[4] = (float)cmd->dst_r; quad[5] = (float)cmd->dst_b;
+    quad[6] = (float)cmd->dst_l; quad[7] = (float)cmd->dst_b;
+  }
+  glUniform2fv(gl->loc_yuv_quad, 4, quad);
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, gl->video_y_tex);
+  glUniform1i(gl->loc_yuv_y, 0);
+  glActiveTexture(GL_TEXTURE1);
+  glBindTexture(GL_TEXTURE_2D, gl->video_u_tex);
+  glUniform1i(gl->loc_yuv_u, 1);
+  glActiveTexture(GL_TEXTURE2);
+  glBindTexture(GL_TEXTURE_2D, gl->video_v_tex);
+  glUniform1i(gl->loc_yuv_v, 2);
+  glUniform2i(gl->loc_yuv_size, (GLint)cmd->width, (GLint)cmd->height);
+  glUniform2i(gl->loc_yuv_uv_size, (GLint)uv_w, (GLint)uv_h);
+  glUniform2i(gl->loc_yuv_flip, cmd->flip_h ? 1 : 0, cmd->flip_v ? 1 : 0);
+  glUniform1ui(gl->loc_yuv_opacity, cmd->opacity);
+  glBindVertexArray(gl->vao);
+  glDrawArrays(GL_TRIANGLES, 0, 6);
+  glBindVertexArray(0);
+  glActiveTexture(GL_TEXTURE0);
   return true;
 }
 
@@ -863,6 +994,7 @@ wc_gpu_t d64_gl_gpu(d64_gl_t *gl) {
       .begin_scene = gl_begin_scene,
       .clear_rect = gl_clear_rect,
       .draw_bitmap = gl_draw_bitmap,
+      .draw_video_yuv = gl_draw_video_yuv,
       .upload_rect = gl_upload_rect,
       .readback_rect = gl_readback_rect,
       .evict_texture = gl_evict_texture,
@@ -983,17 +1115,14 @@ static void draw_cursor_overlay(d64_gl_t *gl, const wc_gpu_cursor_t *cursor) {
   float y0 = (float)cursor->y;
   float x1 = (float)(cursor->x + (int)cursor->width);
   float y1 = (float)(cursor->y + (int)cursor->height);
-  const float verts[6 * 4] = {
-      x0, y0, 0.0f, 0.0f,
-      x1, y0, 1.0f, 0.0f,
-      x1, y1, 1.0f, 1.0f,
-      x0, y0, 0.0f, 0.0f,
-      x1, y1, 1.0f, 1.0f,
-      x0, y1, 0.0f, 1.0f,
+  const float quad[8] = {
+      x0, y0,
+      x1, y0,
+      x1, y1,
+      x0, y1,
   };
+  glUniform2fv(gl->loc_cursor_quad, 4, quad);
   glBindVertexArray(gl->vao);
-  glBindBuffer(GL_ARRAY_BUFFER, gl->vbo);
-  glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)sizeof(verts), verts);
   glDrawArrays(GL_TRIANGLES, 0, 6);
   glBindVertexArray(0);
   glActiveTexture(GL_TEXTURE0);

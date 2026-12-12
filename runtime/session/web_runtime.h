@@ -59,6 +59,8 @@ typedef struct {
   // The frame a sprite's player shows, RGBA8888; false while none decoded.
   bool (*video_frame)(void *ctx, unsigned sprite, uint32_t *out, uint32_t cap,
                       unsigned *width, unsigned *height);
+  // Optional zero-copy planar YUV420 view for GPU BT.601 conversion.
+  bool (*video_yuv)(void *ctx, unsigned sprite, wc_video_yuv_t *out);
   // Changes whenever a player has decoded a new frame.
   unsigned (*video_revision)(void *ctx);
   // Independent SWF event voice. NULL stops it; repeated IDs update gain

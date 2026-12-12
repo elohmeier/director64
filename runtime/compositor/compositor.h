@@ -35,6 +35,14 @@ typedef struct {
   unsigned face; // bold1, italic2, underline4, strikeout8.
 } wc_text_style_t;
 
+// Planar YUV420 (BT.601 limited range) video frame view for GPU conversion.
+typedef struct {
+  const uint8_t *y, *u, *v;
+  unsigned width, height;
+  unsigned y_stride, u_stride, v_stride;
+  unsigned revision;
+} wc_video_yuv_t;
+
 typedef struct {
   uint32_t (*read)(void *ctx, const char *name, uint8_t *out, uint32_t cap);
   // Optional zero-copy view into immutable stored asset bytes (e.g. mmap'd APK pack).
@@ -56,6 +64,9 @@ typedef struct {
   // (at most `cap` pixels); returns false while none is decoded. Optional.
   bool (*video_frame)(void *ctx, const dg_runtime_t *owner, unsigned sprite, uint32_t *out, uint32_t cap,
                       unsigned *width, unsigned *height);
+  // Optional zero-copy planar YUV420 view for GPU BT.601 conversion.
+  bool (*video_yuv)(void *ctx, const dg_runtime_t *owner, unsigned sprite,
+                    wc_video_yuv_t *out);
 } wc_host_t;
 
 typedef struct {
@@ -92,6 +103,20 @@ typedef struct {
   uint32_t pixels[64 * 64];
 } wc_gpu_cursor_t;
 
+// Planar YUV420 (BT.601 limited range) video draw command for GPU compositing.
+typedef struct {
+  const uint8_t *y, *u, *v;
+  unsigned width, height;
+  unsigned y_stride, u_stride, v_stride;
+  unsigned revision;
+  int dst_l, dst_t, dst_r, dst_b;
+  int clip_l, clip_t, clip_r, clip_b;
+  unsigned opacity;
+  bool flip_h, flip_v;
+  bool has_quad;
+  float quad[8];
+} wc_gpu_video_yuv_t;
+
 // Optional GPU compositor callbacks (OpenGL ES 3.0 on Android).
 // When unset (NULL callbacks), the compositor runs purely on CPU.
 typedef struct {
@@ -99,6 +124,7 @@ typedef struct {
   bool (*begin_scene)(void *ctx, unsigned width, unsigned height);
   void (*clear_rect)(void *ctx, int l, int t, int r, int b, uint32_t rgba);
   bool (*draw_bitmap)(void *ctx, const wc_gpu_bitmap_t *cmd);
+  bool (*draw_video_yuv)(void *ctx, const wc_gpu_video_yuv_t *cmd);
   void (*upload_rect)(void *ctx, const uint32_t *stage_pixels, unsigned stage_w,
                       int l, int t, int r, int b);
   bool (*readback_rect)(void *ctx, uint32_t *stage_pixels, unsigned stage_w,
@@ -132,7 +158,7 @@ typedef struct {
   unsigned cover_l, cover_t, cover_r, cover_b;
 } wc_image_t;
 
-enum { WC_IMAGE_SLOTS = 512, WC_IMAGE_HASH_SLOTS = 1024, WC_TEXT_SLOTS = 32, WC_CURSOR_SLOTS = 16 };
+enum { WC_IMAGE_SLOTS = 512, WC_IMAGE_HASH_SLOTS = 1024, WC_PLANE_HASH_SLOTS = 512, WC_TEXT_SLOTS = 32, WC_CURSOR_SLOTS = 16 };
 enum { WC_INVERSE_SCAN_RATIO = 4 };
 
 typedef struct {
@@ -178,6 +204,9 @@ typedef struct {
   // when the text has runs.
   uint8_t *runs;
   uint32_t *rgba;
+  uint32_t *gpu_rgba;
+  uint32_t gpu_id;
+  uint32_t gpu_color;
 } wc_text_t;
 
 typedef struct {
@@ -193,8 +222,9 @@ typedef struct {
   uint32_t pixels[WC_MAX_WIDTH * WC_MAX_HEIGHT];
   uint32_t *target; // temporary film target; NULL selects the stage
   wc_image_t images[WC_IMAGE_SLOTS];
-  uint16_t image_hash[WC_IMAGE_HASH_SLOTS]; // 0=empty, 0xffff=tombstone, else slot+1
+  uint16_t image_hash[WC_IMAGE_HASH_SLOTS]; // 0=empty, else slot+1
   struct wc_cached_plane *planes;
+  struct wc_cached_plane *plane_hash[WC_PLANE_HASH_SLOTS];
   size_t image_bytes, image_budget;
   wc_text_t texts[WC_TEXT_SLOTS];
   wc_cursor_t cursors[WC_CURSOR_SLOTS];

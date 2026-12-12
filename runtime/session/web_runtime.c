@@ -296,6 +296,12 @@ static bool video_frame(void *ctx, const dg_runtime_t *owner, unsigned sprite, u
   return host.video_frame &&
          host.video_frame(host.ctx, sprite, out, cap, width, height);
 }
+static bool video_yuv(void *ctx, const dg_runtime_t *owner, unsigned sprite,
+                      wc_video_yuv_t *out) {
+  (void)ctx;
+  sprite = dg_video_player_id(owner, sprite);
+  return host.video_yuv && host.video_yuv(host.ctx, sprite, out);
+}
 static bool text_position(void *ctx,uint32_t member,int position,int *x,int *y) {
   (void)ctx;dg_runtime_t *active=(dg_runtime_t *)values.context;
   if (dg_p_d10(&active->profile))
@@ -630,7 +636,8 @@ EMSCRIPTEN_KEEPALIVE int d64_boot(unsigned random_seed) {
                             .text = rasterize, .layout = layout,
                             .rich_text = modern ? rich_text : NULL,
                             .rich_layout = modern ? rich_layout : NULL,
-                            .video_frame = video_frame},
+                            .video_frame = video_frame,
+                            .video_yuv = host.video_yuv ? video_yuv : NULL},
                 (size_t)WEB_IMAGE_BUDGET, profile.stage_width, profile.stage_height);
   if (gpu_backend.begin_scene)
     wc_set_gpu(&compositor, gpu_backend);

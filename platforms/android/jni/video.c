@@ -35,6 +35,9 @@ typedef struct {
   int64_t shown_at,
       floor_at; // Presented timestamp and the current seek boundary.
   uint32_t *pixels;
+  uint8_t *y_plane, *u_plane, *v_plane;
+  unsigned yuv_w, yuv_h, frame_rev;
+  bool yuv_valid, pixels_valid;
 } player_t;
 
 typedef struct {
@@ -129,6 +132,9 @@ static void destroy(player_t *p) {
     AImageReader_delete(p->reader);
   free(p->frames);
   free(p->pixels);
+  free(p->y_plane);
+  free(p->u_plane);
+  free(p->v_plane);
   free(p);
 }
 
@@ -164,15 +170,6 @@ static bool convert(player_t *p, AImage *image) {
   if (width <= 0 || height <= 0 ||
       (size_t)width > SIZE_MAX / 4 / (size_t)height)
     return false;
-  if ((unsigned)width != p->width || (unsigned)height != p->height ||
-      !p->pixels) {
-    free(p->pixels);
-    p->width = (unsigned)width;
-    p->height = (unsigned)height;
-    p->pixels = malloc((size_t)width * (size_t)height * 4);
-    if (!p->pixels)
-      return false;
-  }
   uint8_t *planes[3];
   int lengths[3], rows[3], pixels[3];
   for (int i = 0; i < 3; i++) {
@@ -189,6 +186,61 @@ static bool convert(player_t *p, AImage *image) {
       return false;
   }
   const int y_stride = pixels[0], u_stride = pixels[1], v_stride = pixels[2];
+#if defined(DIRECTOR64_ANDROID_GL) && DIRECTOR64_ANDROID_GL
+  if (y_stride == 1 && (crop.left & 1) == 0 && (crop.top & 1) == 0) {
+    unsigned uw = (unsigned)(width + 1) / 2u;
+    unsigned uh = (unsigned)(height + 1) / 2u;
+    if (p->yuv_w != (unsigned)width || p->yuv_h != (unsigned)height ||
+        !p->y_plane || !p->u_plane || !p->v_plane) {
+      free(p->y_plane); free(p->u_plane); free(p->v_plane);
+      p->y_plane = malloc((size_t)width * (size_t)height);
+      p->u_plane = malloc((size_t)uw * (size_t)uh);
+      p->v_plane = malloc((size_t)uw * (size_t)uh);
+      if (!p->y_plane || !p->u_plane || !p->v_plane) {
+        free(p->y_plane); free(p->u_plane); free(p->v_plane);
+        p->y_plane = p->u_plane = p->v_plane = NULL;
+        p->yuv_w = p->yuv_h = 0;
+        return false;
+      }
+      p->yuv_w = (unsigned)width;
+      p->yuv_h = (unsigned)height;
+    }
+    p->width = (unsigned)width;
+    p->height = (unsigned)height;
+    for (int y = 0; y < height; y++)
+      memcpy(p->y_plane + (size_t)y * (size_t)width,
+             planes[0] + (size_t)(crop.top + y) * (size_t)rows[0] + (size_t)crop.left,
+             (size_t)width);
+    unsigned cx0 = (unsigned)crop.left / 2u;
+    unsigned cy0 = (unsigned)crop.top / 2u;
+    for (unsigned y = 0; y < uh; y++) {
+      const uint8_t *ur = planes[1] + (size_t)(cy0 + y) * (size_t)rows[1] + (size_t)cx0 * (size_t)u_stride;
+      const uint8_t *vr = planes[2] + (size_t)(cy0 + y) * (size_t)rows[2] + (size_t)cx0 * (size_t)v_stride;
+      uint8_t *ud = p->u_plane + (size_t)y * (size_t)uw;
+      uint8_t *vd = p->v_plane + (size_t)y * (size_t)uw;
+      if (u_stride == 1)
+        memcpy(ud, ur, uw);
+      else
+        for (unsigned x = 0; x < uw; x++) ud[x] = ur[x * (unsigned)u_stride];
+      if (v_stride == 1)
+        memcpy(vd, vr, uw);
+      else
+        for (unsigned x = 0; x < uw; x++) vd[x] = vr[x * (unsigned)v_stride];
+    }
+    p->yuv_valid = true;
+    p->pixels_valid = false;
+    return true;
+  }
+#endif
+  if ((unsigned)width != p->width || (unsigned)height != p->height ||
+      !p->pixels) {
+    free(p->pixels);
+    p->width = (unsigned)width;
+    p->height = (unsigned)height;
+    p->pixels = malloc((size_t)width * (size_t)height * 4);
+    if (!p->pixels)
+      return false;
+  }
   for (int y = 0; y < height; y++) {
     const uint8_t *yrow =
         planes[0] + (crop.top + y) * rows[0] + crop.left * y_stride;
@@ -289,6 +341,8 @@ static bool convert(player_t *p, AImage *image) {
       }
     }
   }
+  p->pixels_valid = true;
+  p->yuv_valid = false;
   return true;
 }
 
@@ -381,7 +435,7 @@ static void pump(player_t *p) {
         at > p->shown_at) {
       if (convert(p, image)) {
         p->shown_at = at;
-        revision++;
+        p->frame_rev = ++revision;
       } else
         snprintf(failure, sizeof(failure),
                  "Invalid video image planes or allocation failure");
@@ -425,6 +479,8 @@ static void seek(player_t *p, double time600, bool discontinuity) {
       p->shown_at = -1;
       free(p->pixels);
       p->pixels = NULL;
+      p->pixels_valid = false;
+      p->yuv_valid = false;
       revision++;
     }
   }
@@ -503,15 +559,68 @@ void video_update(unsigned sprite, const char *asset, const char *sound,
   e->serial = serial;
 }
 
+static bool materialize_rgba(player_t *p) {
+  if (p->pixels_valid && p->pixels)
+    return true;
+  if (!p->yuv_valid || !p->y_plane || !p->u_plane || !p->v_plane ||
+      !p->width || !p->height)
+    return false;
+  if (!p->pixels) {
+    p->pixels = malloc((size_t)p->width * (size_t)p->height * 4);
+    if (!p->pixels)
+      return false;
+  }
+  unsigned w = p->width, h = p->height, uw = (w + 1u) / 2u;
+  for (unsigned y = 0; y < h; y++) {
+    const uint8_t *yr = p->y_plane + (size_t)y * w;
+    const uint8_t *ur = p->u_plane + (size_t)(y >> 1) * uw;
+    const uint8_t *vr = p->v_plane + (size_t)(y >> 1) * uw;
+    uint32_t *out = p->pixels + (size_t)y * w;
+    for (unsigned x = 0; x < w; x++) {
+      int c = ((int)yr[x] - 16) * 298;
+      int d = (int)ur[x >> 1] - 128;
+      int e = (int)vr[x >> 1] - 128;
+      out[x] = (uint32_t)clamp8((c + 409 * e + 128) >> 8) |
+               (uint32_t)clamp8((c - 100 * d - 208 * e + 128) >> 8) << 8 |
+               (uint32_t)clamp8((c + 516 * d + 128) >> 8) << 16 | 0xff000000u;
+    }
+  }
+  p->pixels_valid = true;
+  return true;
+}
+
 bool video_frame(unsigned sprite, uint32_t *out, uint32_t cap, unsigned *width,
                  unsigned *height) {
   entry_t *e = find(sprite);
   player_t *p = e ? e->player : NULL;
-  if (!p || !p->pixels || p->width * p->height > cap)
+  if (!p || !p->width || !p->height || p->width * p->height > cap)
+    return false;
+  if (!materialize_rgba(p))
     return false;
   memcpy(out, p->pixels, (size_t)p->width * p->height * 4);
   *width = p->width;
   *height = p->height;
+  return true;
+}
+
+bool video_yuv(unsigned sprite, wc_video_yuv_t *out) {
+  entry_t *e = find(sprite);
+  player_t *p = e ? e->player : NULL;
+  if (!p || !p->yuv_valid || !p->y_plane || !p->u_plane || !p->v_plane ||
+      !p->width || !p->height)
+    return false;
+  unsigned uw = (p->width + 1u) / 2u;
+  *out = (wc_video_yuv_t){
+      .y = p->y_plane,
+      .u = p->u_plane,
+      .v = p->v_plane,
+      .width = p->width,
+      .height = p->height,
+      .y_stride = p->width,
+      .u_stride = uw,
+      .v_stride = uw,
+      .revision = p->frame_rev,
+  };
   return true;
 }
 

@@ -97,9 +97,14 @@ bool wc_draw_text(wc_t *c, const char *text, const wc_text_style_t *style,
   }
   if (!slot) {
     slot = oldest;
+    if (slot->gpu_id && c->gpu.evict_texture)
+      c->gpu.evict_texture(c->gpu.ctx, slot->gpu_id);
     free(slot->coverage);
     free(slot->runs);
     free(slot->rgba);slot->rgba=NULL;
+    free(slot->gpu_rgba);slot->gpu_rgba=NULL;
+    slot->gpu_id=0;
+    slot->gpu_color=0;
     slot->runs = NULL;
     slot->coverage = calloc((size_t)width * height, 1);
     if (!slot->coverage || !c->host.text(c->host.ctx, text, width, height,
@@ -128,9 +133,76 @@ bool wc_draw_text(wc_t *c, const char *text, const wc_text_style_t *style,
     }
   }
   slot->last = c->serial;
+  if (c->gpu_scene_open && !c->target && c->gpu.draw_bitmap) {
+    int fdx = 0, fdy = 0, cl = l, ct = t, cr = r, cb = b;
+    if (wc_film_separable_rect(c, l, t, r, b, &fdx, &fdy, &cl, &ct, &cr, &cb)) {
+      if (cr <= cl || cb <= ct)
+        return true;
+      uint32_t color_sig = color & 0xffffffu;
+      if (run_count) {
+        uint32_t h = color_sig ^ 0x9e3779b9u;
+        for (unsigned i = 0; i < run_count; i++)
+          h = (h ^ runs[i].rgb) * 16777619u;
+        color_sig = h | 0x01000000u;
+      }
+      if (!slot->gpu_rgba || slot->gpu_color != color_sig) {
+        if (!slot->gpu_rgba)
+          slot->gpu_rgba = malloc((size_t)width * (size_t)height * sizeof(uint32_t));
+        if (slot->gpu_rgba) {
+          if (slot->gpu_id && c->gpu.evict_texture)
+            c->gpu.evict_texture(c->gpu.ctx, slot->gpu_id);
+          slot->gpu_id = wc_alloc_gpu_id(c);
+          slot->gpu_color = color_sig;
+          size_t total = (size_t)width * (size_t)height;
+          const uint8_t *cov = slot->coverage;
+          const uint8_t *rp = slot->runs;
+          for (size_t i = 0; i < total; i++) {
+            unsigned cv = cov[i];
+            if (!cv) {
+              slot->gpu_rgba[i] = 0u;
+            } else {
+              unsigned run = rp ? rp[i] : 0u;
+              uint32_t rgb = (run && run <= run_count) ? runs[run - 1].rgb : color;
+              slot->gpu_rgba[i] = (rgb & 0xffffffu) | (cv << 24);
+            }
+          }
+        }
+      }
+      if (slot->gpu_rgba) {
+        wc_gpu_bitmap_t cmd = {
+            .tex_id = slot->gpu_id,
+            .pixels = slot->gpu_rgba,
+            .width = (unsigned)width,
+            .height = (unsigned)height,
+            .stride = (unsigned)width,
+            .source_width = (unsigned)width,
+            .source_height = (unsigned)visible_height,
+            .source_x = 0,
+            .source_y = -scroll,
+            .dst_l = l + fdx,
+            .dst_t = t + fdy,
+            .dst_r = r + fdx,
+            .dst_b = b + fdy,
+            .clip_l = cl,
+            .clip_t = ct,
+            .clip_r = cr,
+            .clip_b = cb,
+            .ink = 8,
+            .opacity = alpha >= 255u ? 100u : (alpha * 100u + 127u) / 255u,
+            .fore_rgb = 0u,
+            .back_rgb = 0xffffffu,
+        };
+        wc_gpu_flush_cpu(c);
+        if (c->gpu.draw_bitmap(c->gpu.ctx, &cmd))
+          return true;
+      }
+      wc_gpu_prepare_cpu(c, cl, ct, cr, cb);
+    }
+  }
   if (c->film_transform_count) {
     int cl=l, ct=t, cr=r, cb=b;
     film_destination_bounds(c, &cl, &ct, &cr, &cb);
+    wc_gpu_prepare_cpu(c, cl, ct, cr, cb);
     for (int y=ct; y<cb; y++) for (int x=cl; x<cr; x++) {
       float px,py;
       if (!dg_film_transform_point(c->film_transform,c->film_transform_count,
@@ -330,6 +402,34 @@ static void text_box_plane(wc_t *c, int l, int t, int r, int b, uint32_t rgb,
                            unsigned alpha) {
   int cl = l, ct = t, cr = r, cb = b;
   film_destination_bounds(c, &cl, &ct, &cr, &cb);
+  if (cr <= cl || cb <= ct)
+    return;
+  if (c->gpu_scene_open && !c->target) {
+    int fdx = 0, fdy = 0, gcl = cl, gct = ct, gcr = cr, gcb = cb;
+    if (wc_film_separable_rect(c, l, t, r, b, &fdx, &fdy, &gcl, &gct, &gcr, &gcb)) {
+      if (gcr <= gcl || gcb <= gct)
+        return;
+      if (alpha >= 255u && c->gpu.clear_rect) {
+        wc_gpu_flush_cpu(c);
+        c->gpu.clear_rect(c->gpu.ctx, gcl, gct, gcr, gcb, (rgb & 0xffffffu) | 0xff000000u);
+        return;
+      }
+      if (alpha > 0u && c->gpu.draw_bitmap) {
+        uint32_t solid = (rgb & 0xffffffu) | ((alpha & 255u) << 24);
+        wc_gpu_bitmap_t cmd = {
+            .tex_id = 0, .pixels = &solid, .width = 1, .height = 1, .stride = 1,
+            .source_width = 1, .source_height = 1,
+            .dst_l = gcl, .dst_t = gct, .dst_r = gcr, .dst_b = gcb,
+            .clip_l = gcl, .clip_t = gct, .clip_r = gcr, .clip_b = gcb,
+            .ink = 8, .opacity = 100, .fore_rgb = 0u, .back_rgb = 0xffffffu,
+        };
+        wc_gpu_flush_cpu(c);
+        if (c->gpu.draw_bitmap(c->gpu.ctx, &cmd))
+          return;
+      }
+    }
+    wc_gpu_prepare_cpu(c, cl, ct, cr, cb);
+  }
   for (int y = ct; y < cb; y++)
     for (int x = cl; x < cr; x++) {
       float px = x + 0.5f, py = y + 0.5f;
@@ -386,8 +486,12 @@ bool wc_draw_formatted_text(wc_t *c, const char *text,
     if((!e->coverage&&!e->rgba) || e->last<oldest->last)oldest=e;
   }
   if(!slot) {
-    slot=oldest;free(slot->coverage);free(slot->runs);free(slot->rgba);
-    slot->coverage=NULL;slot->runs=NULL;slot->rgba=calloc((size_t)width*height,sizeof(*slot->rgba));
+    slot=oldest;
+    if (slot->gpu_id && c->gpu.evict_texture)
+      c->gpu.evict_texture(c->gpu.ctx, slot->gpu_id);
+    free(slot->coverage);free(slot->runs);free(slot->rgba);free(slot->gpu_rgba);
+    slot->coverage=NULL;slot->runs=NULL;slot->gpu_rgba=NULL;slot->gpu_id=0;slot->gpu_color=0;
+    slot->rgba=calloc((size_t)width*height,sizeof(*slot->rgba));
     if(!slot->rgba || !c->host.rich_text(c->host.ctx,utf8,width,height,formats,count,slot->rgba)) {
       free(slot->rgba);slot->rgba=NULL;return false;
     }
@@ -396,6 +500,31 @@ bool wc_draw_formatted_text(wc_t *c, const char *text,
   slot->last=c->serial;
   int cl=l,ct=t,cr=r,cb=b;
   film_destination_bounds(c,&cl,&ct,&cr,&cb);
+  if (cr <= cl || cb <= ct) return true;
+  if (c->gpu_scene_open && !c->target && c->gpu.draw_bitmap) {
+    int fdx = 0, fdy = 0, gcl = cl, gct = ct, gcr = cr, gcb = cb;
+    if (wc_film_separable_rect(c, l, t, r, b, &fdx, &fdy, &gcl, &gct, &gcr, &gcb)) {
+      if (gcr <= gcl || gcb <= gct)
+        return true;
+      if (!slot->gpu_id) slot->gpu_id = wc_alloc_gpu_id(c);
+      wc_gpu_bitmap_t cmd = {
+          .tex_id = slot->gpu_id, .pixels = slot->rgba,
+          .width = (unsigned)width, .height = (unsigned)height, .stride = (unsigned)width,
+          .source_width = (unsigned)width, .source_height = (unsigned)visible,
+          .source_x = 0, .source_y = -scroll,
+          .dst_l = l + fdx, .dst_t = t + fdy, .dst_r = r + fdx, .dst_b = b + fdy,
+          .clip_l = gcl, .clip_t = gct, .clip_r = gcr, .clip_b = gcb,
+          .ink = 8, .opacity = alpha >= 255u ? 100u : (alpha * 100u + 127u) / 255u,
+          .fore_rgb = 0u, .back_rgb = 0xffffffu,
+      };
+      wc_gpu_flush_cpu(c);
+      if (c->gpu.draw_bitmap(c->gpu.ctx, &cmd))
+        return true;
+    }
+    wc_gpu_prepare_cpu(c, cl, ct, cr, cb);
+  } else if (c->gpu_scene_open && !c->target) {
+    wc_gpu_prepare_cpu(c, cl, ct, cr, cb);
+  }
   for(int y=ct;y<cb;y++)for(int x=cl;x<cr;x++) {
     float px=x+0.5f,py=y+0.5f;
     if(c->film_transform_count && !dg_film_transform_point(c->film_transform,c->film_transform_count,px,py,&px,&py))continue;
@@ -408,6 +537,7 @@ bool wc_draw_formatted_text(wc_t *c, const char *text,
 static void selection_plane(wc_t *c,int l,int t,int r,int b,unsigned alpha) {
   int cl=l,ct=t,cr=r,cb=b;
   film_destination_bounds(c,&cl,&ct,&cr,&cb);
+  wc_gpu_prepare_cpu(c, cl, ct, cr, cb);
   for(int y=ct;y<cb;y++)for(int x=cl;x<cr;x++) {
     float px=x+.5f,py=y+.5f;
     if(c->film_transform_count&&!dg_film_transform_point(c->film_transform,c->film_transform_count,px,py,&px,&py))continue;

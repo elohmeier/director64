@@ -409,6 +409,7 @@ typedef struct {
   unsigned video_start, video_stop, video_serial, video_volume;
   uint32_t media_member;
   unsigned media_frame;
+  uint8_t media_kind; // 0 = other, 1 = video, 2 = flash
 } dg_sprite_t;
 typedef struct {
   unsigned channel;
@@ -501,6 +502,13 @@ typedef struct dg_runtime {
   void *context;
   const dg_movie_t *movie, *loaded[DG_FILES];
   unsigned loaded_count;
+  // Direct-mapped cache for immutable cast members (invalidated on movie/load change).
+  uint32_t member_cache_id[64];
+  const dg_member_t *member_cache_ptr[64];
+  const dg_movie_t *member_cache_movie;
+  const struct dg_runtime *member_cache_window;
+  unsigned member_cache_loaded;
+  unsigned member_cache_linked;
   dg_spec_t score[DG_SCORE_CHANNELS];
   dg_sprite_t sprites[DG_SPRITES];
   dg_sprite_t staged[DG_SPRITES];

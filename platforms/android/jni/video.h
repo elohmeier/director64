@@ -7,6 +7,7 @@
 // its time every service step; the player decodes
 // with MediaCodec up to the frame for that time and keeps it for the
 // compositor, and plays the movie's sound in step with it.
+#include "compositor.h"
 #include "packs.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -18,6 +19,7 @@ void video_update(unsigned sprite, const char *asset, const char *sound, double 
                   double rate, unsigned serial, float gain);
 bool video_frame(unsigned sprite, uint32_t *out, uint32_t cap, unsigned *width,
                  unsigned *height);
+bool video_yuv(unsigned sprite, wc_video_yuv_t *out);
 // Changes whenever a player has a new frame.
 unsigned video_revision(void);
 void video_close_all(void);

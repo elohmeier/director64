@@ -214,6 +214,7 @@ void glTexSubImage2D(GLenum t, GLint lv, GLint x, GLint y, GLsizei w, GLsizei h,
 void glUniform1i(GLint l, GLint v) { (void)l; (void)v; }
 void glUniform1ui(GLint l, GLuint v) { (void)l; (void)v; }
 void glUniform2f(GLint l, GLfloat x, GLfloat y) { (void)l; (void)x; (void)y; }
+void glUniform2fv(GLint l, GLsizei c, const GLfloat *v) { (void)l; (void)c; (void)v; }
 void glUniform2i(GLint l, GLint x, GLint y) { (void)l; (void)x; (void)y; }
 void glUniform3ui(GLint l, GLuint a, GLuint b, GLuint c) { (void)l; (void)a; (void)b; (void)c; }
 void glUseProgram(GLuint p) { (void)p; }
@@ -278,6 +279,26 @@ static void test_gl_lifecycle_and_cache(void) {
     assert(gpu.draw_bitmap(gpu.ctx, &cmd));
   }
   assert(gl->tex_bytes <= 4096);
+
+  // GPU YUV420 video upload: uploads 3 R8 planes once per revision, skips upload on same revision!
+  uint8_t y_plane[16 * 16], u_plane[8 * 8], v_plane[8 * 8];
+  memset(y_plane, 128, sizeof(y_plane));
+  memset(u_plane, 128, sizeof(u_plane));
+  memset(v_plane, 128, sizeof(v_plane));
+  wc_gpu_video_yuv_t yuv = {
+      .y = y_plane, .u = u_plane, .v = v_plane,
+      .width = 16, .height = 16, .y_stride = 16, .u_stride = 8, .v_stride = 8,
+      .revision = 1, .dst_r = 32, .dst_b = 32, .clip_r = 800, .clip_b = 600,
+      .opacity = 100,
+  };
+  unsigned img_up = mock.tex_image_uploads, sub_up = mock.tex_sub_uploads;
+  assert(gpu.draw_video_yuv(gpu.ctx, &yuv));
+  assert(mock.tex_image_uploads == img_up + 3);
+  assert(gpu.draw_video_yuv(gpu.ctx, &yuv));
+  assert(mock.tex_image_uploads == img_up + 3 && mock.tex_sub_uploads == sub_up);
+  yuv.revision = 2;
+  assert(gpu.draw_video_yuv(gpu.ctx, &yuv));
+  assert(mock.tex_sub_uploads == sub_up + 3);
   gpu.end_scene(gpu.ctx);
 
   // Present GPU scene with cursor overlay; second frame with same cursor key skips re-upload.
@@ -388,8 +409,10 @@ static bool sw_draw_bitmap(void *ctx, const wc_gpu_bitmap_t *cmd) {
       if (!cov) continue;
       if (cmd->is_ink36 && (px & 0xffffffu) == cmd->ink36_key_rgb) continue;
       uint32_t *dst = &g->fbo[(size_t)y * g->w + (size_t)x];
-      if (cmd->d85 && cmd->ink == 9) {
-        *dst = dg_rgba_mask_ink(*dst, px, cov, cmd->opacity, cmd->fore_rgb, cmd->back_rgb);
+      if (cmd->d85 && (cmd->ink == 9 || cmd->opacity < 100u || cmd->colorize)) {
+        *dst = dg_rgba_ink_v(true, *dst, px, cmd->ink, cov, cmd->opacity,
+                             cmd->colorize ? cmd->fore_rgb : 0u,
+                             cmd->colorize ? cmd->back_rgb : 0xffffffu);
       } else {
         unsigned a = cmd->opacity >= 100u ? cov : (cov * cmd->opacity / 100u);
         *dst = dg_rgba_blend(*dst, px & 0xffffffu, a);
@@ -524,10 +547,89 @@ static void test_compositor_hybrid_equivalence(void) {
   dg_images_dispose(&dir);
 }
 
+static bool mock_text_raster(void *ctx, const char *text, int w, int h,
+                             const wc_text_style_t *style, uint8_t *cov) {
+  (void)ctx; (void)text; (void)style;
+  memset(cov, 0, (size_t)w * (size_t)h);
+  for (int y = 1; y + 1 < h; y++)
+    for (int x = 1; x + 1 < w; x++)
+      cov[(size_t)y * (size_t)w + (size_t)x] = (x & 1) ? 255u : 128u;
+  return true;
+}
+
+static void test_gpu_shapes_and_text_zero_readback(void) {
+  static wc_t gpu_wc, cpu_wc;
+  static sw_gpu_t sw_gpu;
+  static dg_runtime_t dir;
+  static lv_runtime_t vals;
+  static uint32_t pal[256] = {0xffffff, 0x000000, 0x208040, 0xc03010};
+  static const lv_movie_t code = {.name = "RECTTEST.DXR"};
+  static const dg_cast_t cast = {.name = "Internal", .file = 1, .cast = 1};
+  static const dg_frame_t score[] = {{0, 0}};
+  static dg_member_t members[] = {
+      {.id = DG_ID(1, 1, 1), .number = 1, .cast = 1, .type = 8, .shape = 1, .filled = 1, .pattern = 1},
+      {.id = DG_ID(1, 1, 2), .number = 2, .cast = 1, .type = 8, .shape = 1, .filled = 0, .pattern = 1},
+      {.id = DG_ID(1, 1, 3), .number = 3, .cast = 1, .type = 3, .width = 24, .height = 10, .text = "HI"},
+  };
+  static const dg_movie_t movie = {
+      .id = 1, .code = &code, .casts = &cast, .cast_count = 1,
+      .members = members, .member_count = 3,
+      .frames = score, .frame_count = 1, .palette = pal,
+      .stage_color = 0x174c9a,
+  };
+
+  memset(&sw_gpu, 0, sizeof(sw_gpu));
+  lv_init(&vals, (lv_services_t){0}, NULL, NULL, 0, 1);
+  dg_init(&dir, &vals, (dg_platform_t){0}, NULL, NULL, 0, 1);
+  assert(dg_enter(&dir, &movie, 1, NULL, 0));
+
+  wc_host_t host = {.text = mock_text_raster};
+  wc_init_stage(&gpu_wc, host, 4u * 1024u * 1024u, 64, 48);
+  wc_init_stage(&cpu_wc, host, 4u * 1024u * 1024u, 64, 48);
+  wc_set_gpu(&gpu_wc, (wc_gpu_t){
+      .ctx = &sw_gpu, .begin_scene = sw_begin, .clear_rect = sw_clear,
+      .draw_bitmap = sw_draw_bitmap, .upload_rect = sw_upload,
+      .readback_rect = sw_readback, .evict_texture = sw_evict, .end_scene = sw_end,
+  });
+
+  // Filled rect with default line=1 (thickness=2), translucent filled rect,
+  // unfilled 2px outline rect, and text member: ALL must execute on GPU with 0 readbacks!
+  dir.sprites[1] = (dg_sprite_t){
+      .value = {.member = DG_ID(1, 1, 1), .type = 16, .x = 16, .y = 12, .width = 20, .height = 14,
+                .stretch = 1, .blend = 100, .ink = 0, .fore = 2, .back = 0, .thickness = 2},
+      .visible = true, .stretch = true};
+  dir.sprites[2] = (dg_sprite_t){
+      .value = {.member = DG_ID(1, 1, 1), .type = 16, .x = 28, .y = 20, .width = 24, .height = 16,
+                .stretch = 1, .blend = 40, .ink = 0, .fore = 3, .back = 0, .thickness = 2},
+      .visible = true, .stretch = true};
+  dir.sprites[3] = (dg_sprite_t){
+      .value = {.member = DG_ID(1, 1, 2), .type = 16, .x = 32, .y = 24, .width = 20, .height = 16,
+                .stretch = 1, .blend = 50, .ink = 0, .fore = 1, .back = 0, .thickness = 3},
+      .visible = true, .stretch = true};
+  dir.sprites[4] = (dg_sprite_t){
+      .value = {.member = DG_ID(1, 1, 3), .type = 16, .x = 20, .y = 32, .width = 24, .height = 10,
+                .stretch = 1, .blend = 100, .ink = 8, .fore = 1, .back = 0},
+      .visible = true, .stretch = true};
+  for (unsigned i = 1; i <= 4; i++)
+    dg_sprite_changed(&dir, i);
+
+  assert(wc_render(&gpu_wc, &dir, 0, 0, false, 0));
+  assert(wc_render(&cpu_wc, &dir, 0, 0, false, 0));
+  assert(wc_gpu_rendered(&gpu_wc));
+  assert(sw_gpu.readback_calls == 0 && sw_gpu.upload_calls == 0);
+  assert(memcmp(sw_gpu.fbo, cpu_wc.scene, 64u * 48u * sizeof(uint32_t)) == 0);
+
+  wc_release(&gpu_wc);
+  wc_release(&cpu_wc);
+  dg_films_dispose(&dir);
+  dg_images_dispose(&dir);
+}
+
 int main(void) {
   test_gl_lifecycle_and_cache();
   test_gl_init_failure_fallback();
   test_compositor_hybrid_equivalence();
+  test_gpu_shapes_and_text_zero_readback();
   puts("Android OpenGL ES 3.0 renderer, cache, fallback and hybrid compositor passed");
   return 0;
 }

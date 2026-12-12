@@ -74,9 +74,12 @@ void wc_release(wc_t *c) {
       evict(c, &c->images[i]);
   memset(c->image_hash, 0, sizeof(c->image_hash));
   for (unsigned i = 0; i < WC_TEXT_SLOTS; i++) {
+    if (c->texts[i].gpu_id && c->gpu.evict_texture)
+      c->gpu.evict_texture(c->gpu.ctx, c->texts[i].gpu_id);
     free(c->texts[i].coverage);
     free(c->texts[i].runs);
     free(c->texts[i].rgba);
+    free(c->texts[i].gpu_rgba);
   }
   memset(c->texts, 0, sizeof(c->texts));
 }
@@ -132,7 +135,7 @@ static inline void dirty_full(wc_t *c) {
   c->dirty_rect[3] = (int)c->height;
   c->dirty_rect_valid = true;
 }
-static void wc_gpu_flush_cpu(wc_t *c) {
+void wc_gpu_flush_cpu(wc_t *c) {
   if (!c->gpu_scene_open || !c->gpu_cpu_dirty)
     return;
   if (c->gpu.upload_rect)
@@ -140,7 +143,7 @@ static void wc_gpu_flush_cpu(wc_t *c) {
                        c->gpu_cpu_rect[1], c->gpu_cpu_rect[2], c->gpu_cpu_rect[3]);
   c->gpu_cpu_dirty = false;
 }
-static void wc_gpu_prepare_cpu(wc_t *c, int l, int t, int r, int b) {
+void wc_gpu_prepare_cpu(wc_t *c, int l, int t, int r, int b) {
   if (!c->gpu_scene_open || c->target)
     return;
   wc_clip_rect(c, &l, &t, &r, &b);
@@ -484,12 +487,35 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
     if (image->linked_member && !(image->linked_member->linked_flags & 2)) plain = false;
   }
   if (c->gpu_scene_open && !c->target && c->gpu.draw_bitmap) {
-    bool gpu_ink_ok = !modern || ink == 0 || ink == 8 || ink == 9 || ink == 32 ||
-                      ink == 36 || ink == 40 || ink == 41;
+    bool gpu_ink_ok = !modern || opacity < 100 || ink == 0 || ink == 8 ||
+                      ink == 9 || ink == 32 || ink == 36 || ink == 40 ||
+                      ink == 41;
     bool quad_ok = !transformed ||
                    (fabsf((q[0] + q[4]) - (q[2] + q[6])) < 0.05f &&
                     fabsf((q[1] + q[5]) - (q[3] + q[7])) < 0.05f);
-    if (gpu_ink_ok && quad_ok && !image->coverage && !c->film_transform_count &&
+    int fdx = 0, fdy = 0, gcl = cl, gct = ct, gcr = cr, gcb = cb;
+    bool film_ok = true;
+    if (c->film_transform_count) {
+      int ql = l, qt = t, qr = r, qb = b;
+      if (transformed) {
+        float fl = q[0], ft = q[1], fr = q[0], fb = q[1];
+        for (unsigned k = 2; k < 8; k += 2) {
+          if (q[k] < fl) fl = q[k];
+          if (q[k] > fr) fr = q[k];
+          if (q[k + 1] < ft) ft = q[k + 1];
+          if (q[k + 1] > fb) fb = q[k + 1];
+        }
+        ql = (int)floorf(fl); qt = (int)floorf(ft);
+        qr = (int)ceilf(fr);  qb = (int)ceilf(fb);
+      }
+      film_ok = wc_film_separable_rect(c, ql, qt, qr, qb, &fdx, &fdy,
+                                       &gcl, &gct, &gcr, &gcb);
+      if (film_ok && (gcr <= gcl || gcb <= gct)) {
+        bitmap_work(c, d, s, 0, 0, inverse, translated, translated_bounds);
+        return;
+      }
+    }
+    if (gpu_ink_ok && quad_ok && film_ok && !image->coverage &&
         (!d10 || !image->linked_member)) {
       const uint32_t *stage_pal = modern ? dg_stage_palette(d) : NULL;
       uint32_t fore_px = modern ? opaque_rgb(s->value.flags & 16 ? s->value.fore_rgb : stage_pal[s->value.fore & 255]) : 0u;
@@ -514,14 +540,14 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
           .source_height = h,
           .source_x = source_x,
           .source_y = source_y,
-          .dst_l = l,
-          .dst_t = t,
-          .dst_r = r,
-          .dst_b = b,
-          .clip_l = cl,
-          .clip_t = ct,
-          .clip_r = cr,
-          .clip_b = cb,
+          .dst_l = l + fdx,
+          .dst_t = t + fdy,
+          .dst_r = r + fdx,
+          .dst_b = b + fdy,
+          .clip_l = gcl,
+          .clip_t = gct,
+          .clip_r = gcr,
+          .clip_b = gcb,
           .ink = modern ? ink : 0u,
           .opacity = opacity,
           .fore_rgb = fore_px & 0xffffffu,
@@ -537,11 +563,15 @@ static void draw_bitmap(wc_t *c, dg_runtime_t *d, const dg_sprite_t *s,
           .flip_v = modern && s->flip_v,
           .has_quad = transformed,
       };
-      if (transformed)
-        memcpy(cmd.quad, q, sizeof(cmd.quad));
+      if (transformed) {
+        for (unsigned k = 0; k < 8; k += 2) {
+          cmd.quad[k] = q[k] + (float)fdx;
+          cmd.quad[k + 1] = q[k + 1] + (float)fdy;
+        }
+      }
       wc_gpu_flush_cpu(c);
       if (c->gpu.draw_bitmap(c->gpu.ctx, &cmd)) {
-        uint64_t area = rect_pixels(cl, ct, cr, cb);
+        uint64_t area = rect_pixels(gcl, gct, gcr, gcb);
         bitmap_work(c, d, s, area, area, inverse, translated, translated_bounds);
         return;
       }
@@ -945,8 +975,6 @@ static uint32_t sprite_color(const dg_runtime_t *d, const dg_sprite_t *s,
 // agree with the textHeight the scripts read.
 static void draw_flash_overlays(wc_t *c, dg_runtime_t *d, unsigned channel,
                                 const dg_sprite_t *s, const dg_member_t *m, int ox, int oy, const char *only, bool local) {
-  if (m && m->flash_field_count)
-    wc_gpu_prepare_cpu(c, c->clip_l, c->clip_t, c->clip_r, c->clip_b);
   lv_runtime_t *values = d->values;
   static char wrapped[2048];
   for (unsigned f = 0; m && f < m->flash_field_count; f++) {
@@ -1128,12 +1156,6 @@ bool wc_flash_field_hit(wc_t *c, dg_runtime_t *d, struct dg_flash_instance *inst
 // time, stretched to the sprite's bounds.
 static void draw_video(wc_t *c, dg_runtime_t *owner, unsigned sprite, const dg_sprite_t *s,
                        int l, int t, int r, int b, unsigned opacity, int ox, int oy) {
-  static uint32_t frame[1024 * 768];
-  unsigned w = 0, h = 0;
-  if (!c->host.video_frame ||
-      !c->host.video_frame(c->host.ctx, owner, sprite, frame, sizeof(frame) / sizeof(*frame), &w, &h) ||
-      !w || !h || (size_t)w * h > sizeof(frame) / sizeof(*frame))
-    return;
   int cl = l, ct = t, cr = r, cb = b;
   if (dg_p_d10(&owner->profile))
     film_destination_bounds(c, &cl, &ct, &cr, &cb);
@@ -1143,6 +1165,47 @@ static void draw_video(wc_t *c, dg_runtime_t *owner, unsigned sprite, const dg_s
   bool axis_aligned = !c->film_transform_count &&
       !(s->value.rotation || s->value.skew || s->flip_h || s->flip_v || s->custom_quad) &&
       r > l && b > t;
+  // Zero-copy GPU YUV420 path: avoids CPU BT.601 conversion and bounce copies.
+  if (c->gpu_scene_open && !c->target && !c->film_transform_count &&
+      c->host.video_yuv && c->gpu.draw_video_yuv) {
+    wc_video_yuv_t yuv = {0};
+    if (c->host.video_yuv(c->host.ctx, owner, sprite, &yuv) &&
+        yuv.y && yuv.u && yuv.v && yuv.width && yuv.height) {
+      float quad[8];
+      bool quad_ok = axis_aligned;
+      if (!axis_aligned) {
+        dg_sprite_quad(owner, s, quad);
+        for (unsigned at = 0; at < 8; at += 2) { quad[at] += ox; quad[at + 1] += oy; }
+        quad_ok = fabsf((quad[0] + quad[4]) - (quad[2] + quad[6])) < 0.05f &&
+                  fabsf((quad[1] + quad[5]) - (quad[3] + quad[7])) < 0.05f;
+      }
+      if (quad_ok) {
+        wc_gpu_video_yuv_t cmd = {
+            .y = yuv.y, .u = yuv.u, .v = yuv.v,
+            .width = yuv.width, .height = yuv.height,
+            .y_stride = yuv.y_stride, .u_stride = yuv.u_stride, .v_stride = yuv.v_stride,
+            .revision = yuv.revision,
+            .dst_l = l, .dst_t = t, .dst_r = r, .dst_b = b,
+            .clip_l = cl, .clip_t = ct, .clip_r = cr, .clip_b = cb,
+            .opacity = opacity,
+            .flip_h = !axis_aligned && s->flip_h,
+            .flip_v = !axis_aligned && s->flip_v,
+            .has_quad = !axis_aligned,
+        };
+        if (!axis_aligned)
+          memcpy(cmd.quad, quad, sizeof(cmd.quad));
+        wc_gpu_flush_cpu(c);
+        if (c->gpu.draw_video_yuv(c->gpu.ctx, &cmd))
+          return;
+      }
+    }
+  }
+  static uint32_t frame[1024 * 768];
+  unsigned w = 0, h = 0;
+  if (!c->host.video_frame ||
+      !c->host.video_frame(c->host.ctx, owner, sprite, frame, sizeof(frame) / sizeof(*frame), &w, &h) ||
+      !w || !h || (size_t)w * h > sizeof(frame) / sizeof(*frame))
+    return;
   if (c->gpu_scene_open && !c->target && c->gpu.draw_bitmap && !c->film_transform_count) {
     float quad[8];
     bool quad_ok = axis_aligned;
@@ -1640,16 +1703,13 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
     draw_bitmap(c, d, s, image, l, t, r, b, ink, opacity, ox, oy);
     if (d10) {
       free(masked.pixels);
-      if (m->flash_field_count) {
-        wc_gpu_prepare_cpu(c, l, t, r, b);
+      if (m->flash_field_count)
         draw_flash_overlays(c, d, i, s, m, ox, oy, NULL, false);
-      }
     }
   } else if (modern && m && dg_button_kind(m)) {
     wc_gpu_prepare_cpu(c, l, t, r, b);
     wc_draw_native_button(c,d,m,opacity*255/100,l,t,r,b);
   } else if (m && (m->type == 3 || m->type == 7)) {
-    wc_gpu_prepare_cpu(c, c->clip_l, c->clip_t, c->clip_r, c->clip_b);
     if (dg_p_cap_text_box(&d->profile))
       wc_draw_text_box(c,d,m,s->value.ink&63u,opacity*255/100,l,t,r,b);
     const char *text = m->text;
@@ -1735,22 +1795,118 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
         }
       }
     }
+    if (c->gpu_scene_open && !c->target && !transformed && !tile &&
+        kind == 1 && (filled || line) && pattern <= 1) {
+      int fdx = 0, fdy = 0, gl = l, gt = t, gr = r, gb = b;
+      bool film_ok = !d10 || !c->film_transform_count ||
+                     wc_film_separable_rect(c, l, t, r, b, &fdx, &fdy,
+                                            &gl, &gt, &gr, &gb);
+      if (film_ok) {
+        if (!d10 || !c->film_transform_count)
+          wc_clip_rect(c, &gl, &gt, &gr, &gb);
+        if (!dg_shape_ink_visible_v(d85, true, s->value.ink, opacity, foreground, background))
+          return;
+        if (gr <= gl || gb <= gt)
+          return;
+        unsigned shape_ink = s->value.ink;
+        bool solid_ink = opacity >= 100 &&
+                         (shape_ink == 0 || shape_ink == 1 || shape_ink == 3 ||
+                          shape_ink == 4 || shape_ink == 8 || shape_ink == 9 ||
+                          shape_ink == 32 || shape_ink == 36 ||
+                          shape_ink == 40 || shape_ink == 41);
+        if ((solid_ink && c->gpu.clear_rect) || (opacity < 100 && c->gpu.draw_bitmap)) {
+          // For filled kind==1 with pattern<=1, both fill and stroke use
+          // foreground_pixel==true so the shape is a single solid rectangle.
+          // For unfilled kind==1 with line>0, it splits into up to 4 strips.
+          int rects[4][4];
+          unsigned rect_count = 0;
+          int sl = l + fdx, st = t + fdy, sr = r + fdx, sb = b + fdy;
+          if (filled || (int)(line * 2) >= sr - sl || (int)(line * 2) >= sb - st) {
+            rects[0][0] = gl; rects[0][1] = gt; rects[0][2] = gr; rects[0][3] = gb;
+            rect_count = 1;
+          } else {
+            int ln = (int)line;
+            int cand[4][4] = {
+                {sl, st, sr, st + ln},
+                {sl, sb - ln, sr, sb},
+                {sl, st + ln, sl + ln, sb - ln},
+                {sr - ln, st + ln, sr, sb - ln},
+            };
+            for (unsigned ri = 0; ri < 4; ri++) {
+              int rl = cand[ri][0] > gl ? cand[ri][0] : gl;
+              int rt = cand[ri][1] > gt ? cand[ri][1] : gt;
+              int rr = cand[ri][2] < gr ? cand[ri][2] : gr;
+              int rb = cand[ri][3] < gb ? cand[ri][3] : gb;
+              if (rr > rl && rb > rt) {
+                rects[rect_count][0] = rl; rects[rect_count][1] = rt;
+                rects[rect_count][2] = rr; rects[rect_count][3] = rb;
+                rect_count++;
+              }
+            }
+          }
+          if (!rect_count)
+            return;
+          if (solid_ink) {
+            uint32_t solid = 0xff000000u |
+                dg_shape_ink_channel_v(d85, rgb555_fg, true, 0, shape_ink, 100,
+                                       foreground & 255, background & 255) |
+                (dg_shape_ink_channel_v(d85, rgb555_fg, true, 0, shape_ink, 100,
+                                        foreground >> 8 & 255, background >> 8 & 255) << 8) |
+                (dg_shape_ink_channel_v(d85, rgb555_fg, true, 0, shape_ink, 100,
+                                        foreground >> 16 & 255, background >> 16 & 255) << 16);
+            for (unsigned ri = 0; ri < rect_count; ri++)
+              fill(c, rects[ri][0], rects[ri][1], rects[ri][2], rects[ri][3], solid);
+            return;
+          }
+          unsigned src_r = foreground & 255u;
+          unsigned src_g = (foreground >> 8) & 255u;
+          unsigned src_b = (foreground >> 16) & 255u;
+          if (shape_ink == 40 || shape_ink == 41) {
+            src_r = src_g = src_b = 0u;
+          } else if (d85) {
+            src_r = dg_ink_colorize_channel(src_r, foreground & 255u, background & 255u);
+            src_g = dg_ink_colorize_channel(src_g, (foreground >> 8) & 255u, (background >> 8) & 255u);
+            src_b = dg_ink_colorize_channel(src_b, (foreground >> 16) & 255u, (background >> 16) & 255u);
+          }
+          uint32_t solid = 0xff000000u | src_r | (src_g << 8) | (src_b << 16);
+          wc_gpu_flush_cpu(c);
+          bool all_ok = true;
+          for (unsigned ri = 0; ri < rect_count; ri++) {
+            wc_gpu_bitmap_t cmd = {
+                .tex_id = 0,
+                .pixels = &solid,
+                .width = 1,
+                .height = 1,
+                .stride = 1,
+                .source_width = 1,
+                .source_height = 1,
+                .dst_l = rects[ri][0],
+                .dst_t = rects[ri][1],
+                .dst_r = rects[ri][2],
+                .dst_b = rects[ri][3],
+                .clip_l = rects[ri][0],
+                .clip_t = rects[ri][1],
+                .clip_r = rects[ri][2],
+                .clip_b = rects[ri][3],
+                .ink = 0,
+                .opacity = opacity,
+                .fore_rgb = 0u,
+                .back_rgb = 0xffffffu,
+                .d85 = d85,
+                .force_opaque = true,
+            };
+            if (!c->gpu.draw_bitmap(c->gpu.ctx, &cmd)) {
+              all_ok = false;
+              break;
+            }
+          }
+          if (all_ok)
+            return;
+        }
+      }
+    }
     if (!transformed && !tile && pattern <= 1 && (!d10 || !c->film_transform_count)) {
       if (!dg_shape_ink_visible_v(d85, true, s->value.ink, opacity, foreground, background)) return;
-      if (c->gpu_scene_open && !c->target && c->gpu.clear_rect &&
-          kind == 1 && filled && !line && pattern == 1 && s->value.ink == 0 && opacity >= 100 &&
-          (!d85 || ((foreground & 0xffffffu) == 0u && (background & 0xffffffu) == 0xffffffu) ||
-                   !dg_ink_arithmetic(s->value.ink))) {
-        uint32_t solid = 0xff000000u |
-            dg_shape_ink_channel_v(d85, rgb555_fg, true, 0, s->value.ink, opacity,
-                                   foreground & 255, background & 255) |
-            (dg_shape_ink_channel_v(d85, rgb555_fg, true, 0, s->value.ink, opacity,
-                                    foreground >> 8 & 255, background >> 8 & 255) << 8) |
-            (dg_shape_ink_channel_v(d85, rgb555_fg, true, 0, s->value.ink, opacity,
-                                    foreground >> 16 & 255, background >> 16 & 255) << 16);
-        fill(c, l, t, r, b, solid);
-        return;
-      }
       wc_gpu_prepare_cpu(c, l, t, r, b);
       uint32_t channels[3][256];
       for (unsigned component = 0; component < 3; component++)

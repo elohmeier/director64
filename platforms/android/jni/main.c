@@ -379,6 +379,13 @@ static bool host_video_frame(void *ctx, unsigned sprite, uint32_t *out,
   return video_frame(sprite, out, cap, width, height);
 }
 
+#if defined(DIRECTOR64_ANDROID_GL) && DIRECTOR64_ANDROID_GL
+static bool host_video_yuv(void *ctx, unsigned sprite, wc_video_yuv_t *out) {
+  (void)ctx;
+  return video_yuv(sprite, out);
+}
+#endif
+
 static unsigned host_video_revision(void *ctx) {
   (void)ctx;
   return video_revision();
@@ -775,6 +782,9 @@ static void *game(void *arg) {
       .data = host_data,
       .video = host_video,
       .video_frame = host_video_frame,
+#if defined(DIRECTOR64_ANDROID_GL) && DIRECTOR64_ANDROID_GL
+      .video_yuv = host_video_yuv,
+#endif
       .video_revision = host_video_revision,
       .flash_sound = host_flash_sound,
   });

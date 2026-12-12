@@ -303,25 +303,45 @@ const dg_movie_t *dg_loaded(dg_runtime_t *d, unsigned file) {
 const dg_member_t *dg_member(dg_runtime_t *d, uint32_t id) {
   if (!id)
     return NULL;
-  if (dg_p_extended(&d->profile)) {
+  if (d->dynamic_count && dg_p_extended(&d->profile)) {
     for (unsigned i = 0; i < d->dynamic_count; i++)
       if (d->dynamic_members[i].member.id == id) return &d->dynamic_members[i].member;
   }
+  if (d->member_cache_movie != d->movie ||
+      d->member_cache_window != d->window_runtime ||
+      d->member_cache_loaded != d->loaded_count ||
+      d->member_cache_linked != d->linked_next_instance) {
+    memset(d->member_cache_id, 0, sizeof(d->member_cache_id));
+    d->member_cache_movie = d->movie;
+    d->member_cache_window = d->window_runtime;
+    d->member_cache_loaded = d->loaded_count;
+    d->member_cache_linked = d->linked_next_instance;
+  }
+  unsigned slot = ((id ^ (id >> 16)) * 2654435761u) >> 26;
+  if (d->member_cache_id[slot] == id)
+    return d->member_cache_ptr[slot];
   const dg_movie_t *movie = dg_loaded(d, DG_ID_FILE(id));
+  const dg_member_t *found = NULL;
   if (movie) {
     unsigned first = 0, end = movie->member_count;
     while (first < end) {
       unsigned middle = first + (end - first) / 2;
       uint32_t key = movie->members[middle].id;
-      if (key == id)
-        return &movie->members[middle];
+      if (key == id) {
+        found = &movie->members[middle];
+        break;
+      }
       if (key < id)
         first = middle + 1;
       else
         end = middle;
     }
   }
-  return NULL;
+  if (found) {
+    d->member_cache_id[slot] = id;
+    d->member_cache_ptr[slot] = found;
+  }
+  return found;
 }
 bool dg_member_looping(dg_runtime_t *d, const dg_member_t *m) {
   for (unsigned i = 0; i < d->loop_count; i++)
@@ -2434,6 +2454,7 @@ bool dg_enter(dg_runtime_t *d, const dg_movie_t *movie, unsigned frame,
   }
   d->loaded[0] = movie;
   d->loaded_count = 1;
+  memset(d->member_cache_id, 0, sizeof(d->member_cache_id));
   d->values->shared_count = 0;
   // Cached handler addresses belong to the just-unloaded native overlays.
   memset(d->values->call_cache, 0, sizeof(d->values->call_cache));
