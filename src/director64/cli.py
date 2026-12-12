@@ -40,8 +40,15 @@ def legacy_journey(game, name, output, activity=False):
     probe = probe_path(game)
     output.mkdir(parents=True, exist_ok=True)
     if name in WORKSHOP_JOURNEYS:
-        run(sys.executable, workshop, name, "--executable", probe,
-            "--output", output / "replay.json")
+        run(
+            sys.executable,
+            workshop,
+            name,
+            "--executable",
+            probe,
+            "--output",
+            output / "replay.json",
+        )
         return 0
     module = game.host(name)
     extra = [True] if activity else []
@@ -135,6 +142,8 @@ def main(argv=None):
         "compare": "Options: --journey NAME|all | --replay FILE | --original CAPTURE, "
         "--backend wine|windows --align offset|dtw --port-audio FILE --browser-capture DIR "
         "--start SECONDS --fps N --window SECONDS --tolerance N --persist FRACTION --output DIR",
+        "scan": "Options: --window-ticks N --no-explore --max-rooms N --strict --output DIR "
+        "(automated glitch, flicker, transition-flash, script-error, and leak scan)",
         "convert": "Options: --force --output DIR (default build/<slug>/<source>/converted)",
         "web": "Options: --reconvert --serve --port N (default 18064) --no-build (docs/web.md)",
     }
@@ -166,6 +175,7 @@ def main(argv=None):
         "metamorphic",
         "android-validate",
         "compare",
+        "scan",
     ):
         p = sub.add_parser(name, epilog=help_text.get(name))
         p.add_argument("--game", required=True)
@@ -271,6 +281,10 @@ def main(argv=None):
             from .validate.reference import main as reference
 
             return reference(game, remaining)
+        if args.command == "scan":
+            from .validate.scan import main as scan
+
+            return scan(game, remaining)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"director64: {error}\n")
     return 0

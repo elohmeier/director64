@@ -1,0 +1,1183 @@
+"""Automated Layer-1 glitch scanner for Director64 ports.
+
+Drives the web probe (platforms/web/node/probe.mjs) across a game's authored
+journeys, visual routes, and automated hotspot/room exploration while running
+general, game-agnostic anomaly detectors:
+
+1. Conversion audit: summarizes model.json problems and approximations.
+2. Script-error watchdog: tracks every new script alert without aborting early.
+3. Film-loop oscillation detector: catches A->B->A film_frame ping-pong
+   (e.g. leaked/competing film-loop controllers fighting over a sprite channel).
+4. Sprite & pixel flicker detector: catches 1-2 tick sprite visibility/member
+   dropouts and tiled pixel A->B->A oscillations across consecutive ticks.
+5. Transition flash detector: catches single/two-tick brightness or full-frame
+   flashes during movie switches and large frame jumps.
+6. Lifecycle leak detector: tracks object_handles, heap_bytes, and revisit
+   deltas across room round-trips (A -> B -> A).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import struct
+import subprocess
+import tempfile
+import zlib
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from ..project import GameSpec, repository
+from .probe import state_line
+
+GRID_COLS = 8
+GRID_ROWS = 6
+
+
+@dataclass(frozen=True)
+class GlitchFinding:
+    kind: str
+    severity: str
+    movie: str
+    frame: int
+    context: str
+    summary: str
+    details: dict = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        return {
+            "kind": self.kind,
+            "severity": self.severity,
+            "movie": self.movie,
+            "frame": self.frame,
+            "context": self.context,
+            "summary": self.summary,
+            "details": self.details,
+        }
+
+
+def save_rgb_png(path: Path, width: int, height: int, rgb: bytes) -> None:
+    """Write an uncompressed/zlib RGB PNG without requiring Pillow."""
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+
+    stride = width * 3
+    rows = b"".join(b"\x00" + rgb[y * stride : (y + 1) * stride] for y in range(height))
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    payload = (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(rows, 3))
+        + chunk(b"IEND", b"")
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(payload)
+
+
+def rgba_to_rgb(raw: bytes, width: int, height: int) -> bytes:
+    """Strip alpha from tightly packed RGBA8888 stage pixels."""
+    out = bytearray(width * height * 3)
+    src = memoryview(raw)
+    out[0::3] = src[0::4]
+    out[1::3] = src[1::4]
+    out[2::3] = src[2::4]
+    return bytes(out)
+
+
+def audit_conversion(model_path: Path) -> list[GlitchFinding]:
+    """Summarize problems and non-font approximations from model.json."""
+    if not model_path.exists():
+        return []
+    model = json.loads(model_path.read_text(encoding="utf-8"))
+    findings: list[GlitchFinding] = []
+    problems = model.get("problems") or []
+    if problems:
+        findings.append(
+            GlitchFinding(
+                kind="conversion_problem",
+                severity="error",
+                movie="*",
+                frame=0,
+                context="conversion",
+                summary=f"{len(problems)} conversion problem(s) in model.json",
+                details={"count": len(problems), "sample": problems[:10]},
+            )
+        )
+    approx = model.get("approximations") or []
+    counts = Counter((item.get("kind", "unknown"), item.get("detail", "")) for item in approx)
+    for (kind, detail), count in counts.most_common():
+        if kind in ("unavailable-source-font", "film-pose-trim"):
+            continue
+        severity = "warning" if kind in ("text-layout",) else "error"
+        if kind == "bitmap-without-pixel-data" or kind == "film-loop-mutable-placeholder":
+            severity = "warning"
+        sample = [
+            item for item in approx if item.get("kind") == kind and item.get("detail", "") == detail
+        ][:5]
+        label = f"{kind} ({detail})" if detail else kind
+        findings.append(
+            GlitchFinding(
+                kind="conversion_approximation",
+                severity=severity,
+                movie="*",
+                frame=0,
+                context="conversion",
+                summary=f"{count}x {label}",
+                details={"approx_kind": kind, "detail": detail, "count": count, "sample": sample},
+            )
+        )
+    return findings
+
+
+def tile_hashes_and_luma(
+    raw: bytes, width: int, height: int, cols: int = GRID_COLS, rows: int = GRID_ROWS
+) -> tuple[list[int], float, float]:
+    """Return per-tile CRC32 hashes (subsampled 4x4), mean luma (0..255), and dark fraction."""
+    tile_w = max(1, width // cols)
+    tile_h = max(1, height // rows)
+    hashes: list[int] = []
+    luma_sum = 0
+    dark_count = 0
+    total_samples = 0
+    row_bytes = width * 4
+    for ry in range(rows):
+        y0 = ry * tile_h
+        y1 = height if ry == rows - 1 else (ry + 1) * tile_h
+        for rx in range(cols):
+            x0 = rx * tile_w
+            x1 = width if rx == cols - 1 else (rx + 1) * tile_w
+            rs = bytearray()
+            gs = bytearray()
+            bs = bytearray()
+            for y in range(y0, y1, 4):
+                start = y * row_bytes + x0 * 4
+                end = y * row_bytes + x1 * 4
+                rs.extend(raw[start:end:16])
+                gs.extend(raw[start + 1 : end : 16])
+                bs.extend(raw[start + 2 : end : 16])
+            crc = zlib.crc32(rs)
+            crc = zlib.crc32(gs, crc)
+            crc = zlib.crc32(bs, crc)
+            hashes.append(crc & 0xFFFFFFFF)
+            for r, g, b in zip(rs, gs, bs, strict=True):
+                lum = (r * 77 + g * 150 + b * 29) >> 8
+                luma_sum += lum
+                if lum < 12:
+                    dark_count += 1
+            total_samples += len(rs)
+    mean_luma = luma_sum / total_samples if total_samples else 0.0
+    dark_frac = dark_count / total_samples if total_samples else 0.0
+    return hashes, mean_luma, dark_frac
+
+
+def frame_diff_fraction(a: bytes, b: bytes, width: int, height: int) -> float:
+    """Subsampled fraction (0..1) of pixels whose RGB changed by > 8 in any channel."""
+    if len(a) != len(b) or not a:
+        return 0.0
+    changed = 0
+    total = 0
+    row_bytes = width * 4
+    for y in range(0, height, 4):
+        base = y * row_bytes
+        for x in range(0, width, 4):
+            off = base + x * 4
+            if (
+                abs(a[off] - b[off]) > 8
+                or abs(a[off + 1] - b[off + 1]) > 8
+                or abs(a[off + 2] - b[off + 2]) > 8
+            ):
+                changed += 1
+            total += 1
+    return changed / total if total else 0.0
+
+
+def detect_film_oscillations(samples: list[dict], context: str) -> list[GlitchFinding]:
+    """Detect A->B->A film_frame ping-pong on any active film-loop channel.
+
+    Each sample is {"movie": str, "frame": int, "tick": int, "sprites": list[dict]}.
+    Normal film loops advance monotonically (k -> k+1, wrapping last -> 0).
+    Competing controllers (e.g. leaked FilmschleifenObjekt instances) fight over
+    the same channel, producing rapid A->B->A reversals on consecutive ticks.
+    """
+    by_channel: dict[int, list[tuple[int, int, str, int, int]]] = {}
+    for idx, sample in enumerate(samples):
+        frame = int(sample.get("frame", 0))
+        for sp in sample.get("sprites", ()):
+            if sp.get("member_type") != 2 or not sp.get("visible", True):
+                continue
+            ch = int(sp["channel"])
+            mem = int(sp["member"])
+            ff = int(sp.get("film_frame", 0))
+            by_channel.setdefault(ch, []).append((idx, mem, sp.get("name", ""), ff, frame))
+    findings: list[GlitchFinding] = []
+    for ch, seq in sorted(by_channel.items()):
+        # Split into contiguous same-member segments.
+        run: list[tuple[int, int, str, int, int]] = []
+        segments: list[list[tuple[int, int, str, int, int]]] = []
+        for entry in seq:
+            if not run or (entry[0] == run[-1][0] + 1 and entry[1] == run[-1][1]):
+                run.append(entry)
+            else:
+                segments.append(run)
+                run = [entry]
+        if run:
+            segments.append(run)
+        for seg in segments:
+            if len(seg) < 6:
+                continue
+            # Compress identical consecutive film_frame values into (ff, duration, sample_idx).
+            runs: list[tuple[int, int, int]] = []
+            for s_idx, _mem, _name, ff, _fr in seg:
+                if runs and runs[-1][0] == ff:
+                    runs[-1] = (ff, runs[-1][1] + 1, runs[-1][2])
+                else:
+                    runs.append((ff, 1, s_idx))
+            aba_hits = 0
+            short_reversals = 0
+            for k in range(2, len(runs)):
+                f0, d0, _ = runs[k - 2]
+                f1, d1, _ = runs[k - 1]
+                f2, d2, _ = runs[k]
+                # A->B->A ping-pong with short dwell (<= 3 ticks) is a classic
+                # fighting-controller or mid-tick rewind glitch.
+                if f0 == f2 and f0 != f1 and d1 <= 3:
+                    aba_hits += 1
+                # Non-wrap backward step with rapid return (d1 <= 2) e.g. 3->1->3->2->3
+                if f1 < f0 and f2 > f1 and d1 <= 2 and f0 - f1 > 1:
+                    short_reversals += 1
+            if aba_hits >= 3 or short_reversals >= 3:
+                sample0 = samples[seg[0][0]]
+                frames_preview = [r[0] for r in runs[:16]]
+                findings.append(
+                    GlitchFinding(
+                        kind="film_oscillation",
+                        severity="error",
+                        movie=sample0.get("movie", ""),
+                        frame=int(sample0.get("frame", 0)),
+                        context=context,
+                        summary=(
+                            f"sprite {ch} ({seg[0][2] or seg[0][1]}) film_frame oscillates "
+                            f"({aba_hits} A-B-A cycles, {short_reversals} rapid reversals): "
+                            f"{frames_preview}"
+                        ),
+                        details={
+                            "channel": ch,
+                            "member": seg[0][1],
+                            "name": seg[0][2],
+                            "aba_cycles": aba_hits,
+                            "rapid_reversals": short_reversals,
+                            "sequence": frames_preview,
+                        },
+                    )
+                )
+                break
+    return findings
+
+
+def detect_sprite_dropouts(samples: list[dict], context: str) -> list[GlitchFinding]:
+    """Detect sprites vanishing or toggling member for 1-2 ticks on the same score frame."""
+    if len(samples) < 5:
+        return []
+    # Track per-channel state at each tick: (present, member, visible, rect).
+    channels: set[int] = set()
+    for s in samples:
+        for sp in s.get("sprites", ()):
+            channels.add(int(sp["channel"]))
+    findings: list[GlitchFinding] = []
+    for ch in sorted(channels):
+        states: list[tuple[str, int, int, tuple[int, ...] | None, str]] = []
+        for s in samples:
+            found = None
+            for sp in s.get("sprites", ()):
+                if int(sp["channel"]) == ch and sp.get("visible", True):
+                    found = sp
+                    break
+            if found is None:
+                states.append((s.get("movie", ""), int(s.get("frame", 0)), 0, None, ""))
+            else:
+                rect = tuple(int(v) for v in found.get("rect", ()))
+                states.append(
+                    (
+                        s.get("movie", ""),
+                        int(s.get("frame", 0)),
+                        int(found.get("member", 0)),
+                        rect,
+                        str(found.get("name", "")),
+                    )
+                )
+        dropouts = 0
+        sample_hit = None
+        for i in range(1, len(states) - 1):
+            m_prev, f_prev, mem_prev, r_prev, name_prev = states[i - 1]
+            m_cur, f_cur, mem_cur, _r_cur, _ = states[i]
+            m_next, f_next, mem_next, r_next, _ = states[i + 1]
+            if not (m_prev == m_cur == m_next and f_prev == f_cur == f_next):
+                continue
+            # Present on i-1 and i+1 with same member/rect, missing on single tick i.
+            if mem_prev != 0 and mem_cur == 0 and mem_next == mem_prev and r_prev == r_next:
+                dropouts += 1
+                if sample_hit is None:
+                    sample_hit = (m_cur, f_cur, mem_prev, name_prev, r_prev, i)
+        if dropouts >= 2 and sample_hit is not None:
+            movie, frame, mem, name, rect, idx = sample_hit
+            findings.append(
+                GlitchFinding(
+                    kind="sprite_dropout",
+                    severity="error",
+                    movie=movie,
+                    frame=frame,
+                    context=context,
+                    summary=(
+                        f"sprite {ch} ({name or mem}) blinked off for 1 tick {dropouts}x "
+                        f"on {movie} f{frame}"
+                    ),
+                    details={
+                        "channel": ch,
+                        "member": mem,
+                        "name": name,
+                        "rect": list(rect) if rect else [],
+                        "dropouts": dropouts,
+                        "first_offset": idx,
+                    },
+                )
+            )
+    return findings
+
+
+def detect_pixel_flicker(
+    tile_series: list[list[int]],
+    samples: list[dict],
+    width: int,
+    height: int,
+    context: str,
+) -> list[GlitchFinding]:
+    """Detect spatial tiles oscillating A->B->A rapidly (dwell <= 2 ticks) on the same frame."""
+    if len(tile_series) < 6:
+        return []
+    num_tiles = len(tile_series[0])
+    tile_w = max(1, width // GRID_COLS)
+    tile_h = max(1, height // GRID_ROWS)
+    flagged_tiles: list[dict] = []
+    for t_idx in range(num_tiles):
+        runs: list[tuple[int, int, int]] = []
+        for s_idx, hashes in enumerate(tile_series):
+            # Ignore text-entry caret blink windows.
+            if samples[s_idx].get("text_pending"):
+                runs.clear()
+                continue
+            h = hashes[t_idx]
+            if runs and runs[-1][0] == h:
+                runs[-1] = (h, runs[-1][1] + 1, runs[-1][2])
+            else:
+                runs.append((h, 1, s_idx))
+        aba = 0
+        for k in range(2, len(runs)):
+            h0, _d0, i0 = runs[k - 2]
+            h1, d1, i1 = runs[k - 1]
+            h2, _d2, i2 = runs[k]
+            if (
+                h0 == h2
+                and h0 != h1
+                and d1 <= 2
+                and samples[i0].get("movie") == samples[i1].get("movie") == samples[i2].get("movie")
+            ):
+                aba += 1
+        if aba >= 3:
+            rx = t_idx % GRID_COLS
+            ry = t_idx // GRID_COLS
+            box = [rx * tile_w, ry * tile_h, (rx + 1) * tile_w, (ry + 1) * tile_h]
+            flagged_tiles.append({"tile": [rx, ry], "rect": box, "aba_cycles": aba})
+    if not flagged_tiles:
+        return []
+    # Find sprites overlapping the worst tile on the first sample.
+    worst = max(flagged_tiles, key=lambda x: x["aba_cycles"])
+    bl, bt, br, bb = worst["rect"]
+    overlapping = []
+    for sp in samples[len(samples) // 2].get("sprites", ()):
+        if not sp.get("visible", True):
+            continue
+        r = sp.get("rect")
+        if r and len(r) == 4 and r[0] < br and r[2] > bl and r[1] < bb and r[3] > bt:
+            overlapping.append(f"ch{sp['channel']}:{sp.get('name') or sp.get('member')}")
+    s0 = samples[0]
+    return [
+        GlitchFinding(
+            kind="pixel_flicker",
+            severity="error",
+            movie=s0.get("movie", ""),
+            frame=int(s0.get("frame", 0)),
+            context=context,
+            summary=(
+                f"{len(flagged_tiles)} stage tile(s) oscillating A-B-A "
+                f"(peak {worst['aba_cycles']} cycles in rect {worst['rect']}; "
+                f"sprites: {', '.join(overlapping[:6])})"
+            ),
+            details={"tiles": flagged_tiles[:8], "sprites": overlapping[:12]},
+        )
+    ]
+
+
+def detect_transition_flashes(
+    raw_frames: list[bytes],
+    samples: list[dict],
+    width: int,
+    height: int,
+    context: str,
+) -> list[GlitchFinding]:
+    """Detect 1-2 tick full-screen flash frames (e.g. raw black abdecker or target flash).
+
+    Looks for a brief frame B (1-2 ticks) between A and C where B differs sharply
+    from BOTH A and C (>30% pixels changed in both transitions, or >45% sudden
+    jump to near-black followed by return to non-black).
+    """
+    if len(raw_frames) < 4:
+        return []
+    lumas: list[tuple[float, float]] = []
+    for raw in raw_frames:
+        _, mean_luma, dark_frac = tile_hashes_and_luma(raw, width, height)
+        lumas.append((mean_luma, dark_frac))
+    findings: list[GlitchFinding] = []
+    i = 1
+    while i < len(raw_frames) - 1:
+        # Check 1-tick and 2-tick flash spans [i .. i+span-1] bounded by i-1 and i+span.
+        matched = False
+        for span in (1, 2):
+            if i + span >= len(raw_frames):
+                continue
+            prev_raw = raw_frames[i - 1]
+            mid_raw = raw_frames[i]
+            next_raw = raw_frames[i + span]
+            d_in = frame_diff_fraction(prev_raw, mid_raw, width, height)
+            d_out = frame_diff_fraction(mid_raw, next_raw, width, height)
+            d_bridge = frame_diff_fraction(prev_raw, next_raw, width, height)
+            # Case 1: Brief transient flash where stage jumps >35% away and then snaps back
+            # (d_bridge much smaller than d_in and d_out).
+            snap_back = d_in > 0.35 and d_out > 0.35 and d_bridge < 0.20
+            # Case 2: Brief 1-2 tick black flash (>85% dark pixels) sandwiched between two
+            # bright frames (<50% dark pixels) — e.g. unheld abdecker before a wipe.
+            black_flash = (
+                lumas[i][1] > 0.85
+                and lumas[i - 1][1] < 0.50
+                and lumas[i + span][1] < 0.50
+                and d_in > 0.30
+                and d_out > 0.30
+            )
+            if snap_back or black_flash:
+                s = samples[i]
+                reason = "black flash" if black_flash else "transient full-stage flash"
+                findings.append(
+                    GlitchFinding(
+                        kind="transition_flash",
+                        severity="error",
+                        movie=s.get("movie", ""),
+                        frame=int(s.get("frame", 0)),
+                        context=context,
+                        summary=(
+                            f"{span}-tick {reason} at {s.get('movie')} f{s.get('frame')} "
+                            f"(in={d_in:.0%}, out={d_out:.0%}, bridge={d_bridge:.0%})"
+                        ),
+                        details={
+                            "span_ticks": span,
+                            "offset": i,
+                            "diff_in": round(d_in, 3),
+                            "diff_out": round(d_out, 3),
+                            "diff_bridge": round(d_bridge, 3),
+                            "dark_frac": round(lumas[i][1], 3),
+                            "black_flash": black_flash,
+                        },
+                    )
+                )
+                i += span + 1
+                matched = True
+                break
+        if not matched:
+            i += 1
+    return findings
+
+
+def detect_revisit_leaks(
+    visits: list[dict],
+) -> list[GlitchFinding]:
+    """Detect monotonic growth in runtime handles or idle/actor lists across room revisits.
+
+    Each visit record is {"movie": str, "frame": int, "object_handles": int,
+    "heap_bytes": int, "idle_count": int | None, "session": str (optional)}.
+    Only compares genuine revisits within the same session (A -> B -> A),
+    collapsing consecutive snapshots taken during one continuous stay in A.
+    """
+    by_session: dict[str, list[dict]] = {}
+    for v in visits:
+        by_session.setdefault(str(v.get("session", "default")), []).append(v)
+
+    by_session_movie: dict[tuple[str, str], list[dict]] = {}
+    for sid, seq in by_session.items():
+        # Collapse consecutive visits to the same movie into one stay (keeping the last sample).
+        stays: list[dict] = []
+        for v in seq:
+            if stays and stays[-1]["movie"] == v["movie"]:
+                stays[-1] = v
+            else:
+                stays.append(v)
+        for v in stays:
+            by_session_movie.setdefault((sid, v["movie"]), []).append(v)
+
+    findings: list[GlitchFinding] = []
+    for (_sid, movie), recs in sorted(by_session_movie.items()):
+        if len(recs) < 2:
+            continue
+        # Check gIdleObj / idle_count if available.
+        idle_vals = [r["idle_count"] for r in recs if r.get("idle_count") is not None]
+        if (
+            len(idle_vals) >= 2
+            and idle_vals[-1] > idle_vals[0]
+            and all(b >= a for a, b in zip(idle_vals, idle_vals[1:], strict=False))
+        ):
+            findings.append(
+                GlitchFinding(
+                    kind="idle_registry_leak",
+                    severity="error",
+                    movie=movie,
+                    frame=int(recs[-1]["frame"]),
+                    context="room-revisit",
+                    summary=(
+                        f"idle registry grew across {len(idle_vals)} visits to {movie}: {idle_vals}"
+                    ),
+                    details={"movie": movie, "idle_counts": idle_vals},
+                )
+            )
+        # Check object_handles growth across >= 3 visits (> 25% and > 100 handles every revisit).
+        handles = [int(r["object_handles"]) for r in recs]
+        if len(handles) >= 3:
+            deltas = [b - a for a, b in zip(handles, handles[1:], strict=False)]
+            if all(d > 100 for d in deltas) and handles[-1] > handles[0] * 1.25:
+                findings.append(
+                    GlitchFinding(
+                        kind="object_handle_leak",
+                        severity="warning",
+                        movie=movie,
+                        frame=int(recs[-1]["frame"]),
+                        context="room-revisit",
+                        summary=(
+                            f"object_handles grew steadily across {len(handles)} visits to "
+                            f"{movie}: {handles}"
+                        ),
+                        details={"movie": movie, "object_handles": handles},
+                    )
+                )
+    return findings
+
+
+class ProbeSession:
+    """Thin RPC wrapper around platforms/web/node/probe.mjs with alert & capture tracking."""
+
+    def __init__(
+        self,
+        site_dir: Path,
+        entry_movie: str,
+        capture_dir: Path,
+        width: int,
+        height: int,
+    ) -> None:
+        self.site_dir = site_dir
+        self.entry_movie = entry_movie
+        self.capture_dir = capture_dir
+        self.width = width
+        self.height = height
+        self.capture_dir.mkdir(parents=True, exist_ok=True)
+        env = dict(os.environ)
+        env["DIRECTOR64_PROBE_CAPTURE"] = str(self.capture_dir)
+        self.proc = subprocess.Popen(
+            ["node", "platforms/web/node/probe.mjs", str(site_dir), entry_movie, "rpc"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        assert self.proc.stdout is not None and self.proc.stdin is not None
+        boot_line = state_line(self.proc.stdout)
+        if not boot_line:
+            raise RuntimeError("probe exited before boot")
+        self.last_state: dict = json.loads(boot_line)
+        self.seen_script_errors = int(self.last_state.get("script_errors", 0))
+        self.script_error_counts: Counter[tuple[str, int, str]] = Counter()
+        self.runtime_failures: list[GlitchFinding] = []
+        self._capture_seq = 0
+
+    def _record_errors(self, st: dict, context: str) -> None:
+        if st.get("error"):
+            self.runtime_failures.append(
+                GlitchFinding(
+                    kind="runtime_error",
+                    severity="error",
+                    movie=st.get("movie", ""),
+                    frame=int(st.get("frame", 0)),
+                    context=context,
+                    summary=f"runtime error: {st['error']}",
+                    details={"error": st["error"]},
+                )
+            )
+        cur = int(st.get("script_errors", 0))
+        if cur > self.seen_script_errors:
+            delta = cur - self.seen_script_errors
+            self.seen_script_errors = cur
+            msg = str(st.get("last_script_error") or "<unknown script error>")
+            self.script_error_counts[(st.get("movie", ""), int(st.get("frame", 0)), msg)] += delta
+
+    def cmd(self, line: str, context: str = "") -> dict:
+        assert self.proc.stdin is not None and self.proc.stdout is not None
+        self.proc.stdin.write(line + "\n")
+        self.proc.stdin.flush()
+        reply = state_line(self.proc.stdout)
+        if not reply:
+            stderr = self.proc.stderr.read() if self.proc.stderr else ""
+            raise RuntimeError(f"probe exited on {line!r}: {stderr[-500:]}")
+        parsed = json.loads(reply)
+        if "movie" in parsed and "frame" in parsed:
+            self.last_state = parsed
+            self._record_errors(parsed, context or line)
+        return parsed
+
+    def state(self) -> dict:
+        return self.cmd("state")
+
+    def sprites(self) -> list[dict]:
+        return list(self.cmd("sprites").get("sprites", ()))
+
+    def inspect_global(self, *words: str) -> str:
+        return str(self.cmd("inspect " + " ".join(words)).get("inspect", ""))
+
+    def idle_list_count(self) -> int | None:
+        raw = self.inspect_global("gidleobj", "mupdateobjectlist")
+        if not raw or raw == "0" or raw == "VOID":
+            return None
+        if raw == "[]":
+            return 0
+        if raw.startswith("[") and raw.endswith("]"):
+            return len(raw[1:-1].split(","))
+        return None
+
+    def step(self, ticks: int, x: int = 0, y: int = 0, down: int = 0, context: str = "") -> dict:
+        return self.cmd(f"step {ticks} {x} {y} {down}", context=context)
+
+    def click(self, x: int, y: int, settle: int = 0, context: str = "") -> dict:
+        self.step(1, x, y, 1, context=context)
+        st = self.step(1, x, y, 0, context=context)
+        if settle > 0:
+            st = self.step(settle, x, y, 0, context=context)
+        return st
+
+    def click_sprite(self, sprite_num: int, settle: int = 0, context: str = "") -> dict:
+        pt = self.cmd(f"point {sprite_num}", context=context).get("point")
+        if not pt:
+            raise ValueError(f"sprite {sprite_num} has no point")
+        return self.click(int(pt[0]), int(pt[1]), settle=settle, context=context)
+
+    def capture_raw(self) -> tuple[dict, bytes]:
+        self._capture_seq += 1
+        name = f"cap_{self._capture_seq:05d}.rgba"
+        st = self.cmd(f"capture {name}")
+        path = self.capture_dir / name
+        data = path.read_bytes()
+        path.unlink(missing_ok=True)
+        return st, data
+
+    def sample_window(
+        self,
+        ticks: int,
+        context: str,
+        x: int = 0,
+        y: int = 0,
+        sweep_pointer: bool = False,
+        anomaly_dir: Path | None = None,
+    ) -> list[GlitchFinding]:
+        """Step single ticks and run flicker, oscillation, dropout, and flash detectors."""
+        samples: list[dict] = []
+        raw_frames: list[bytes] = []
+        tile_series: list[list[int]] = []
+        for i in range(ticks):
+            st, raw = self.capture_raw()
+            sps = self.sprites()
+            samples.append(
+                {
+                    "movie": st.get("movie", ""),
+                    "frame": int(st.get("frame", 0)),
+                    "tick": int(st.get("tick", 0)),
+                    "text_pending": bool(st.get("text_pending", False)),
+                    "sprites": sps,
+                }
+            )
+            raw_frames.append(raw)
+            hashes, _, _ = tile_hashes_and_luma(raw, self.width, self.height)
+            tile_series.append(hashes)
+            if i + 1 < ticks:
+                px = (120 + (i * 19) % max(1, self.width - 240)) if sweep_pointer else x
+                py = (self.height * 2 // 3) if sweep_pointer else y
+                self.step(1, px, py, 0, context=context)
+
+        findings: list[GlitchFinding] = []
+        findings.extend(detect_film_oscillations(samples, context))
+        findings.extend(detect_sprite_dropouts(samples, context))
+        findings.extend(
+            detect_pixel_flicker(tile_series, samples, self.width, self.height, context)
+        )
+        findings.extend(
+            detect_transition_flashes(raw_frames, samples, self.width, self.height, context)
+        )
+
+        if findings and anomaly_dir is not None:
+            safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in context)
+            for idx in range(min(8, len(raw_frames))):
+                save_rgb_png(
+                    anomaly_dir / f"{safe}_t{idx:02d}.png",
+                    self.width,
+                    self.height,
+                    rgba_to_rgb(raw_frames[idx], self.width, self.height),
+                )
+        return findings
+
+    def script_error_findings(self) -> list[GlitchFinding]:
+        out: list[GlitchFinding] = []
+        for (movie, frame, msg), count in self.script_error_counts.most_common():
+            out.append(
+                GlitchFinding(
+                    kind="script_error",
+                    severity="error",
+                    movie=movie,
+                    frame=frame,
+                    context="runtime",
+                    summary=f"{count}x SCRIPT_ERROR at {movie} f{frame}: {msg}",
+                    details={"count": count, "message": msg},
+                )
+            )
+        return out
+
+    def close(self) -> None:
+        try:
+            if self.proc.stdin and not self.proc.stdin.closed:
+                self.proc.stdin.write("quit\n")
+                self.proc.stdin.flush()
+        except OSError:
+            pass
+        try:
+            self.proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait()
+
+
+def _run_step(
+    session: ProbeSession,
+    step: dict,
+    context: str,
+    watch_transitions: bool,
+    anomaly_dir: Path | None,
+) -> list[GlitchFinding]:
+    """Execute one journey/visual step, sampling transitions if requested."""
+    findings: list[GlitchFinding] = []
+    before_movie = session.last_state.get("movie", "")
+    if "idle" in step:
+        ticks = int(step["idle"])
+        if watch_transitions and ticks >= 60:
+            head = min(24, ticks)
+            findings.extend(
+                session.sample_window(head, f"{context}:idle_head", anomaly_dir=anomaly_dir)
+            )
+            if ticks > head:
+                session.step(ticks - head, context=context)
+        else:
+            session.step(ticks, context=context)
+    elif "command" in step:
+        session.cmd(str(step["command"]), context=context)
+    elif "sprite" in step:
+        sp = int(step["sprite"])
+        settle = int(step.get("settle", 0))
+        pt = session.cmd(f"point {sp}", context=context).get("point")
+        if pt:
+            session.click(int(pt[0]), int(pt[1]), settle=0, context=context)
+            if watch_transitions and settle >= 30:
+                findings.extend(
+                    session.sample_window(
+                        min(30, settle), f"{context}:sp{sp}", anomaly_dir=anomaly_dir
+                    )
+                )
+                if settle > 30:
+                    session.step(settle - 30, context=context)
+            elif settle > 0:
+                session.step(settle, context=context)
+    elif "click" in step:
+        x, y = int(step["click"][0]), int(step["click"][1])
+        settle = int(step.get("settle", 0))
+        session.click(x, y, settle=0, context=context)
+        if watch_transitions and settle >= 30:
+            findings.extend(
+                session.sample_window(
+                    min(30, settle), f"{context}:click_{x}_{y}", anomaly_dir=anomaly_dir
+                )
+            )
+            if settle > 30:
+                session.step(settle - 30, context=context)
+        elif settle > 0:
+            session.step(settle, context=context)
+
+    if "wait" in step:
+        target = step["wait"]
+        max_ticks = int(step.get("ticks", 18000))
+        elapsed = 0
+        chunk = 30
+        while elapsed < max_ticks:
+            st = session.state()
+            ok = True
+            for k, expected in target.items():
+                val = st.get(k)
+                if isinstance(expected, dict) and "gte" in expected:
+                    if (val or 0) < expected["gte"]:
+                        ok = False
+                elif str(val).upper() != str(expected).upper():
+                    ok = False
+            if ok:
+                break
+            prev_m = st.get("movie", "")
+            nxt = session.step(chunk, context=context)
+            elapsed += chunk
+            if watch_transitions and nxt.get("movie", "") != prev_m:
+                mname = nxt.get("movie")
+                findings.extend(
+                    session.sample_window(18, f"{context}:enter_{mname}", anomaly_dir=anomaly_dir)
+                )
+    elif watch_transitions and session.last_state.get("movie", "") != before_movie:
+        mname = session.last_state.get("movie")
+        findings.extend(
+            session.sample_window(18, f"{context}:switch_{mname}", anomaly_dir=anomaly_dir)
+        )
+    return findings
+
+
+def _discover_hotspots(session: ProbeSession) -> list[tuple[int, int, str]]:
+    """Find interactive hotspots on the current screen by probing cursor changes."""
+    # Park pointer at corner to establish the neutral cursor hash.
+    base_cursor = session.step(2, 2, 2, 0, context="hotspot_base").get("cursor", {}).get("hash")
+    hits: list[tuple[int, int, str]] = []
+    sps = session.sprites()
+    seen_pts: list[tuple[int, int]] = []
+    for sp in sps:
+        if not sp.get("visible", True):
+            continue
+        r = sp.get("rect") or [0, 0, 0, 0]
+        w, h = r[2] - r[0], r[3] - r[1]
+        if w < 12 or h < 12 or (w >= session.width - 10 and h >= session.height - 10):
+            continue
+        cx = max(0, min(session.width - 1, (r[0] + r[2]) // 2))
+        cy = max(0, min(session.height - 1, (r[1] + r[3]) // 2))
+        if cy > session.height - 75:
+            continue
+        if any(abs(cx - ox) < 28 and abs(cy - oy) < 28 for ox, oy in seen_pts):
+            continue
+        st = session.step(2, cx, cy, 0, context="hotspot_probe")
+        cur_hash = st.get("cursor", {}).get("hash")
+        if cur_hash != base_cursor:
+            seen_pts.append((cx, cy))
+            hits.append((cx, cy, f"ch{sp['channel']}:{sp.get('name') or sp.get('member')}"))
+    # Coarse grid fallback catches matte/invisible hotspots without distinct bounding rects.
+    for gy in range(80, session.height - 90, 90):
+        for gx in range(60, session.width - 40, 110):
+            if any(abs(gx - ox) < 40 and abs(gy - oy) < 40 for ox, oy in seen_pts):
+                continue
+            st = session.step(2, gx, gy, 0, context="hotspot_grid")
+            if st.get("cursor", {}).get("hash") != base_cursor:
+                seen_pts.append((gx, gy))
+                hits.append((gx, gy, f"grid_{gx}_{gy}"))
+    return hits
+
+
+def scan_game(
+    game: GameSpec,
+    *,
+    output_dir: Path | None = None,
+    window_ticks: int = 36,
+    explore: bool = True,
+    max_rooms: int = 12,
+) -> dict:
+    """Run the Layer-1 automated glitch scan against a built game web site."""
+    site_dir = game.dist / "web"
+    if not (site_dir / "build.json").exists():
+        raise ValueError(
+            f"missing web build at {site_dir}; run `director64 web --game {game.slug}` first"
+        )
+    build = json.loads((site_dir / "build.json").read_text(encoding="utf-8"))
+    entry_movie = build["game"]["entry_movie"]
+    stage_w = int(build["game"].get("stage_width") or build["game"].get("width") or 800)
+    stage_h = int(build["game"].get("stage_height") or build["game"].get("height") or 600)
+
+    out_dir = output_dir or (game.work / "scan")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    anomaly_dir = out_dir / "anomalies"
+
+    findings: list[GlitchFinding] = []
+    # 1. Conversion audit
+    findings.extend(audit_conversion(game.work / "model.json"))
+
+    # 2. Collect authored journeys & visual routes
+    routes: list[tuple[str, list[dict]]] = []
+    jpath = repository() / "games" / game.slug / "journeys.json"
+    if jpath.exists():
+        jdata = json.loads(jpath.read_text(encoding="utf-8"))
+        for j in jdata.get("journeys", ()):
+            routes.append((f"journey:{j['name']}", list(j.get("steps", ()))))
+    for vpath in sorted((repository() / "games" / game.slug).glob("visual*.json")):
+        vdata = json.loads(vpath.read_text(encoding="utf-8"))
+        if vdata.get("steps"):
+            routes.append((f"route:{vpath.stem}", list(vdata["steps"])))
+
+    visited_movies: set[str] = set()
+    visits: list[dict] = []
+
+    with tempfile.TemporaryDirectory(prefix="d64-scan-") as tmp:
+        cap_dir = Path(tmp)
+
+        # Run every authored journey / visual route with single-tick observation windows.
+        for rname, steps in routes:
+            session = ProbeSession(site_dir, entry_movie, cap_dir, stage_w, stage_h)
+            try:
+                for idx, step in enumerate(steps):
+                    lbl = step.get("label") or f"step{idx}"
+                    ctx = f"{rname}/{lbl}"
+                    findings.extend(_run_step(session, step, ctx, True, anomaly_dir))
+                    st = session.state()
+                    visited_movies.add(st.get("movie", ""))
+                    if "label" in step:
+                        findings.extend(
+                            session.sample_window(
+                                window_ticks,
+                                f"{ctx}:sample",
+                                sweep_pointer=True,
+                                anomaly_dir=anomaly_dir,
+                            )
+                        )
+                        visits.append(
+                            {
+                                "session": rname,
+                                "movie": st.get("movie", ""),
+                                "frame": int(st.get("frame", 0)),
+                                "object_handles": int(st.get("object_handles", 0)),
+                                "heap_bytes": int(st.get("heap_bytes", 0)),
+                                "idle_count": session.idle_list_count(),
+                            }
+                        )
+                findings.extend(session.runtime_failures)
+                findings.extend(session.script_error_findings())
+            finally:
+                session.close()
+
+        # 3. Automated BFS hub/room exploration: boot via the first route that reaches the hub,
+        # discover clickable hotspots, enter each reachable room (and sub-rooms up to depth 3),
+        # exercise interactive sprites, and inspect transitions + leaks.
+        if explore and routes:
+            prelude = max(routes, key=lambda r: (1 if "yard" in r[0] else 0, len(r[1])))
+
+            def _click_and_wait_movie(
+                sess: ProbeSession,
+                px: int,
+                py: int,
+                src_movie: str,
+                tag: str,
+                *,
+                watch: bool = True,
+            ) -> str | None:
+                sess.click(px, py, settle=120, context=f"{tag}_click1")
+                if sess.last_state.get("movie") == src_movie:
+                    sess.step(1800, context=f"{tag}_wait1")
+                    sess.click(px, py, settle=0, context=f"{tag}_click2")
+                    if watch:
+                        findings.extend(
+                            sess.sample_window(
+                                min(24, window_ticks),
+                                f"{tag}:exit_transition",
+                                anomaly_dir=anomaly_dir,
+                            )
+                        )
+                    sess.step(96, context=f"{tag}_click2_post")
+                for _ in range(40):
+                    st_now = sess.step(60, context=f"{tag}_settle")
+                    if st_now.get("movie") != src_movie:
+                        return str(st_now.get("movie", ""))
+                return None
+
+            def _boot_to_path(
+                sess: ProbeSession,
+                path: list[tuple[int, int, str]],
+            ) -> str:
+                for idx, step in enumerate(prelude[1]):
+                    _run_step(sess, step, f"explore/prelude{idx}", False, None)
+                cur = str(sess.state().get("movie", ""))
+                for step_i, (px, py, plbl) in enumerate(path):
+                    nxt = _click_and_wait_movie(
+                        sess, px, py, cur, f"explore/replay{step_i}_{plbl}", watch=False
+                    )
+                    if not nxt:
+                        return ""
+                    sess.step(1800, context=f"explore/replay_intro_{nxt}")
+                    cur = str(sess.state().get("movie", ""))
+                return cur
+
+            # BFS queue entries: (click_path_from_hub, movie_name)
+            queue: list[tuple[list[tuple[int, int, str]], str]] = []
+            explored_movies: set[str] = set()
+
+            hub_session = ProbeSession(site_dir, entry_movie, cap_dir, stage_w, stage_h)
+            try:
+                hub_movie = _boot_to_path(hub_session, [])
+                if hub_movie:
+                    explored_movies.add(hub_movie)
+                    queue.append(([], hub_movie))
+            finally:
+                hub_session.close()
+
+            explored = 0
+            while queue and explored < max_rooms:
+                base_path, base_movie = queue.pop(0)
+                if len(base_path) >= 3:
+                    continue
+                # Discover hotspots in base_movie.
+                disc = ProbeSession(site_dir, entry_movie, cap_dir, stage_w, stage_h)
+                try:
+                    if _boot_to_path(disc, base_path) != base_movie:
+                        continue
+                    hotspots = _discover_hotspots(disc)
+                finally:
+                    disc.close()
+
+                for hx, hy, hlabel in hotspots:
+                    if explored >= max_rooms:
+                        break
+                    session = ProbeSession(site_dir, entry_movie, cap_dir, stage_w, stage_h)
+                    try:
+                        if _boot_to_path(session, base_path) != base_movie:
+                            continue
+                        room_movie = _click_and_wait_movie(
+                            session,
+                            hx,
+                            hy,
+                            base_movie,
+                            f"explore/{base_movie}/{hlabel}",
+                            watch=True,
+                        )
+                        if not room_movie or room_movie in explored_movies:
+                            findings.extend(session.runtime_failures)
+                            findings.extend(session.script_error_findings())
+                            continue
+                        explored_movies.add(room_movie)
+                        visited_movies.add(room_movie)
+                        explored += 1
+                        new_path = [*base_path, (hx, hy, hlabel)]
+                        queue.append((new_path, room_movie))
+
+                        # Sample right after room entry (catches transitions & intro glitches).
+                        findings.extend(
+                            session.sample_window(
+                                window_ticks,
+                                f"explore/{room_movie}:entry",
+                                anomaly_dir=anomaly_dir,
+                            )
+                        )
+                        # Let room intro settle, then sample the active scene.
+                        session.step(1800, context=f"explore/{room_movie}_intro")
+                        findings.extend(
+                            session.sample_window(
+                                window_ticks,
+                                f"explore/{room_movie}:active",
+                                sweep_pointer=True,
+                                anomaly_dir=anomaly_dir,
+                            )
+                        )
+                        # Exercise up to 3 interactive spots inside the room.
+                        room_spots = _discover_hotspots(session)
+                        for rx, ry, rlabel in room_spots[:3]:
+                            session.click(
+                                rx, ry, settle=180, context=f"explore/{room_movie}/{rlabel}"
+                            )
+                            if session.last_state.get("movie") != room_movie:
+                                break
+                            findings.extend(
+                                session.sample_window(
+                                    window_ticks,
+                                    f"explore/{room_movie}/{rlabel}:play",
+                                    sweep_pointer=True,
+                                    anomaly_dir=anomaly_dir,
+                                )
+                            )
+                        st = session.state()
+                        visits.append(
+                            {
+                                "session": f"explore:{room_movie}",
+                                "movie": st.get("movie", ""),
+                                "frame": int(st.get("frame", 0)),
+                                "object_handles": int(st.get("object_handles", 0)),
+                                "heap_bytes": int(st.get("heap_bytes", 0)),
+                                "idle_count": session.idle_list_count(),
+                            }
+                        )
+                        findings.extend(session.runtime_failures)
+                        findings.extend(session.script_error_findings())
+                    finally:
+                        session.close()
+
+    findings.extend(detect_revisit_leaks(visits))
+
+    # Deduplicate identical findings across routes.
+    deduped: list[GlitchFinding] = []
+    seen_keys: set[tuple[str, str, int, str]] = set()
+    for f in findings:
+        key = (f.kind, f.movie, f.frame, f.summary)
+        if key not in seen_keys:
+            seen_keys.add(key)
+            deduped.append(f)
+
+    report = {
+        "game": game.slug,
+        "visited_movies": sorted(m for m in visited_movies if m),
+        "finding_count": len(deduped),
+        "error_count": sum(1 for f in deduped if f.severity == "error"),
+        "warning_count": sum(1 for f in deduped if f.severity == "warning"),
+        "findings": [f.to_dict() for f in deduped],
+        "visits": visits,
+    }
+    (out_dir / "scan-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return report
+
+
+def main(game: GameSpec, argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="director64 scan")
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--window-ticks", type=int, default=36)
+    parser.add_argument("--no-explore", action="store_true")
+    parser.add_argument("--max-rooms", type=int, default=10)
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="exit non-zero if any error finding is reported",
+    )
+    args = parser.parse_args(argv)
+
+    report = scan_game(
+        game,
+        output_dir=args.output,
+        window_ticks=args.window_ticks,
+        explore=not args.no_explore,
+        max_rooms=args.max_rooms,
+    )
+    print(
+        f"{game.slug}: visited {len(report['visited_movies'])} movie(s) "
+        f"({', '.join(report['visited_movies'])}) — "
+        f"{report['error_count']} error(s), {report['warning_count']} warning(s)"
+    )
+    for item in report["findings"]:
+        sev = item["severity"].upper()
+        print(f"  [{sev:7}] {item['kind']:24} {item['movie']} f{item['frame']}: {item['summary']}")
+    out_path = (args.output or (game.work / "scan")) / "scan-report.json"
+    print(f"report: {out_path}")
+    return 1 if (args.strict and report["error_count"] > 0) else 0

@@ -1,0 +1,331 @@
+"""Unit tests for the Layer-1 automated glitch scanner (director64 scan)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from director64.validate.scan import (
+    audit_conversion,
+    detect_film_oscillations,
+    detect_pixel_flicker,
+    detect_revisit_leaks,
+    detect_sprite_dropouts,
+    detect_transition_flashes,
+    tile_hashes_and_luma,
+)
+
+
+def _solid_rgba(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
+    px = bytes((rgb[0], rgb[1], rgb[2], 255))
+    return px * (width * height)
+
+
+def _rect_rgba(
+    width: int,
+    height: int,
+    bg: tuple[int, int, int],
+    rect: tuple[int, int, int, int],
+    fg: tuple[int, int, int],
+) -> bytes:
+    buf = bytearray(_solid_rgba(width, height, bg))
+    left, top, right, bottom = rect
+    fg_px = bytes((fg[0], fg[1], fg[2], 255))
+    for y in range(max(0, top), min(height, bottom)):
+        row = y * width * 4
+        for x in range(max(0, left), min(width, right)):
+            off = row + x * 4
+            buf[off : off + 4] = fg_px
+    return bytes(buf)
+
+
+def test_audit_conversion_reports_problems_and_approximations(tmp_path: Path) -> None:
+    model = tmp_path / "model.json"
+    model.write_text(
+        json.dumps(
+            {
+                "problems": [{"movie": "A.DXR", "detail": "broken"}],
+                "approximations": [
+                    {"kind": "source-palette-reference-search", "movie": "A.DXR"},
+                    {"kind": "source-palette-reference-search", "movie": "B.DXR"},
+                    {"kind": "text-layout", "detail": "extended paragraph layout"},
+                    {"kind": "unavailable-source-font", "detail": "ignored"},
+                    {"kind": "film-pose-trim"},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    findings = audit_conversion(model)
+    kinds = [(f.kind, f.severity, f.details.get("approx_kind")) for f in findings]
+    assert ("conversion_problem", "error", None) in kinds
+    assert ("conversion_approximation", "error", "source-palette-reference-search") in kinds
+    assert ("conversion_approximation", "warning", "text-layout") in kinds
+    ignored = {"unavailable-source-font", "film-pose-trim"}
+    assert all(f.details.get("approx_kind") not in ignored for f in findings)
+
+
+def test_detect_film_oscillations_catches_fighting_controllers_and_ignores_normal_loop() -> None:
+    # Exact pattern observed in HUEHNER.DXR round 2 before the endSprite fix.
+    fighting_seq = [1, 3, 2, 3, 2, 3, 2, 4, 3, 4, 3, 4]
+    fighting_samples = [
+        {
+            "movie": "HUEHNER.DXR",
+            "frame": 10,
+            "tick": i,
+            "sprites": [
+                {
+                    "channel": 80,
+                    "member": 28573713,
+                    "name": "huhn_2.1",
+                    "member_type": 2,
+                    "visible": True,
+                    "film_frame": ff,
+                }
+            ],
+        }
+        for i, ff in enumerate(fighting_seq)
+    ]
+    hits = detect_film_oscillations(fighting_samples, "huehner_r2")
+    assert len(hits) == 1
+    assert hits[0].kind == "film_oscillation"
+    assert hits[0].details["channel"] == 80
+
+    # Normal 10 fps film loop (6 ticks per frame, wrapping 20 -> 0 -> 1) must not trigger.
+    normal_seq = [18] * 6 + [19] * 6 + [20] * 6 + [0] * 6 + [1] * 6
+    normal_samples = [
+        {
+            "movie": "HUEHNER.DXR",
+            "frame": 10,
+            "tick": i,
+            "sprites": [
+                {
+                    "channel": 80,
+                    "member": 28573713,
+                    "name": "huhn_2.1",
+                    "member_type": 2,
+                    "visible": True,
+                    "film_frame": ff,
+                }
+            ],
+        }
+        for i, ff in enumerate(normal_seq)
+    ]
+    assert detect_film_oscillations(normal_samples, "huehner_normal") == []
+
+    # Transient multi-updateStage burst + FilmschleifenObjekt restore (2 jumps, 0 A-B-A)
+    # as seen during HUEHNER slideRods must not false-positive.
+    burst_seq = [8, 16, 10, 17, 8, 9, 10, 11]
+    burst_samples = [
+        {
+            "movie": "HUEHNER.DXR",
+            "frame": 10,
+            "tick": i,
+            "sprites": [
+                {
+                    "channel": 82,
+                    "member": 28573719,
+                    "name": "huhn_3.0",
+                    "member_type": 2,
+                    "visible": True,
+                    "film_frame": ff,
+                }
+            ],
+        }
+        for i, ff in enumerate(burst_seq)
+    ]
+    assert detect_film_oscillations(burst_samples, "huehner_sliderods") == []
+
+
+def test_detect_sprite_dropouts() -> None:
+    sp = {
+        "channel": 42,
+        "member": 1001,
+        "name": "hen",
+        "member_type": 1,
+        "visible": True,
+        "rect": [10, 20, 110, 120],
+    }
+    # Sprite blinks out for 1 tick twice while staying on the same score frame.
+    samples = [
+        {"movie": "M.DXR", "frame": 10, "sprites": [sp]},
+        {"movie": "M.DXR", "frame": 10, "sprites": []},
+        {"movie": "M.DXR", "frame": 10, "sprites": [sp]},
+        {"movie": "M.DXR", "frame": 10, "sprites": []},
+        {"movie": "M.DXR", "frame": 10, "sprites": [sp]},
+    ]
+    hits = detect_sprite_dropouts(samples, "dropout_test")
+    assert len(hits) == 1
+    assert hits[0].kind == "sprite_dropout"
+    assert hits[0].details["dropouts"] == 2
+
+    # Steady sprite has zero dropouts.
+    steady = [{"movie": "M.DXR", "frame": 10, "sprites": [sp]} for _ in range(6)]
+    assert detect_sprite_dropouts(steady, "steady") == []
+
+
+def test_detect_pixel_flicker_and_text_caret_exclusion() -> None:
+    w, h = 160, 120
+    frame_a = _solid_rgba(w, h, (200, 180, 160))
+    frame_b = _rect_rgba(w, h, (200, 180, 160), (0, 0, 40, 40), (20, 20, 240))
+    ha, _, _ = tile_hashes_and_luma(frame_a, w, h)
+    hb, _, _ = tile_hashes_and_luma(frame_b, w, h)
+
+    tile_series = [ha, hb, ha, hb, ha, hb, ha, hb]
+    samples = [
+        {
+            "movie": "HUEHNER.DXR",
+            "frame": 10,
+            "text_pending": False,
+            "sprites": [
+                {
+                    "channel": 78,
+                    "member": 1,
+                    "name": "huhn_1.1",
+                    "visible": True,
+                    "rect": [0, 0, 80, 80],
+                }
+            ],
+        }
+        for _ in tile_series
+    ]
+    hits = detect_pixel_flicker(tile_series, samples, w, h, "flicker_ctx")
+    assert len(hits) == 1
+    assert hits[0].kind == "pixel_flicker"
+    assert "ch78:huhn_1.1" in hits[0].details["sprites"]
+
+    # Text-entry caret blinking (text_pending=True) must not be flagged.
+    text_samples = [dict(s, text_pending=True) for s in samples]
+    assert detect_pixel_flicker(tile_series, text_samples, w, h, "text_ctx") == []
+
+
+def test_detect_transition_flashes_catches_black_abdecker_and_ignores_smooth_wipe() -> None:
+    w, h = 160, 120
+    bright = _solid_rgba(w, h, (200, 180, 140))
+    black = _solid_rgba(w, h, (0, 0, 0))
+    # 1-tick black flash sandwiched between bright frames (exact HOF f40 bug).
+    frames = [bright, bright, black, bright, bright]
+    samples = [{"movie": "HOF.DXR", "frame": 40} for _ in frames]
+    hits = detect_transition_flashes(frames, samples, w, h, "hof_exit")
+    assert len(hits) == 1
+    assert hits[0].kind == "transition_flash"
+    assert hits[0].details["black_flash"] is True
+
+    # Smooth progressive Edges-In wipe to black must not trigger.
+    wipe_frames = [
+        _rect_rgba(
+            w,
+            h,
+            (0, 0, 0),
+            (step * 12, step * 9, w - step * 12, h - step * 9),
+            (200, 180, 140),
+        )
+        for step in range(7)
+    ]
+    wipe_samples = [{"movie": "HOF.DXR", "frame": 40} for _ in wipe_frames]
+    assert detect_transition_flashes(wipe_frames, wipe_samples, w, h, "smooth_wipe") == []
+
+
+def test_detect_revisit_leaks() -> None:
+    leaking = [
+        {
+            "session": "s1",
+            "movie": "HOF.DXR",
+            "frame": 20,
+            "object_handles": 500,
+            "heap_bytes": 10,
+            "idle_count": 30,
+        },
+        {
+            "session": "s1",
+            "movie": "HUEHNER.DXR",
+            "frame": 10,
+            "object_handles": 600,
+            "heap_bytes": 12,
+            "idle_count": 7,
+        },
+        {
+            "session": "s1",
+            "movie": "HOF.DXR",
+            "frame": 20,
+            "object_handles": 650,
+            "heap_bytes": 14,
+            "idle_count": 37,
+        },
+        {
+            "session": "s1",
+            "movie": "HUEHNER.DXR",
+            "frame": 10,
+            "object_handles": 700,
+            "heap_bytes": 16,
+            "idle_count": 7,
+        },
+        {
+            "session": "s1",
+            "movie": "HOF.DXR",
+            "frame": 20,
+            "object_handles": 800,
+            "heap_bytes": 18,
+            "idle_count": 44,
+        },
+    ]
+    hits = detect_revisit_leaks(leaking)
+    kinds = {h.kind for h in hits}
+    assert "idle_registry_leak" in kinds
+    assert "object_handle_leak" in kinds
+
+    # Consecutive snapshots in one continuous stay (no intervening movie) must not false-positive.
+    same_stay = [
+        {"session": "s1", "movie": "HOF.DXR", "frame": 20, "object_handles": 500, "idle_count": 30},
+        {"session": "s1", "movie": "HOF.DXR", "frame": 20, "object_handles": 900, "idle_count": 30},
+        {
+            "session": "s1",
+            "movie": "HOF.DXR",
+            "frame": 20,
+            "object_handles": 1500,
+            "idle_count": 30,
+        },
+    ]
+    assert detect_revisit_leaks(same_stay) == []
+
+    # Independent sessions must never be compared against each other.
+    cross_session = [
+        {"session": "s1", "movie": "HOF.DXR", "frame": 20, "object_handles": 500, "idle_count": 30},
+        {"session": "s2", "movie": "HOF.DXR", "frame": 20, "object_handles": 900, "idle_count": 30},
+        {
+            "session": "s3",
+            "movie": "HOF.DXR",
+            "frame": 20,
+            "object_handles": 1500,
+            "idle_count": 30,
+        },
+    ]
+    assert detect_revisit_leaks(cross_session) == []
+
+    clean = [
+        {
+            "session": "s1",
+            "movie": "HOF.DXR",
+            "frame": 20,
+            "object_handles": 500,
+            "heap_bytes": 10,
+            "idle_count": 30,
+        },
+        {
+            "session": "s1",
+            "movie": "HUEHNER.DXR",
+            "frame": 10,
+            "object_handles": 510,
+            "heap_bytes": 10,
+            "idle_count": 7,
+        },
+        {
+            "session": "s1",
+            "movie": "HOF.DXR",
+            "frame": 20,
+            "object_handles": 505,
+            "heap_bytes": 10,
+            "idle_count": 30,
+        },
+    ]
+    assert detect_revisit_leaks(clean) == []
