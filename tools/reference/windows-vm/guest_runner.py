@@ -520,8 +520,28 @@ def run_job(job_dir: Path) -> int:
             time.sleep(0.1)
         result["stage_rect"] = [stage_x, stage_y, stage_w, stage_h]
 
-        audio_flags = detect_audio_input()
-        result["audio_capture_source"] = " ".join(audio_flags)
+        wasapi_exe = Path(r"C:\Director64\bin\wasapi_loopback.exe")
+        audio_stop = job_dir / "audio.stop"
+        wasapi_proc: subprocess.Popen | None = None
+        if wasapi_exe.is_file():
+            if audio_stop.exists():
+                audio_stop.unlink()
+            wasapi_proc = subprocess.Popen(
+                [
+                    str(wasapi_exe),
+                    str(job_dir / "original.wav"),
+                    str(audio_stop),
+                    str(replay["duration_ms"] / 1000.0 + 30.0),
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+            )
+            processes.append(wasapi_proc)
+            audio_flags = ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
+            result["audio_capture_source"] = "wasapi-loopback"
+        else:
+            audio_flags = detect_audio_input()
+            result["audio_capture_source"] = " ".join(audio_flags)
         recorder = subprocess.Popen(
             [
                 "ffmpeg",
@@ -641,22 +661,35 @@ def run_job(job_dir: Path) -> int:
                 except subprocess.TimeoutExpired:
                     recorder.kill()
 
-        subprocess.run(
-            [
-                "ffmpeg",
-                "-v",
-                "error",
-                "-y",
-                "-i",
-                str(job_dir / "original.mkv"),
-                "-map",
-                "0:a:0",
-                "-c:a",
-                "copy",
-                str(job_dir / "original.wav"),
-            ],
-            check=True,
-        )
+        if wasapi_proc is not None:
+            try:
+                audio_stop.write_text("stop\n", encoding="ascii")
+                wasapi_proc.wait(timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                wasapi_proc.terminate()
+                try:
+                    wasapi_proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    wasapi_proc.kill()
+
+        wav_path = job_dir / "original.wav"
+        if not (wav_path.is_file() and wav_path.stat().st_size > 44):
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-v",
+                    "error",
+                    "-y",
+                    "-i",
+                    str(job_dir / "original.mkv"),
+                    "-map",
+                    "0:a:0",
+                    "-c:a",
+                    "copy",
+                    str(wav_path),
+                ],
+                check=True,
+            )
         probe = json.loads(
             subprocess.run(
                 [

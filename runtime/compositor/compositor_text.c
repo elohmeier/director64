@@ -257,6 +257,24 @@ static const dg_text_style_t *text_font_style(dg_runtime_t *d,const char *name,u
   }
   return match;
 }
+static const dg_text_style_t *fallback_font_style(dg_runtime_t *d, unsigned size) {
+  const dg_text_style_t *match = text_font_style(d, "Arial", size);
+  if (match) return match;
+  unsigned distance = UINT32_MAX;
+  for (unsigned file = 0; d && file < d->loaded_count; file++) {
+    const dg_movie_t *movie = d->loaded[file];
+    for (unsigned i = 0; movie && i < movie->member_count; i++) {
+      const dg_member_t *candidate = &movie->members[i];
+      const dg_text_style_t *styles[] = {candidate->text_style, candidate->text_insert_style};
+      for (unsigned k = 0; k < 2; k++)
+        if (styles[k] && styles[k]->font_id) {
+          unsigned delta = styles[k]->size > size ? styles[k]->size - size : size - styles[k]->size;
+          if (delta < distance) { match = styles[k]; distance = delta; }
+        }
+    }
+  }
+  return match;
+}
 // The style a text member sets in: its authored one, or NULL for the
 // builtin monospace font.
 const wc_text_style_t *wc_member_text_style(dg_runtime_t *d, const dg_member_t *m,
@@ -310,6 +328,23 @@ const wc_text_style_t *wc_member_text_style(dg_runtime_t *d, const dg_member_t *
         authored->font=match->font_id;
         authored->ascent=(match->ascent*(int)authored->size+(int)base/2)/(int)base;
         authored->line_height=(match->line_height*(int)authored->size+(int)base/2)/(int)base;
+      }
+    }
+    if (!authored->font && !d->values->failed) {
+      // Unembedded system fonts (e.g. Comic Sans MS in Loewenzahn Advent) carry
+      // font_id 0; resolve them to the movie's recovered Arial/embedded face on
+      // D8.5 rather than passing invalid font id 0 to the host rasterizer.
+      const dg_text_style_t *fb = dg_p_d85(&d->profile) ? fallback_font_style(d, authored->size) : NULL;
+      if (fb && fb->font_id) {
+        authored->font = fb->font_id;
+        if (st && st->font_name && d->platform.trace) {
+          char note[160];
+          snprintf(note, sizeof(note), "TEXT_FONT_FALLBACK requested=%s rendered=%s",
+                   st->font_name, fb->font_name ? fb->font_name : "embedded");
+          d->platform.trace(d->context, note);
+        }
+      } else {
+        return NULL;
       }
     }
     return authored;

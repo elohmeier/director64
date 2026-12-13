@@ -14,17 +14,20 @@ static const lv_movie_t code={.name="RICH.DXR"};
 static const dg_cast_t casts[]={{.name="Internal",.file=1,.cast=1}};
 static const dg_text_style_t styles[]={
  {.font_name="A",.font_id=1,.size=12,.ascent=11,.line_height=14},
- {.font_name="B",.font_id=2,.size=24,.ascent=21,.line_height=28}};
+ {.font_name="B",.font_id=2,.size=24,.ascent=21,.line_height=28},
+ {.font_name="Comic Sans MS",.font_id=0,.size=24,.ascent=26,.line_height=33}};
 static const dg_text_format_t formats[]={
  {.offset=0,.rgb=0xff0000,.font=1,.size=12,.face=1,.align=1,.ascent=11,.line_height=14},
  {.offset=2,.rgb=0x0000ff,.font=2,.size=24,.face=2,.align=1,.ascent=21,.line_height=28}};
 static const dg_member_t members[]={
  {.id=DG_ID(1,1,1),.number=1,.cast=1,.type=3,.width=64,.height=40,.name="Mixed",.text="ABCD",
   .text_style=&styles[0],.text_formats=formats,.text_format_count=2},
- {.id=DG_ID(1,1,2),.number=2,.cast=1,.type=3,.name="Other font",.text_style=&styles[1]}};
+ {.id=DG_ID(1,1,2),.number=2,.cast=1,.type=3,.name="Other font",.text_style=&styles[1]},
+ {.id=DG_ID(1,1,3),.number=3,.cast=1,.type=3,.width=64,.height=40,.name="Unembedded",.text="Comic",
+  .text_style=&styles[2]}};
 static const dg_frame_t frames[]={{0,0}};
 static const dg_movie_t movie={.id=1,.code=&code,.tempo=30,.casts=casts,.cast_count=1,
- .members=members,.member_count=2,.frames=frames,.frame_count=1,.stage_color=0xffffff,.palette=palette};
+ .members=members,.member_count=3,.frames=frames,.frame_count=1,.stage_color=0xffffff,.palette=palette};
 static void check_formats(const dg_text_format_t *f,unsigned n) {
  assert(n==2&&f[0].offset==0&&f[1].offset==2&&f[0].rgb==0xff0000&&f[1].rgb==0x0000ff);
  assert(f[0].font==(expected_font?expected_font:1)&&f[1].font==2);
@@ -42,7 +45,7 @@ static int rich_layout(void *ctx,const char *text,int width,int height,const dg_
  const int16_t placed[]={3,0,8,28,11,0,8,28,19,0,12,28,31,28,12,28};memcpy(boxes,placed,sizeof(placed));return 4;
 }
 static bool normal_text(void *ctx,const char *text,int width,int height,const wc_text_style_t *style,uint8_t *coverage) {
- (void)ctx;(void)text;assert(style&&style->face==0);normal_calls++;memset(coverage,255,(size_t)width*height);return true;
+ (void)ctx;(void)text;assert(!style||(style->font!=0&&style->face==0));normal_calls++;memset(coverage,255,(size_t)width*height);return true;
 }
 static int normal_layout(void *ctx,const char *text,int width,int height,const wc_text_style_t *style,int16_t *boxes,int max) {
  (void)ctx;(void)text;(void)width;(void)height;assert(style&&max>0);boxes[0]=7;boxes[1]=0;boxes[2]=8;boxes[3]=(int16_t)style->line_height;return 1;
@@ -70,5 +73,8 @@ int main(void) {
  expected_face=0;lv_set(&values,NULL,"fontstyle",member,lv_list(&values,1,(lv_t[]){lv_symbol(&values,"plain")},false));draw();
  expected_font=2;lv_set(&values,NULL,"font",member,lv_text(&values,"B",false));draw();
  lv_set(&values,NULL,"text",member,lv_text(&values,"new",false));draw();assert(normal_calls>0);
+ // Unembedded system fonts (font_id == 0) must never pass invalid font 0 to the host.
+ director.sprites[1].value.member=members[2].id;
+ normal_calls=0;draw();assert(!values.failed);
  wc_release(&compositor);puts("rich text: source styles, RGBA/alpha, cache, geometry and whole-field edits passed");
 }

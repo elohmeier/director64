@@ -343,6 +343,8 @@ def run_ref_audit(
     backend: str = "windows",
     max_non_text: float = 0.005,
     max_burst: float = 0.02,
+    browser: bool = False,
+    browser_audio: bool = False,
 ) -> dict:
     """Compare all cached (and optionally newly captured) original recordings against the port."""
     out_dir = (output_dir or (game.work / "ref-audit" / "latest")).resolve()
@@ -374,6 +376,8 @@ def run_ref_audit(
                     "align": align,
                     "port_audio": None,
                     "browser_capture": None,
+                    "browser": browser,
+                    "browser_audio": browser_audio,
                 },
                 backend=backend,
             )
@@ -407,6 +411,8 @@ def run_ref_audit(
                 start=start,
                 align=align,
                 timeout=1800,
+                browser=browser,
+                browser_audio=browser_audio,
             )
             return cap, rep, None
         except Exception as exc:
@@ -520,6 +526,16 @@ def main(game: GameSpec, argv: list[str] | None = None) -> int:
     parser.add_argument("--backend", choices=("wine", "windows"), default="windows")
     parser.add_argument("--max-non-text", type=float, default=0.005)
     parser.add_argument("--max-burst", type=float, default=0.02)
+    parser.add_argument(
+        "--browser",
+        action="store_true",
+        help="replay port in real headless Chromium (actual browser fonts)",
+    )
+    parser.add_argument(
+        "--browser-audio",
+        action="store_true",
+        help="replay port in real headless Chromium at 1x realtime with WebAudio PCM capture",
+    )
     parser.add_argument("--strict", action="store_true")
     args = parser.parse_args(argv)
 
@@ -539,6 +555,8 @@ def main(game: GameSpec, argv: list[str] | None = None) -> int:
         backend=args.backend,
         max_non_text=args.max_non_text,
         max_burst=args.max_burst,
+        browser=args.browser,
+        browser_audio=args.browser_audio,
     )
     c = report["counts"]
     print(
@@ -557,9 +575,14 @@ def main(game: GameSpec, argv: list[str] | None = None) -> int:
         top_r = (item.get("regions") or item.get("burst_regions") or [None])[0]
         who = f" top={_top_sprite_label(top_r)}" if top_r else ""
         reasons = f" [{', '.join(item['reasons'])}]" if item["reasons"] else ""
+        text_str = (
+            f" text={item['persistent_text_fraction']:.2%}"
+            if (args.browser or args.browser_audio or item.get("persistent_text_fraction", 0.0) > 0)
+            else ""
+        )
         print(
             f"  [{item['verdict'].upper():10}] {item['movie']:14} ({item['capture_id']}): "
-            f"non_text={item['persistent_non_text_fraction']:.2%} "
+            f"non_text={item['persistent_non_text_fraction']:.2%}{text_str} "
             f"burst={item['burst_diff_fraction']:.2%} "
             f"pacing={item['pacing_ratio']:.2f}x motion={item['motion_status']}{reasons}{who}"
         )

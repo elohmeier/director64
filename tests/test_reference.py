@@ -413,3 +413,24 @@ def test_optical_aliases_reject_symlinks_outside_private_root(tmp_path, position
         module.install_aliases(root, {"Long/Original.dxr": "SOURCE.DXR"})
     assert list(outside.iterdir()) == [outside / "Original.dxr"]
     assert (outside / "Original.dxr").read_bytes() == b"source"
+
+
+def test_reference_startup_dismiss_validation(tmp_path):
+    original = GameSpec.load("willy-werkel-cars")
+    recipe = json.loads((original.directory / "host/reference.json").read_text())
+    game = replace(original, root=tmp_path)
+    host = game.directory / "host"
+    host.mkdir(parents=True)
+    (host / "source-policy.json").write_text('{"native_stage":false}')
+    launcher = tmp_path / recipe["launcher"]
+    launcher.parent.mkdir(parents=True)
+    data = b"synthetic willy launcher"
+    launcher.write_bytes(data)
+    recipe["launcher_sha256"] = hashlib.sha256(data).hexdigest()
+    (host / "reference.json").write_text(json.dumps(recipe))
+    layout = layout_for(game, tmp_path)
+    assert layout["startup_dismiss"] == {"key": "Return", "timeout_seconds": 10.0}
+    recipe["startup_dismiss"] = {"key": "Return", "timeout_seconds": 999}
+    (host / "reference.json").write_text(json.dumps(recipe))
+    with pytest.raises(ValueError, match="startup_dismiss"):
+        layout_for(game, tmp_path)

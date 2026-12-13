@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "name": "exercise",
+  "description": "Log in as ANNA, enter class 1 castle map, open room 08 and play spelling exercise TEST2A.",
+  "steps": [
+    {"idle": 2200, "label": "login"},
+    {"click": [367, 185], "settle": 30},
+    {"command": "text 13 ANNA"},
+    {"idle": 120},
+    {"click": [473, 301], "settle": 900, "label": "class-select"},
+    {"click": [285, 452], "settle": 1260, "label": "castle-map"},
+    {"click": [400, 300], "settle": 330},
+    {"click": [400, 300], "settle": 900, "expect": {"movie": "ROOM08.DXR"}, "label": "room08"},
+    {"click": [147, 486], "settle": 800},
+    {"click": [147, 486], "settle": 2500, "expect": {"movie": "TEST2A.DXR"}, "label": "exercise-loaded"},
+    {"click": [426, 263], "settle": 600, "label": "exercise-answered"}
+  ]
+}

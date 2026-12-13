@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "name": "activities",
+  "description": "Open calendar day 4 activity and interact with the scene.",
+  "steps": [
+    {"idle": 1200, "expect": {"movie": "KALENDER.DXR"}, "label": "calendar"},
+    {"click": [219, 324], "settle": 120},
+    {"click": [219, 324], "settle": 2400, "expect": {"movie": "DAG04.DXR"}, "label": "day04"},
+    {"click": [400, 450], "settle": 1200, "label": "day04-play"},
+    {"click": [320, 200], "settle": 1200, "label": "day04-interact"}
+  ]
+}

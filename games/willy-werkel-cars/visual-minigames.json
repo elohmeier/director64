@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "name": "minigames",
+  "description": "Register WILLY, visit the workshop, step out to the yard, enter the junk pile, drag a part back to the workshop.",
+  "steps": [
+    {"idle": 2400, "label": "login"},
+    {"command": "text 14 WILLY"},
+    {"click": [100, 250], "settle": 2400, "label": "registered"},
+    {"click": [320, 240], "settle": 2400, "label": "workshop"},
+    {"click": [85, 65], "settle": 2400, "expect": {"movie": "04.DXR"}, "label": "yard"},
+    {"click": [490, 150], "settle": 2400, "expect": {"movie": "03.DXR"}, "label": "workshop-return"},
+    {"click": [520, 100], "settle": 2400, "expect": {"movie": "02.DXR"}, "label": "junk-pile"},
+    {"command": "step 30 280 230 0"},
+    {"command": "step 30 280 230 1"},
+    {"command": "step 60 30 200 1"},
+    {"command": "step 600 30 200 0", "label": "part-collected"},
+    {"click": [30, 200], "settle": 1500, "expect": {"movie": "03.DXR"}, "label": "workshop-with-part"}
+  ]
+}

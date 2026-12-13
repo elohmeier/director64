@@ -37,9 +37,10 @@ video:
   display: vnc
 
 audio:
-  # Null-backed virtual Intel HDA device so Windows sees a real audio endpoint
-  # and WASAPI loopback captures lossless game PCM headlessly without speakers.
-  device: "none"
+  # Headless /dev/null-backed Intel HDA device so Windows sees a real audio
+  # endpoint for WASAPI loopback capture without host speaker output. Note:
+  # Lima treats `device: "none"` as disabling the HDA controller entirely.
+  device: "wav,path=/dev/null"
   interface: "hda"
 
 provision:

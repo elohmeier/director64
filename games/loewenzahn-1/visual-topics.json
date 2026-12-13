@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "name": "topics",
+  "description": "Play the intro to the panorama, then enter the HOL topic activity.",
+  "steps": [
+    {"idle": 4000, "expect": {"movie": "PANO.DXR"}, "label": "panorama"},
+    {"click": [205, 400], "settle": 1200, "label": "topic-hol"}
+  ]
+}

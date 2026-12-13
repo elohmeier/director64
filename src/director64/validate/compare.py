@@ -441,6 +441,78 @@ def port_frames(
     return frames, samples
 
 
+def browser_port_frames(
+    game,
+    commands: list[str],
+    duration_ms: float,
+    fps: float,
+    frames_dir: Path,
+    timeout: float,
+    *,
+    record_audio: bool = False,
+) -> tuple[np.ndarray, list[dict], Path | None, dict]:
+    """Sample real-browser Chromium frames (actual browser fonts + optional WebAudio PCM)."""
+    site = game.dist / "web"
+    if not (site / "validation.js").is_file():
+        raise ValueError(
+            f"web player lacks validation hooks; rebuild with `director64 web --game {game.slug}`"
+        )
+    script = game.root / "tools/validation/browser_replay.mjs"
+    job_path = frames_dir / "browser-job.json"
+    out_json = frames_dir / "browser-samples.json"
+    audio_out = frames_dir / "browser-audio.f32" if record_audio else None
+    job_path.write_text(
+        json.dumps(
+            {
+                "commands": commands,
+                "duration_ms": duration_ms,
+                "fps": fps,
+                "frames_dir": str(frames_dir),
+                "output_json": str(out_json),
+                "record_audio": record_audio,
+                "audio_out": str(audio_out) if audio_out else None,
+                "seed": 42,
+            }
+        ),
+        encoding="utf-8",
+    )
+    run_timeout = max(timeout, duration_ms / 1000.0 + 180.0) if record_audio else timeout
+    completed = subprocess.run(
+        ["node", str(script), str(site), str(job_path)],
+        capture_output=True,
+        text=True,
+        timeout=run_timeout,
+        check=False,
+    )
+    if completed.returncode != 0 or not out_json.is_file():
+        detail = (completed.stderr or completed.stdout or "").strip()
+        raise RuntimeError(f"browser replay failed (exit {completed.returncode}): {detail[:400]}")
+    meta = json.loads(out_json.read_text(encoding="utf-8"))
+    stage = meta["stage"]
+    samples = meta["samples"]
+    if not samples:
+        raise RuntimeError("browser replay produced no frames")
+    final_saves = _probe_save_hashes({"saves": meta.get("final_saves")})
+    if final_saves is not None:
+        samples[-1]["save_hashes"] = final_saves
+    frames = np.stack(
+        [
+            np.fromfile(frames_dir / f"{s['index']:05}.rgba", dtype=np.uint8).reshape(
+                stage[1], stage[0], 4
+            )[:, :, :3]
+            for s in samples
+        ]
+    )
+    audio_path = Path(meta["audio_path"]) if meta.get("audio_path") else None
+    if audio_path is not None and not (audio_path.is_file() and audio_path.stat().st_size > 0):
+        audio_path = None
+    audio_meta = {
+        "rate": int(meta.get("audio_rate", 44100)),
+        "channels": int(meta.get("audio_channels", 2)),
+    }
+    return frames, samples, audio_path, audio_meta
+
+
 def load_browser_capture(capture_dir: Path) -> tuple[np.ndarray, list[dict], Path | None, dict]:
     """Load real-browser Chromium frames and optional PCM audio from a `visual` capture."""
     meta = json.loads((capture_dir / "capture.json").read_text(encoding="utf-8"))
@@ -1184,17 +1256,40 @@ def compare(
     align: str = "dtw",
     port_audio: Path | None = None,
     browser_capture: Path | None = None,
+    browser: bool = False,
+    browser_audio: bool = False,
     port_saves: dict[str, str] | None = None,
 ) -> dict:
     replay = json.loads((capture / "replay.json").read_text())
     scratch = output / "frames"
     scratch.mkdir(parents=True)
-    port_source = "browser" if browser_capture else "node"
+    use_browser = bool(browser or browser_audio)
+    port_source = (
+        "browser-audio"
+        if browser_audio
+        else ("browser" if (browser_capture or browser) else "node")
+    )
     audio_rate, audio_channels = 44100, 2
     if browser_capture:
-        port, samples, browser_audio, browser_audio_meta = load_browser_capture(browser_capture)
+        port, samples, browser_audio_path, browser_audio_meta = load_browser_capture(
+            browser_capture
+        )
         if port_audio is None:
-            port_audio = browser_audio
+            port_audio = browser_audio_path
+            audio_rate = int(browser_audio_meta.get("rate", 44100))
+            audio_channels = int(browser_audio_meta.get("channels", 2))
+    elif use_browser:
+        port, samples, browser_audio_path, browser_audio_meta = browser_port_frames(
+            game,
+            commands or replay_commands(replay),
+            replay["duration_ms"],
+            fps,
+            scratch,
+            timeout,
+            record_audio=browser_audio,
+        )
+        if port_audio is None and browser_audio_path is not None:
+            port_audio = browser_audio_path
             audio_rate = int(browser_audio_meta.get("rate", 44100))
             audio_channels = int(browser_audio_meta.get("channels", 2))
     else:
@@ -1494,6 +1589,16 @@ def main(game, argv: list[str]) -> int:
         type=Path,
         help="compare real Chromium frames & Web Audio from a `director64 visual` recording",
     )
+    parser.add_argument(
+        "--browser",
+        action="store_true",
+        help="replay port in real headless Chromium (actual browser fonts) instead of Node probe",
+    )
+    parser.add_argument(
+        "--browser-audio",
+        action="store_true",
+        help="replay port in real headless Chromium at 1x realtime with WebAudio PCM capture",
+    )
     parser.add_argument("--output", type=Path)
     parser.add_argument("--fps", type=float, default=5)
     parser.add_argument(
@@ -1530,6 +1635,8 @@ def main(game, argv: list[str]) -> int:
         "align": args.align,
         "port_audio": args.port_audio,
         "browser_capture": args.browser_capture,
+        "browser": args.browser,
+        "browser_audio": args.browser_audio,
     }
     if args.journey == "all":
         if args.original:
