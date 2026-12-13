@@ -4169,6 +4169,183 @@ unsafe extern "C" {
 unsafe extern "C" {
     pub fn dg_flash_lingo_url(arg1: *mut dg_runtime_t, arg2: *const core::ffi::c_char) -> bool;
 }
+pub type dg_flash_state_t = dg_flash_state;
+pub type dg_flash_instance_t = dg_flash_instance;
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct dg_flash_view_t {
+    pub member: *const dg_member_t,
+    pub frame: *const dg_film_frame_t,
+    pub field: *const dg_flash_field_t,
+    pub object: lv_t,
+    pub sprite: core::ffi::c_uint,
+    pub frame_number: core::ffi::c_uint,
+    pub frame_count: core::ffi::c_uint,
+    pub id: u32,
+    pub matrix: [f32; 6usize],
+    pub bounds: [f32; 4usize],
+    pub alpha: f32,
+    pub has_cxform: bool,
+    pub cxform: [i16; 8usize],
+    pub visible: bool,
+    pub playing: bool,
+}
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct dg_flash_layer_view_t {
+    pub layer: *const dg_film_layer_t,
+    pub instance: *mut dg_flash_instance_t,
+    pub depth: core::ffi::c_uint,
+}
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct dg_flash_audio_t {
+    pub id: u32,
+    pub sprite: core::ffi::c_uint,
+    pub sound: *const dg_flash_sound_t,
+    pub event: *const dg_flash_sound_event_t,
+    pub start_sample: u32,
+    pub end_sample: u32,
+    pub loops: u16,
+    pub position: u64,
+    pub gain: f32,
+    pub playing: bool,
+    pub paused: bool,
+}
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct dg_flash_point_t {
+    pub x: f32,
+    pub y: f32,
+}
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct dg_flash_path_t {
+    pub first: core::ffi::c_uint,
+    pub count: core::ffi::c_uint,
+    pub fill: u32,
+    pub line: u32,
+    pub line_width: f32,
+    pub filled: bool,
+    pub stroked: bool,
+}
+unsafe extern "C" {
+    pub fn dg_flash_root(
+        arg1: *mut dg_runtime_t,
+        sprite: core::ffi::c_uint,
+    ) -> *mut dg_flash_instance_t;
+}
+unsafe extern "C" {
+    pub fn dg_flash_object_instance(
+        arg1: *mut dg_runtime_t,
+        arg2: lv_t,
+    ) -> *mut dg_flash_instance_t;
+}
+unsafe extern "C" {
+    pub fn dg_flash_child(
+        arg1: *mut dg_flash_instance_t,
+        depth: core::ffi::c_uint,
+    ) -> *mut dg_flash_instance_t;
+}
+unsafe extern "C" {
+    pub fn dg_flash_parent(arg1: *mut dg_flash_instance_t) -> *mut dg_flash_instance_t;
+}
+unsafe extern "C" {
+    pub fn dg_flash_view(arg1: *const dg_flash_instance_t, arg2: *mut dg_flash_view_t) -> bool;
+}
+unsafe extern "C" {
+    pub fn dg_flash_placement(arg1: *const dg_flash_instance_t) -> *const dg_film_layer_t;
+}
+unsafe extern "C" {
+    pub fn dg_flash_vm(arg1: *mut dg_flash_instance_t) -> *mut dg_avm1_t;
+}
+unsafe extern "C" {
+    pub fn dg_flash_object(arg1: *mut dg_flash_instance_t) -> lv_t;
+}
+unsafe extern "C" {
+    pub fn dg_flash_vm_for_object(arg1: *mut dg_runtime_t, arg2: lv_t) -> *mut dg_avm1_t;
+}
+unsafe extern "C" {
+    pub fn dg_flash_target(arg1: *mut dg_flash_instance_t, arg2: *const core::ffi::c_char) -> lv_t;
+}
+unsafe extern "C" {
+    pub fn dg_flash_named(
+        arg1: *mut dg_flash_instance_t,
+        arg2: *const core::ffi::c_char,
+        fold_case: bool,
+    ) -> *mut dg_flash_instance_t;
+}
+unsafe extern "C" {
+    pub fn dg_flash_layer_count(arg1: *mut dg_flash_instance_t) -> core::ffi::c_uint;
+}
+unsafe extern "C" {
+    pub fn dg_flash_layer_at(
+        arg1: *mut dg_flash_instance_t,
+        arg2: core::ffi::c_uint,
+        arg3: *mut dg_flash_layer_view_t,
+    ) -> bool;
+}
+unsafe extern "C" {
+    pub fn dg_flash_graphics(
+        arg1: *mut dg_flash_instance_t,
+        arg2: *mut *const dg_flash_path_t,
+        arg3: *mut *const dg_flash_point_t,
+    ) -> core::ffi::c_uint;
+}
+unsafe extern "C" {
+    pub fn dg_flash_sync(arg1: *mut dg_runtime_t);
+}
+unsafe extern "C" {
+    pub fn dg_flash_service(arg1: *mut dg_runtime_t, instruction_budget: core::ffi::c_uint)
+        -> bool;
+}
+unsafe extern "C" {
+    pub fn dg_flash_advance(
+        arg1: *mut dg_runtime_t,
+        sprite: core::ffi::c_uint,
+        target_root_frame: core::ffi::c_uint,
+    ) -> bool;
+}
+unsafe extern "C" {
+    pub fn dg_flash_seek(
+        arg1: *mut dg_runtime_t,
+        sprite: core::ffi::c_uint,
+        frame: core::ffi::c_uint,
+        play: bool,
+    );
+}
+unsafe extern "C" {
+    pub fn dg_flash_play(arg1: *mut dg_runtime_t, sprite: core::ffi::c_uint, play: bool);
+}
+unsafe extern "C" {
+    pub fn dg_flash_pointer(
+        arg1: *mut dg_runtime_t,
+        stage_x: core::ffi::c_int,
+        stage_y: core::ffi::c_int,
+        down: bool,
+    );
+}
+unsafe extern "C" {
+    pub fn dg_flash_key(
+        arg1: *mut dg_runtime_t,
+        mac_code: core::ffi::c_uint,
+        character: core::ffi::c_uint,
+        down: bool,
+    );
+}
+unsafe extern "C" {
+    pub fn dg_flash_audio_count(arg1: *mut dg_runtime_t) -> core::ffi::c_uint;
+}
+unsafe extern "C" {
+    pub fn dg_flash_audio_at(
+        arg1: *mut dg_runtime_t,
+        arg2: core::ffi::c_uint,
+        arg3: *mut dg_flash_audio_t,
+    ) -> bool;
+}
+unsafe extern "C" {
+    pub fn dg_flash_dispose(arg1: *mut dg_runtime_t);
+}
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct dg_avm1_library {
@@ -5216,183 +5393,6 @@ unsafe extern "C" {
 }
 unsafe extern "C" {
     pub fn dg_session_typed_key_code(character: core::ffi::c_uint) -> core::ffi::c_uint;
-}
-pub type dg_flash_state_t = dg_flash_state;
-pub type dg_flash_instance_t = dg_flash_instance;
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct dg_flash_view_t {
-    pub member: *const dg_member_t,
-    pub frame: *const dg_film_frame_t,
-    pub field: *const dg_flash_field_t,
-    pub object: lv_t,
-    pub sprite: core::ffi::c_uint,
-    pub frame_number: core::ffi::c_uint,
-    pub frame_count: core::ffi::c_uint,
-    pub id: u32,
-    pub matrix: [f32; 6usize],
-    pub bounds: [f32; 4usize],
-    pub alpha: f32,
-    pub has_cxform: bool,
-    pub cxform: [i16; 8usize],
-    pub visible: bool,
-    pub playing: bool,
-}
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct dg_flash_layer_view_t {
-    pub layer: *const dg_film_layer_t,
-    pub instance: *mut dg_flash_instance_t,
-    pub depth: core::ffi::c_uint,
-}
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct dg_flash_audio_t {
-    pub id: u32,
-    pub sprite: core::ffi::c_uint,
-    pub sound: *const dg_flash_sound_t,
-    pub event: *const dg_flash_sound_event_t,
-    pub start_sample: u32,
-    pub end_sample: u32,
-    pub loops: u16,
-    pub position: u64,
-    pub gain: f32,
-    pub playing: bool,
-    pub paused: bool,
-}
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct dg_flash_point_t {
-    pub x: f32,
-    pub y: f32,
-}
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct dg_flash_path_t {
-    pub first: core::ffi::c_uint,
-    pub count: core::ffi::c_uint,
-    pub fill: u32,
-    pub line: u32,
-    pub line_width: f32,
-    pub filled: bool,
-    pub stroked: bool,
-}
-unsafe extern "C" {
-    pub fn dg_flash_root(
-        arg1: *mut dg_runtime_t,
-        sprite: core::ffi::c_uint,
-    ) -> *mut dg_flash_instance_t;
-}
-unsafe extern "C" {
-    pub fn dg_flash_object_instance(
-        arg1: *mut dg_runtime_t,
-        arg2: lv_t,
-    ) -> *mut dg_flash_instance_t;
-}
-unsafe extern "C" {
-    pub fn dg_flash_child(
-        arg1: *mut dg_flash_instance_t,
-        depth: core::ffi::c_uint,
-    ) -> *mut dg_flash_instance_t;
-}
-unsafe extern "C" {
-    pub fn dg_flash_parent(arg1: *mut dg_flash_instance_t) -> *mut dg_flash_instance_t;
-}
-unsafe extern "C" {
-    pub fn dg_flash_view(arg1: *const dg_flash_instance_t, arg2: *mut dg_flash_view_t) -> bool;
-}
-unsafe extern "C" {
-    pub fn dg_flash_placement(arg1: *const dg_flash_instance_t) -> *const dg_film_layer_t;
-}
-unsafe extern "C" {
-    pub fn dg_flash_vm(arg1: *mut dg_flash_instance_t) -> *mut dg_avm1_t;
-}
-unsafe extern "C" {
-    pub fn dg_flash_object(arg1: *mut dg_flash_instance_t) -> lv_t;
-}
-unsafe extern "C" {
-    pub fn dg_flash_vm_for_object(arg1: *mut dg_runtime_t, arg2: lv_t) -> *mut dg_avm1_t;
-}
-unsafe extern "C" {
-    pub fn dg_flash_target(arg1: *mut dg_flash_instance_t, arg2: *const core::ffi::c_char) -> lv_t;
-}
-unsafe extern "C" {
-    pub fn dg_flash_named(
-        arg1: *mut dg_flash_instance_t,
-        arg2: *const core::ffi::c_char,
-        fold_case: bool,
-    ) -> *mut dg_flash_instance_t;
-}
-unsafe extern "C" {
-    pub fn dg_flash_layer_count(arg1: *mut dg_flash_instance_t) -> core::ffi::c_uint;
-}
-unsafe extern "C" {
-    pub fn dg_flash_layer_at(
-        arg1: *mut dg_flash_instance_t,
-        arg2: core::ffi::c_uint,
-        arg3: *mut dg_flash_layer_view_t,
-    ) -> bool;
-}
-unsafe extern "C" {
-    pub fn dg_flash_graphics(
-        arg1: *mut dg_flash_instance_t,
-        arg2: *mut *const dg_flash_path_t,
-        arg3: *mut *const dg_flash_point_t,
-    ) -> core::ffi::c_uint;
-}
-unsafe extern "C" {
-    pub fn dg_flash_sync(arg1: *mut dg_runtime_t);
-}
-unsafe extern "C" {
-    pub fn dg_flash_service(arg1: *mut dg_runtime_t, instruction_budget: core::ffi::c_uint)
-        -> bool;
-}
-unsafe extern "C" {
-    pub fn dg_flash_advance(
-        arg1: *mut dg_runtime_t,
-        sprite: core::ffi::c_uint,
-        target_root_frame: core::ffi::c_uint,
-    ) -> bool;
-}
-unsafe extern "C" {
-    pub fn dg_flash_seek(
-        arg1: *mut dg_runtime_t,
-        sprite: core::ffi::c_uint,
-        frame: core::ffi::c_uint,
-        play: bool,
-    );
-}
-unsafe extern "C" {
-    pub fn dg_flash_play(arg1: *mut dg_runtime_t, sprite: core::ffi::c_uint, play: bool);
-}
-unsafe extern "C" {
-    pub fn dg_flash_pointer(
-        arg1: *mut dg_runtime_t,
-        stage_x: core::ffi::c_int,
-        stage_y: core::ffi::c_int,
-        down: bool,
-    );
-}
-unsafe extern "C" {
-    pub fn dg_flash_key(
-        arg1: *mut dg_runtime_t,
-        mac_code: core::ffi::c_uint,
-        character: core::ffi::c_uint,
-        down: bool,
-    );
-}
-unsafe extern "C" {
-    pub fn dg_flash_audio_count(arg1: *mut dg_runtime_t) -> core::ffi::c_uint;
-}
-unsafe extern "C" {
-    pub fn dg_flash_audio_at(
-        arg1: *mut dg_runtime_t,
-        arg2: core::ffi::c_uint,
-        arg3: *mut dg_flash_audio_t,
-    ) -> bool;
-}
-unsafe extern "C" {
-    pub fn dg_flash_dispose(arg1: *mut dg_runtime_t);
 }
 #[repr(C)]
 #[derive(Copy, Clone)]

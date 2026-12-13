@@ -15,11 +15,6 @@ rust_libs=(-lpthread -ldl -lm)
 
 # Compile the remaining C runtime units once into a static archive and link every test against both.
 core_sources=(
-    runtime/lingo/lingo_runtime.c
-    runtime/flash/avm1.c
-    runtime/flash/avm1_native.c
-    runtime/flash/flash_runtime.c
-    runtime/flash/flash_bridge.c
     runtime/compositor/compositor.c
     runtime/compositor/compositor_images.c
     runtime/compositor/compositor_text.c
