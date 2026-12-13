@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from director64.validate.scan import (
+    audit_builtin_arities,
     audit_conversion,
     audit_program_streams,
     detect_film_oscillations,
@@ -425,4 +426,106 @@ def test_audit_program_streams_expands_random_and_catches_missing(tmp_path: Path
     assert findings[0].details["missing"] == [
         "tag6/sounds_lf/lf_01_04",
         "tag6/sounds_lf/lf_01_05",
+    ]
+
+
+def test_audit_builtin_arities_catches_invalid_and_allows_valid_or_overridden(
+    tmp_path: Path,
+) -> None:
+    program = tmp_path / "program.json"
+    program.write_text(
+        json.dumps(
+            {
+                "handlers": [
+                    {
+                        "movie": "PAINTBOX.DXR",
+                        "member": 10,
+                        "name": "mousedrag",
+                        "body": [
+                            # Valid 0-arg rollover, 3-arg add, 2-arg alert, 2-arg member.duplicate
+                            {
+                                "line": 10,
+                                "op": "set",
+                                "target": ["variable", "ch"],
+                                "value": ["call", "rollover", []],
+                            },
+                            {
+                                "line": 11,
+                                "op": "call",
+                                "value": [
+                                    "call",
+                                    "add",
+                                    [["variable", "lst"], ["number", 1], ["number", 42]],
+                                ],
+                            },
+                            {
+                                "line": 12,
+                                "op": "set",
+                                "target": ["variable", "res"],
+                                "value": ["call", "alert", [["variable", "x"], ["proplist", []]]],
+                            },
+                            {
+                                "line": 13,
+                                "op": "call",
+                                "value": [
+                                    "method",
+                                    "duplicate",
+                                    ["reference", "member", ["string", "HG"], None],
+                                    [["number", 100]],
+                                ],
+                            },
+                            # Invalid call arities (both statement and expression) + method arity
+                            {
+                                "line": 20,
+                                "op": "set",
+                                "target": ["variable", "bad1"],
+                                "value": ["call", "rollover", [["number", 1], ["number", 2]]],
+                            },
+                            {
+                                "line": 21,
+                                "op": "call",
+                                "value": [
+                                    "call",
+                                    "random",
+                                    [["number", 1], ["number", 2], ["number", 3]],
+                                ],
+                            },
+                            {
+                                "line": 22,
+                                "op": "call",
+                                "value": [
+                                    "method",
+                                    "getat",
+                                    ["variable", "lst"],
+                                    [["number", 1], ["number", 2]],
+                                ],
+                            },
+                            # Overridden by user handler `on marker` below -> ignored
+                            {
+                                "line": 23,
+                                "op": "call",
+                                "value": ["call", "marker", [["number", 1], ["number", 2]]],
+                            },
+                        ],
+                    },
+                    {
+                        "movie": "PAINTBOX.DXR",
+                        "member": 11,
+                        "name": "marker",
+                        "body": [],
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    findings = audit_builtin_arities(program)
+    got = [
+        (f.kind, f.severity, f.details["builtin"], f.details["argc"], f.details["line"])
+        for f in findings
+    ]
+    assert got == [
+        ("builtin_arity", "error", "rollover", 2, 20),
+        ("builtin_arity", "error", "random", 3, 21),
+        ("builtin_arity", "error", "getat", 3, 22),
     ]

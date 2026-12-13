@@ -2018,9 +2018,19 @@ bool dg_call_value(lv_runtime_t *r, const char *name, unsigned argc,
       return true;
     }
     if (ln == LN_ALERT) {
-      ARITY(1);
-      if (d->platform.trace)
-        d->platform.trace(d->context, lv_cstr(r, a[0]));
+      if (argc < 1 || argc > 2) {
+        error(d, "argument count", name);
+        return true;
+      }
+      if (d->platform.trace) {
+        lv_t msg = a[0];
+        if (lv_type(msg) != LV_STRING && argc == 2 && lv_type(a[1]) == LV_PROPLIST) {
+          lv_t m = lv_index_get(r, a[1], lv_text(r, "message", true));
+          if (lv_type(m) == LV_STRING) msg = m;
+        }
+        d->platform.trace(d->context, lv_cstr(r, msg));
+      }
+      if (argc == 2) *out = lv_num(0);
       return true;
     }
     // An authoring-time diagnostic: the shipped projector had no debug Xtra,
@@ -2236,8 +2246,11 @@ bool dg_call_value(lv_runtime_t *r, const char *name, unsigned argc,
     return true;
   }
   if (ln == LN_ROLLOVER) {
-    ARITY(1);
-    int index = N(0), l, t, rr, b;
+    if (argc > 1) {
+      error(d, "argument count", name);
+      return true;
+    }
+    int index = argc ? N(0) : 0, l, t, rr, b;
     if (index == 0) {
       *out = lv_num(dg_hit(d, d->mouse_x, d->mouse_y));
       return true;

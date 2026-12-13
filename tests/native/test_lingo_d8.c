@@ -286,6 +286,33 @@ static void random_and_keyed_spacing(void) {
   assert(lv_numeric(call("getaprop", 2, lookup)) == -19);
   lv_call(&runtime, &runtime.frames[0], "getat", 2, lookup);
   assert(runtime.failed); // The BR port correction must not broaden getAt.
+  // Three-argument add(list, index, value) inserts like addAt (used by Findus
+  // UPPF5.DXR fixaslumpbokstaver) and pads intermediate slots with 0.
+  reset();
+  lv_t seq = lv_list(&runtime, 0, NULL, false);
+  runtime.globals[0] = seq;
+  call("add", 3, (lv_t[]){seq, lv_num(1), lv_num(20)});
+  call("add", 3, (lv_t[]){seq, lv_num(1), lv_num(10)});
+  call("add", 3, (lv_t[]){seq, lv_num(2), lv_num(15)});
+  call("add", 3, (lv_t[]){seq, lv_num(4), lv_num(30)});
+  call("add", 3, (lv_t[]){seq, lv_num(6), lv_num(50)});
+  assert(!runtime.failed && lv_count(&runtime, seq) == 6);
+  assert(lv_numeric(lv_at(&runtime, seq, 1)) == 10);
+  assert(lv_numeric(lv_at(&runtime, seq, 2)) == 15);
+  assert(lv_numeric(lv_at(&runtime, seq, 3)) == 20);
+  assert(lv_numeric(lv_at(&runtime, seq, 4)) == 30);
+  assert(lv_numeric(lv_at(&runtime, seq, 5)) == 0);
+  assert(lv_numeric(lv_at(&runtime, seq, 6)) == 50);
+  lv_call(&runtime, &runtime.frames[0], "add", 3, (lv_t[]){seq, lv_num(0), lv_num(1)});
+  assert(runtime.failed && strstr(runtime.error, "invalid addAt"));
+  reset();
+  seq = lv_list(&runtime, 0, NULL, false);
+  lv_call(&runtime, &runtime.frames[0], "add", 1, &seq);
+  assert(runtime.failed && strstr(runtime.error, "builtin argument count"));
+  reset();
+  seq = lv_list(&runtime, 0, NULL, false);
+  lv_call(&runtime, &runtime.frames[0], "add", 4, (lv_t[]){seq, lv_num(1), lv_num(2), lv_num(3)});
+  assert(runtime.failed && strstr(runtime.error, "builtin argument count"));
 }
 int main(void) {
   missing_method_lookup();

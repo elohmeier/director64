@@ -1975,6 +1975,7 @@ static bool builtin(lv_runtime_t *r, const char *name, unsigned argc,
   }
   if (ln == LN_XTRA) goto service;
   if (ln == LN_DUPLICATE) {
+    if (argc && lv_type(args[0]) == LV_MEMBER) goto service;
     ARITY(1);
     if (lv_type(args[0]) == LV_IMAGE) goto service;
     if (lv_type(args[0]) != LV_LIST && lv_type(args[0]) != LV_PROPLIST) {
@@ -2090,6 +2091,7 @@ static bool builtin(lv_runtime_t *r, const char *name, unsigned argc,
   }
   if ((ln == LN_ADD) || (ln == LN_APPEND)) {
     if (argc && lv_type(args[0]) == LV_XTRA) goto service;
+    if (ln == LN_ADD && argc == 3) goto add_at_index;
     ARITY(2);
     lv_object_t *o = object(r, args[0]);
     if (o && o->type == LV_LIST && o->sorted && (ln == LN_ADD)) {
@@ -2130,17 +2132,26 @@ static bool builtin(lv_runtime_t *r, const char *name, unsigned argc,
   }
   if (ln == LN_ADDAT) {
     ARITY(3);
+  add_at_index:;
     lv_object_t *o = object(r, args[0]);
-    unsigned index = (unsigned)lv_integer(r, args[1]);
-    if (!o || o->type != LV_LIST || !index || index > o->count + 1)
+    long raw_index = lv_integer(r, args[1]);
+    if (!o || o->type != LV_LIST || raw_index < 1 || raw_index > 65536)
       lv_fail(r, "invalid addAt");
     else {
+      unsigned index = (unsigned)raw_index;
       unsigned count = o->count;
-      if (resize(r, o, count + 1)) {
+      unsigned target = index > count + 1 ? index : count + 1;
+      if (resize(r, o, target)) {
         lv_t *items = (lv_t *)(r->heap + o->offset);
-        memmove(items + index, items + index - 1,
-                (count - index + 1) * sizeof(*items));
+        if (index <= count) {
+          memmove(items + index, items + index - 1,
+                  (count - index + 1) * sizeof(*items));
+        } else {
+          for (unsigned i = count; i < index - 1; i++)
+            items[i] = lv_num(0);
+        }
         items[index - 1] = args[2];
+        o->sorted = 0;
       }
     }
     return true;

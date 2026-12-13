@@ -238,12 +238,13 @@ bool d5_call(dg_runtime_t *d, const char *name, unsigned argc,
     *out = (lv_t){0};
     return true;
   }
-  if ((ln == LN_ALERT) && argc == 1) {
+  if ((ln == LN_ALERT) && (argc == 1 || argc == 2)) {
     const char *message = lv_cstr(r, a[0]);
     if (strstr(message, "Drucker"))
       message = "Drucken ist hier nicht verfuegbar.";
     snprintf(d->alert_text, sizeof(d->alert_text), "%s", message);
     d->alert_until = d->ticks + 240;
+    if (argc == 2) *out = lv_num(0);
     return true;
   }
   if ((ln == LN_WINDOW) && argc == 1) {

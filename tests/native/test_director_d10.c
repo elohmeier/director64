@@ -348,6 +348,14 @@ int main(void) {
  assert(lv_numeric(lv_get(&r,NULL,"lastchannel",(lv_t){0}))==1000);
  assert(lv_numeric(call("marker",1,(lv_t[]){lv_text(&r,"absent",false)}))==0);
  assert(lv_type(lv_get(&r,NULL,"rollover",(lv_t){0}))==LV_NUMBER);
+ // Zero-argument rollover() matches rollover(0) (used during Paintbox/Fotoladen drags).
+ assert(lv_numeric(call("rollover",0,NULL))==lv_numeric(call("rollover",1,(lv_t[]){lv_num(0)})));
+ assert(!r.failed);
+ // Two-argument alert() accepts MUI Xtra proplist alerts and extra info args,
+ // returning 0 (cancel) cleanly without failing.
+ lv_t mui_props=lv_list(&r,2,(lv_t[]){lv_text(&r,"message",true),lv_text(&r,"Online?",false)},true);
+ assert(lv_numeric(call("alert",2,(lv_t[]){(lv_t){0},mui_props}))==0 && !r.failed);
+ assert(lv_numeric(call("alert",2,(lv_t[]){lv_text(&r,"Unable to contact printer",false),lv_num(4096)}))==0 && !r.failed);
  lv_t volumes=call("fx_volumestolist",1,(lv_t[]){(lv_t){0}});
  assert(lv_type(volumes)==LV_LIST && lv_count(&r,volumes)==0);
  assert(lv_numeric(call("fx_fileexists",2,(lv_t[]){(lv_t){0},lv_text(&r,"C:\\data\\login.dxr",false)}))==1);

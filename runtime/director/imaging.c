@@ -7,6 +7,7 @@
 #include "ink.h"
 #include "palette.h"
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 struct dg_imaging { dg_image_entry_t *head; uint32_t serial; };
@@ -861,6 +862,106 @@ bool dg_imaging_call(dg_runtime_t *d, const char *name, unsigned argc,
       p->image.grayscale = lv_type(palette) == LV_SYMBOL && dg_eq(lv_cstr(r, palette), "grayscale");
     }
     *out = imaging_value(p); return true;
+  }
+  if (argc && lv_type(a[0]) == LV_MEMBER && ln == LN_CROP && argc == 2) {
+    uint32_t member = (uint32_t)lv_id(a[0]);
+    dg_image_entry_t *src = dg_imaging_read(d, member);
+    if (!src) return true;
+    int box[4];
+    if (!imaging_rect(d, a[1], box)) return true;
+    dg_image_entry_t *p = dg_imaging_copy(d, src, box[0], box[1], box[2], box[3]);
+    if (!p) return true;
+    dg_image_entry_t *old = dg_imaging_member(d, member);
+    if (old) old->member = 0;
+    p->member = member;
+    dg_imaging_changed(d, p);
+    *out = lv_num(1);
+    return true;
+  }
+  if (argc && lv_type(a[0]) == LV_MEMBER && ln == LN_DUPLICATE && (argc == 1 || argc == 2)) {
+    uint32_t src_id = (uint32_t)lv_id(a[0]);
+    unsigned file = DG_ID_FILE(src_id), cast = DG_ID_CAST(src_id), number = 0;
+    if (argc == 2) {
+      if (lv_type(a[1]) == LV_MEMBER) {
+        uint32_t tid = (uint32_t)lv_id(a[1]);
+        file = DG_ID_FILE(tid);
+        cast = DG_ID_CAST(tid);
+        number = tid & 65535u;
+      } else {
+        long n = lv_integer(r, a[1]);
+        if (n < 1 || n > 65535) {
+          lv_fail(r, "invalid duplicate member number");
+          return true;
+        }
+        number = (unsigned)n;
+      }
+    } else {
+      const dg_movie_t *movie = dg_loaded(d, file);
+      if (movie) {
+        for (unsigned i = 0; i < movie->member_count; i++)
+          if (movie->members[i].cast == cast && number < movie->members[i].number)
+            number = movie->members[i].number;
+      }
+      for (unsigned i = 0; i < d->dynamic_count; i++) {
+        const dg_member_t *dm = &d->dynamic_members[i].member;
+        if (dm->type && DG_ID_FILE(dm->id) == file && dm->cast == cast && number < dm->number)
+          number = dm->number;
+      }
+      number++;
+    }
+    if (number < 1 || number > 65535) {
+      lv_fail(r, "invalid duplicate member number");
+      return true;
+    }
+    uint32_t target_id = DG_ID(file, cast, number);
+    unsigned slot = 32;
+    for (unsigned i = 0; i < d->dynamic_count; i++) {
+      if (d->dynamic_members[i].member.id == target_id && d->dynamic_members[i].member.type) {
+        slot = i;
+        break;
+      }
+    }
+    if (slot == 32) {
+      for (unsigned i = 0; i < d->dynamic_count; i++) {
+        if (!d->dynamic_members[i].member.type) { slot = i; break; }
+      }
+      if (slot == 32 && d->dynamic_count < 32) slot = d->dynamic_count++;
+    }
+    if (slot == 32) {
+      lv_fail(r, "dynamic member capacity exceeded");
+      return true;
+    }
+    const dg_member_t *src_m = dg_member(d, src_id);
+    dg_member_t *dst_m = &d->dynamic_members[slot].member;
+    d->dynamic_members[slot].name[0] = 0;
+    if (src_m && src_m->name && src_m->name[0])
+      snprintf(d->dynamic_members[slot].name, sizeof(d->dynamic_members[slot].name), "%s", src_m->name);
+    *dst_m = (dg_member_t){
+      .id = target_id,
+      .number = number,
+      .cast = cast,
+      .type = src_m && src_m->type ? src_m->type : 1,
+      .name = d->dynamic_members[slot].name,
+      .width = src_m ? src_m->width : 0,
+      .height = src_m ? src_m->height : 0,
+      .reg_x = src_m ? src_m->reg_x : 0,
+      .reg_y = src_m ? src_m->reg_y : 0,
+      .text = "",
+      .asset = "",
+    };
+    dg_image_entry_t *src_img = dg_imaging_read(d, src_id);
+    if (src_img) {
+      dg_image_entry_t *copy = dg_imaging_copy(
+          d, src_img, 0, 0, (int)src_img->image.width, (int)src_img->image.height);
+      if (copy) {
+        dg_image_entry_t *old = dg_imaging_member(d, target_id);
+        if (old) old->member = 0;
+        copy->member = target_id;
+        dg_imaging_changed(d, copy);
+      }
+    }
+    *out = lv_num((int)number);
+    return true;
   }
   if (!argc || lv_type(a[0]) != LV_IMAGE) return false;
   bool mask_op = dg_eq(name, "createmask"), matte_op = dg_eq(name, "creatematte");

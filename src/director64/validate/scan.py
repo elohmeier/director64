@@ -337,6 +337,207 @@ def audit_program_streams(
     return findings
 
 
+BUILTIN_CALL_ARITIES: dict[str, frozenset[int]] = {
+    "abs": frozenset({1}),
+    "add": frozenset({2, 3}),
+    "addat": frozenset({3}),
+    "addprop": frozenset({3}),
+    "alert": frozenset({1, 2}),
+    "append": frozenset({2, 3}),
+    "atan": frozenset({1, 2}),
+    "chars": frozenset({3}),
+    "chartonum": frozenset({1}),
+    "constrainh": frozenset({2}),
+    "constrainv": frozenset({2}),
+    "cos": frozenset({1}),
+    "cursor": frozenset({1}),
+    "delay": frozenset({1}),
+    "deleteat": frozenset({2}),
+    "deleteone": frozenset({2}),
+    "deleteprop": frozenset({2}),
+    "duplicate": frozenset({1, 2}),
+    "exp": frozenset({1}),
+    "findpos": frozenset({2}),
+    "findposnear": frozenset({2}),
+    "float": frozenset({1}),
+    "getaprop": frozenset({2}),
+    "getat": frozenset({2}),
+    "getlast": frozenset({1}),
+    "getone": frozenset({2}),
+    "getpos": frozenset({2}),
+    "getprop": frozenset({2}),
+    "getpropat": frozenset({2}),
+    "ilk": frozenset({1, 2}),
+    "inflate": frozenset({3}),
+    "inside": frozenset({2}),
+    "integer": frozenset({1}),
+    "intersect": frozenset({2}),
+    "ispastcuepoint": frozenset({2}),
+    "keypressed": frozenset({1}),
+    "length": frozenset({1}),
+    "listp": frozenset({1}),
+    "log": frozenset({1}),
+    "map": frozenset({3}),
+    "marker": frozenset({1}),
+    "numtochar": frozenset({1}),
+    "objectp": frozenset({1}),
+    "offset": frozenset({2, 3}),
+    "paletteindex": frozenset({1}),
+    "point": frozenset({2}),
+    "power": frozenset({2}),
+    "puppetsound": frozenset({1, 2}),
+    "puppetsprite": frozenset({2}),
+    "random": frozenset({1, 2}),
+    "rect": frozenset({2, 4}),
+    "rgb": frozenset({1, 3}),
+    "rollover": frozenset({0, 1}),
+    "scrollbyline": frozenset({2}),
+    "setaprop": frozenset({3}),
+    "setat": frozenset({3}),
+    "setprop": frozenset({3}),
+    "sin": frozenset({1}),
+    "sort": frozenset({1}),
+    "sound": frozenset({1}),
+    "soundbusy": frozenset({1}),
+    "sqrt": frozenset({1}),
+    "starttimer": frozenset({0}),
+    "string": frozenset({1}),
+    "stringp": frozenset({1}),
+    "symbol": frozenset({1}),
+    "symbolp": frozenset({1}),
+    "tan": frozenset({1}),
+    "union": frozenset({2}),
+    "value": frozenset({1}),
+    "voidp": frozenset({1}),
+    "xtra": frozenset({1}),
+}
+
+BUILTIN_METHOD_ARITIES: dict[str, frozenset[int]] = {
+    name: BUILTIN_CALL_ARITIES[name]
+    for name in (
+        "add",
+        "addat",
+        "addprop",
+        "append",
+        "deleteat",
+        "deleteone",
+        "deleteprop",
+        "duplicate",
+        "findpos",
+        "findposnear",
+        "getaprop",
+        "getat",
+        "getlast",
+        "getone",
+        "getpos",
+        "getprop",
+        "getpropat",
+        "inflate",
+        "inside",
+        "intersect",
+        "ispastcuepoint",
+        "map",
+        "offset",
+        "scrollbyline",
+        "setaprop",
+        "setat",
+        "setprop",
+        "sort",
+        "union",
+    )
+}
+
+
+def audit_builtin_arities(program_path: Path) -> list[GlitchFinding]:
+    """Statically verify fixed-arity builtin call and method sites in program.json."""
+    if not program_path.is_file():
+        return []
+    program = json.loads(program_path.read_text(encoding="utf-8"))
+    handlers = program.get("handlers", ())
+    defined = {str(h.get("name", "")).lower() for h in handlers}
+    findings: list[GlitchFinding] = []
+    seen: set[tuple[str, int, str, int]] = set()
+
+    def record(
+        movie: str,
+        member: int,
+        handler_name: str,
+        line: int,
+        fn: str,
+        argc: int,
+        allowed: frozenset[int],
+    ) -> None:
+        key = (movie, line, fn, argc)
+        if key in seen:
+            return
+        seen.add(key)
+        expected = ", ".join(str(n) for n in sorted(allowed))
+        findings.append(
+            GlitchFinding(
+                kind="builtin_arity",
+                severity="error",
+                movie=movie,
+                frame=0,
+                context=f"static:{movie}:{member}:{handler_name}",
+                summary=(
+                    f"builtin {fn}() called with {argc} arg(s) at line {line} "
+                    f"(runtime allows {expected})"
+                ),
+                details={
+                    "member": member,
+                    "handler": handler_name,
+                    "line": line,
+                    "builtin": fn,
+                    "argc": argc,
+                    "allowed": sorted(allowed),
+                },
+            )
+        )
+
+    def walk(node: object, movie: str, handler_name: str, member: int, cur_line: int) -> None:
+        if isinstance(node, list):
+            if (
+                len(node) == 3
+                and node[0] == "call"
+                and isinstance(node[1], str)
+                and isinstance(node[2], list)
+            ):
+                fn = node[1].lower()
+                allowed = BUILTIN_CALL_ARITIES.get(fn)
+                if allowed is not None and fn not in defined and len(node[2]) not in allowed:
+                    record(movie, member, handler_name, cur_line, fn, len(node[2]), allowed)
+            elif (
+                len(node) == 4
+                and node[0] == "method"
+                and isinstance(node[1], str)
+                and isinstance(node[3], list)
+            ):
+                fn = node[1].lower()
+                allowed = BUILTIN_METHOD_ARITIES.get(fn)
+                argc = len(node[3]) + 1
+                if allowed is not None and fn not in defined and argc not in allowed:
+                    record(movie, member, handler_name, cur_line, fn, argc, allowed)
+            for item in node:
+                if isinstance(item, (dict, list)):
+                    walk(item, movie, handler_name, member, cur_line)
+            return
+        if isinstance(node, dict):
+            ln = int(node.get("line", cur_line)) if isinstance(node.get("line"), int) else cur_line
+            for v in node.values():
+                if isinstance(v, (dict, list)):
+                    walk(v, movie, handler_name, member, ln)
+
+    for handler in handlers:
+        walk(
+            handler.get("body"),
+            str(handler.get("movie", "")),
+            str(handler.get("name", "")),
+            int(handler.get("member", 0)),
+            0,
+        )
+    return findings
+
+
 def tile_hashes_and_luma(
     raw: bytes, width: int, height: int, cols: int = GRID_COLS, rows: int = GRID_ROWS
 ) -> tuple[list[int], float, float]:
@@ -1163,18 +1364,20 @@ def scan_game(
     anomaly_dir = out_dir / "anomalies"
 
     findings: list[GlitchFinding] = []
-    # 1. Conversion & static stream audit
+    # 1. Conversion, static stream, and builtin-arity audits
     model_path = game.work / "model.json"
+    program_path = game.work / "program.json"
     findings.extend(audit_conversion(model_path))
     findings.extend(
         audit_program_streams(
-            game.work / "program.json",
+            program_path,
             game.work / "converted" / "streams.json",
             model_path,
             media_root=str(game.data.get("port", {}).get("media_root", "")),
             stream_paths=bool(game.data.get("player", {}).get("stream_paths", False)),
         )
     )
+    findings.extend(audit_builtin_arities(program_path))
     total_movies = 0
     if model_path.is_file():
         model_meta = json.loads(model_path.read_text(encoding="utf-8"))

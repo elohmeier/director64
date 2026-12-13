@@ -232,6 +232,25 @@ int main(void) {
   stage = lv_at(&values, values.roots[0], 1);
   assert(pixel(stage, 1, 0) == 0x010000);
   assert(pixel(lv_get(&values, NULL, "image", target), 0, 0) == 0xabcdef);
+  // member.crop(rect) crops a bitmap cast member in place; member.duplicate(slot)
+  // clones its bitmap into a dynamic slot (and safely overwrites on repeat prints).
+  {
+    lv_t dup_num = call("duplicate", 2, (lv_t[]){target, lv_num(100)});
+    assert(!values.failed && lv_numeric(dup_num) == 100);
+    lv_t dup_mem = lv_make(LV_MEMBER, DG_ID(1, 1, 100));
+    lv_t dup_img = lv_get(&values, NULL, "image", dup_mem);
+    assert(pixel(dup_img, 0, 0) == 0xabcdef);
+    call("crop", 2, (lv_t[]){dup_mem, rect(0, 0, 3, 2)});
+    assert(!values.failed);
+    const dg_pixel_image_t *cropped = dg_member_image(&director, DG_ID(1, 1, 100));
+    assert(cropped && cropped->width == 3 && cropped->height == 2);
+    assert(pixel(lv_get(&values, NULL, "image", dup_mem), 0, 0) == 0xabcdef);
+    // Repeat duplicate into the same slot overwrites cleanly (GUTSCHEI.DXR repeat print).
+    lv_t dup_again = call("duplicate", 2, (lv_t[]){target, lv_num(100)});
+    assert(!values.failed && lv_numeric(dup_again) == 100);
+    const dg_pixel_image_t *restored = dg_member_image(&director, DG_ID(1, 1, 100));
+    assert(restored && restored->width == 5 && restored->height == 5);
+  }
   vector_patches();
   dg_images_dispose(&director);
   puts("imaging: independent surfaces, mutations, alpha, copies, bounds and lifetime passed");
