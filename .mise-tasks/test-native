@@ -8,36 +8,15 @@ cc="${CC:-cc}"
 cflags=(-std=c17 -Wall -Wextra -Werror -pedantic)
 includes=(-Iruntime/director -Iruntime/flash -Iruntime/lingo -Iruntime/interaction -Iruntime/storage -Iruntime/package -Iruntime/compositor -idirafter runtime/session)
 
-# Build the Rust runtime staticlib and link it alongside remaining C units.
+# Build the Rust runtime staticlib and link every C contract test directly against it.
 cargo build --release --manifest-path runtime/Cargo.toml
 rust_lib="runtime/target/release/libdirector64_runtime.a"
 rust_libs=(-lpthread -ldl -lm)
 
-# Compile the remaining C runtime units once into a static archive and link every test against both.
-core_sources=(
-    runtime/compositor/compositor.c
-    runtime/compositor/compositor_images.c
-    runtime/compositor/compositor_text.c
-    runtime/compositor/compositor_cursor.c
-)
-core_objs=()
-core_no_comp_objs=()
-for src in "${core_sources[@]}"; do
-    obj="build/tests/$(basename "$src" .c).o"
-    "$cc" "${cflags[@]}" "${includes[@]}" -c "$src" -o "$obj"
-    core_objs+=("$obj")
-    if [ "$src" != "runtime/compositor/compositor.c" ]; then
-        core_no_comp_objs+=("$obj")
-    fi
-done
-rm -f build/tests/libdirector64.a
-ar rcs build/tests/libdirector64.a "${core_objs[@]}"
-"$cc" "${cflags[@]}" -fopenmp "${includes[@]}" -c runtime/compositor/compositor.c -o build/tests/compositor_omp.o
-
 compile() {
     local name=$1
     shift
-    "$cc" "${cflags[@]}" "${includes[@]}" "$@" -Wl,--start-group build/tests/libdirector64.a "$rust_lib" -Wl,--end-group "${rust_libs[@]}" -o "build/tests/$name"
+    "$cc" "${cflags[@]}" "${includes[@]}" "$@" "$rust_lib" "${rust_libs[@]}" -o "build/tests/$name"
     "build/tests/$name"
 }
 compile_standalone() {
@@ -124,7 +103,7 @@ if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists egl glesv2; then
         "$cc" "${cflags[@]}" "${includes[@]}" -DDIRECTOR64_NATIVE_STAGE=1 \
             -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85="$d85" \
             -Iplatforms/android/jni tests/native/test_gles_cpu_parity.c \
-            build/tests/gl_renderer_headless.o -Wl,--start-group build/tests/libdirector64.a "$rust_lib" -Wl,--end-group \
+            build/tests/gl_renderer_headless.o "$rust_lib" \
             -lEGL -lGLESv2 "${rust_libs[@]}" -o "build/tests/gles_cpu_parity_$d85"
         LIBGL_ALWAYS_SOFTWARE=1 "build/tests/gles_cpu_parity_$d85"
     done
@@ -320,13 +299,13 @@ for profile in 6 85; do
     done
 done
 
-# Android splits large bitmap draws across cores with OpenMP: the same pixel
-# contracts must hold with several threads.
+# Multi-threaded bitmap compositing: the same pixel contracts must hold with
+# several worker threads (`OMP_NUM_THREADS=4`).
 omp() {
     local name=$1
     shift
-    "$cc" "${cflags[@]}" -fopenmp "${includes[@]}" "$@" "tests/native/test_${name%_d*}.c" \
-        -Wl,--start-group build/tests/compositor_omp.o "${core_no_comp_objs[@]}" "$rust_lib" -Wl,--end-group "${rust_libs[@]}" -o "build/tests/${name}_omp"
+    "$cc" "${cflags[@]}" "${includes[@]}" "$@" "tests/native/test_${name%_d*}.c" \
+        "$rust_lib" "${rust_libs[@]}" -o "build/tests/${name}_omp"
     OMP_NUM_THREADS=4 "build/tests/${name}_omp"
 }
 omp web_compositor_fixes_d6 -DDIRECTOR64_DIRECTOR_VERSION=6 -DDIRECTOR64_EXTENDED_D6=1
@@ -335,8 +314,3 @@ modern=(-DDIRECTOR64_NATIVE_STAGE=1 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR6
 for test in web_compositor_fixes web_render_cache web_metamorphic web_film_work mask_ink_work; do
     omp "${test}_d85" "${modern[@]}"
 done
-# The web and Android builds compile with clang, whose warnings differ from
-# the host compiler's (an unused static inline helper broke the web build).
-if command -v clang >/dev/null; then
-    clang "${cflags[@]}" -fsyntax-only "${includes[@]}" "${core_sources[@]}"
-fi
