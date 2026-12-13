@@ -8,7 +8,12 @@ cc="${CC:-cc}"
 cflags=(-std=c17 -Wall -Wextra -Werror -pedantic)
 includes=(-Iruntime/director -Iruntime/flash -Iruntime/lingo -Iruntime/interaction -Iruntime/storage -Iruntime/package -Iruntime/compositor -idirafter runtime/session)
 
-# Compile the unified C runtime once into a static archive and link every test against it.
+# Build the Rust runtime staticlib and link it alongside remaining C units.
+cargo build --release --manifest-path runtime/Cargo.toml
+rust_lib="runtime/target/release/libdirector64_runtime.a"
+rust_libs=(-lpthread -ldl -lm)
+
+# Compile the remaining C runtime units once into a static archive and link every test against both.
 core_sources=(
     runtime/lingo/lingo_runtime.c
     runtime/director/director.c
@@ -22,12 +27,10 @@ core_sources=(
     runtime/director/linked_windows.c
     runtime/director/imaging.c
     runtime/director/user_files.c
-    runtime/director/shape.c
     runtime/flash/avm1.c
     runtime/flash/avm1_native.c
     runtime/flash/flash_runtime.c
     runtime/flash/flash_bridge.c
-    runtime/interaction/input.c
     runtime/package/package.c
     runtime/compositor/compositor.c
     runtime/compositor/compositor_images.c
@@ -53,7 +56,7 @@ ar rcs build/tests/libdirector64.a "${core_objs[@]}"
 compile() {
     local name=$1
     shift
-    "$cc" "${cflags[@]}" "${includes[@]}" "$@" build/tests/libdirector64.a -lm -o "build/tests/$name"
+    "$cc" "${cflags[@]}" "${includes[@]}" "$@" build/tests/libdirector64.a "$rust_lib" "${rust_libs[@]}" -o "build/tests/$name"
     "build/tests/$name"
 }
 compile_standalone() {
@@ -108,7 +111,7 @@ done
 compile xml_optional_alias_d85 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 \
     tests/native/test_xml_optional_alias.c
 compile_standalone audio_release tests/native/test_audio_release.c
-compile_standalone packed_asset tests/native/test_packed_asset.c runtime/package/packed_asset.c -lz
+compile_standalone packed_asset tests/native/test_packed_asset.c "$rust_lib" "${rust_libs[@]}" -lz
 compile_standalone stream_path tests/native/test_stream_path.c
 compile_standalone cursor_resource tests/native/test_cursor_resource.c
 compile_standalone json_text tests/native/test_json_text.c
@@ -140,8 +143,8 @@ if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists egl glesv2; then
         "$cc" "${cflags[@]}" "${includes[@]}" -DDIRECTOR64_NATIVE_STAGE=1 \
             -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85="$d85" \
             -Iplatforms/android/jni tests/native/test_gles_cpu_parity.c \
-            build/tests/gl_renderer_headless.o build/tests/libdirector64.a \
-            -lEGL -lGLESv2 -lm -o "build/tests/gles_cpu_parity_$d85"
+            build/tests/gl_renderer_headless.o build/tests/libdirector64.a "$rust_lib" \
+            -lEGL -lGLESv2 "${rust_libs[@]}" -o "build/tests/gles_cpu_parity_$d85"
         LIBGL_ALWAYS_SOFTWARE=1 "build/tests/gles_cpu_parity_$d85"
     done
 fi
@@ -342,7 +345,7 @@ omp() {
     local name=$1
     shift
     "$cc" "${cflags[@]}" -fopenmp "${includes[@]}" "$@" "tests/native/test_${name%_d*}.c" \
-        build/tests/compositor_omp.o "${core_no_comp_objs[@]}" -lm -o "build/tests/${name}_omp"
+        build/tests/compositor_omp.o "${core_no_comp_objs[@]}" "$rust_lib" "${rust_libs[@]}" -o "build/tests/${name}_omp"
     OMP_NUM_THREADS=4 "build/tests/${name}_omp"
 }
 omp web_compositor_fixes_d6 -DDIRECTOR64_DIRECTOR_VERSION=6 -DDIRECTOR64_EXTENDED_D6=1

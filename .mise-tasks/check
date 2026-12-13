@@ -24,3 +24,4 @@ node --test tests/node/*.test.mjs
 "$repo_root/.mise-tasks/test-native"
 "$repo_root/.mise-tasks/test-android-host"
 cargo test --release --manifest-path compiler/Cargo.toml
+cargo test --release --manifest-path runtime/Cargo.toml
