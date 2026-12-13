@@ -24,8 +24,14 @@ static void release(void *ctx, unsigned channel) {
   assert(channel==0);
   releases++;
 }
+static int32_t live_pos = -1;
+static int32_t position_cb(void *ctx, unsigned channel) {
+  (void)ctx;
+  return channel == 1 ? live_pos : -1;
+}
 int main(void) {
-  host=(web_host_t){.sound=play,.sound_pause=pause_voice,.sound_break_loop=release};
+  host=(web_host_t){.sound=play,.sound_pause=pause_voice,.sound_break_loop=release,
+                    .sound_position=position_cb};
   const dg_member_t loop={.asset="loop",.looping=1,.samples=600,.rate=60,
     .loop_start=120,.loop_end=360};
   sound(NULL,0,&loop);
@@ -54,5 +60,19 @@ int main(void) {
   host.sound_break_loop=NULL;
   sound_break_loop(NULL,0);
   assert(values.failed); // An audible host cannot silently omit the operation.
+  // Streamed speech holds sound_busy through a short decode-latency tail while
+  // the host still reports an active position, bounded to 2 s (+120 ticks).
+  values.failed = false;
+  sound_is_stream[1] = true;
+  busy_until[1] = director.ticks + 60;
+  live_pos = 950;
+  director.ticks = busy_until[1] + 10;
+  assert(sound_busy(NULL, 1));
+  assert(sound_position(NULL, 1) == 950);
+  live_pos = -1;
+  assert(!sound_busy(NULL, 1));
+  live_pos = 990;
+  director.ticks = busy_until[1] + 120;
+  assert(!sound_busy(NULL, 1)); // Bounded 2 s grace never hangs.
   puts("web audio: wrapped positions, paused loop release, tail lifetime and host failure passed");
 }

@@ -222,86 +222,118 @@ sound_t *decode_media(int fd, uint64_t offset, uint64_t length, char *error,
   AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_CHANNEL_COUNT, &channels);
   AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_SAMPLE_RATE, &rate);
   bool input_done = false;
-  for (unsigned idle = 0; idle < 400;) {
-    if (!input_done) {
-      ssize_t in = AMediaCodec_dequeueInputBuffer(codec, 5000);
-      if (in >= 0) {
-        size_t cap = 0;
-        uint8_t *buffer = AMediaCodec_getInputBuffer(codec, (size_t)in, &cap);
-        if (!buffer || !cap) { failure = "audio decoder supplied no input buffer"; goto done; }
-        ssize_t size = AMediaExtractor_readSampleData(extractor, buffer, cap);
-        media_status_t queued;
-        if (size < 0) {
-          queued = AMediaCodec_queueInputBuffer(codec, (size_t)in, 0, 0, 0,
-                                                AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM);
-          input_done = true;
-        } else {
-          queued = AMediaCodec_queueInputBuffer(codec, (size_t)in, 0, (size_t)size,
-                                                (uint64_t)AMediaExtractor_getSampleTime(extractor), 0);
-          AMediaExtractor_advance(extractor);
-        }
-        if (queued != AMEDIA_OK) { failure = "audio decoder rejected an input packet"; goto done; }
-      } else if (in != AMEDIACODEC_INFO_TRY_AGAIN_LATER) {
-        failure = "audio decoder input failed"; goto done;
+  for (unsigned idle = 0; idle < 1000;) {
+    bool progressed = false;
+    // Pipeline: saturate all immediately available input buffers without blocking
+    // instead of ping-ponging one 20 ms packet per cross-process round-trip.
+    while (!input_done) {
+      ssize_t in = AMediaCodec_dequeueInputBuffer(codec, 0);
+      if (in == AMEDIACODEC_INFO_TRY_AGAIN_LATER)
+        break;
+      if (in < 0) {
+        failure = "audio decoder input failed";
+        goto done;
       }
-    }
-    AMediaCodecBufferInfo info;
-    ssize_t index = AMediaCodec_dequeueOutputBuffer(codec, &info, 5000);
-    if (index == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
-      AMediaFormat *f = AMediaCodec_getOutputFormat(codec);
-      AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_CHANNEL_COUNT, &channels);
-      AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_SAMPLE_RATE, &rate);
-      AMediaFormat_getInt32(f, "pcm-encoding", &encoding);
-      AMediaFormat_delete(f);
-      continue;
-    }
-    if (index < 0) {
-      if (index == AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED) continue;
-      if (index != AMEDIACODEC_INFO_TRY_AGAIN_LATER) {
-        failure = "audio decoder output failed"; goto done;
+      progressed = true;
+      size_t cap = 0;
+      uint8_t *buffer = AMediaCodec_getInputBuffer(codec, (size_t)in, &cap);
+      if (!buffer || !cap) {
+        failure = "audio decoder supplied no input buffer";
+        goto done;
       }
-      idle++;
-      continue;
-    }
-    idle = 0;
-    size_t cap = 0;
-    uint8_t *buffer = AMediaCodec_getOutputBuffer(codec, (size_t)index, &cap);
-    bool valid = info.size >= 0 && info.offset >= 0 && (size_t)info.offset <= cap &&
-                 (size_t)info.size <= cap - (size_t)info.offset;
-    bool appended = true;
-    if (info.size > 0 && (!valid || !buffer || channels <= 0 || rate <= 0 ||
-                          (encoding != 2 && encoding != 4))) {
-      AMediaCodec_releaseOutputBuffer(codec, (size_t)index, false);
-      failure = "audio decoder returned invalid PCM"; goto done;
-    }
-    if (info.size > 0) {
-      unsigned keep = channels > 2 ? 2 : (unsigned)channels;
-      if (encoding == 4) { // float
-        size_t count = (size_t)info.size / 4 / (size_t)channels;
-        const float *f = (const float *)(buffer + info.offset);
-        int16_t converted[1024 * 2];
-        for (size_t done = 0; done < count;) {
-          size_t n = count - done > 1024 ? 1024 : count - done;
-          for (size_t i = 0; i < n; i++)
-            for (unsigned c = 0; c < keep; c++) {
-              float v = f[(done + i) * (size_t)channels + c] * 32767.0f;
-              converted[i * keep + c] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
-            }
-          if (!append(&out, converted, n, keep, keep)) { appended = false; break; }
-          done += n;
-        }
+      ssize_t size = AMediaExtractor_readSampleData(extractor, buffer, cap);
+      media_status_t queued;
+      if (size < 0) {
+        queued = AMediaCodec_queueInputBuffer(codec, (size_t)in, 0, 0, 0,
+                                              AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM);
+        input_done = true;
       } else {
-        size_t count = (size_t)info.size / 2 / (size_t)channels;
-        appended = append(&out, (const int16_t *)(buffer + info.offset), count, (unsigned)channels, keep);
+        queued = AMediaCodec_queueInputBuffer(codec, (size_t)in, 0, (size_t)size,
+                                              (uint64_t)AMediaExtractor_getSampleTime(extractor), 0);
+        AMediaExtractor_advance(extractor);
+      }
+      if (queued != AMEDIA_OK) {
+        failure = "audio decoder rejected an input packet";
+        goto done;
       }
     }
-    AMediaCodec_releaseOutputBuffer(codec, (size_t)index, false);
-    if (!appended) { failure = "out of memory decoding complete audio"; goto done; }
-    if (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) {
-      completed = true;
-      break;
+    // Drain all immediately available output buffers; only wait briefly when
+    // neither input nor output made progress this round.
+    for (;;) {
+      AMediaCodecBufferInfo info;
+      ssize_t index = AMediaCodec_dequeueOutputBuffer(codec, &info, progressed ? 0 : 2000);
+      if (index == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
+        AMediaFormat *f = AMediaCodec_getOutputFormat(codec);
+        AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_CHANNEL_COUNT, &channels);
+        AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_SAMPLE_RATE, &rate);
+        AMediaFormat_getInt32(f, "pcm-encoding", &encoding);
+        AMediaFormat_delete(f);
+        progressed = true;
+        continue;
+      }
+      if (index == AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED) {
+        progressed = true;
+        continue;
+      }
+      if (index == AMEDIACODEC_INFO_TRY_AGAIN_LATER)
+        break;
+      if (index < 0) {
+        failure = "audio decoder output failed";
+        goto done;
+      }
+      progressed = true;
+      size_t cap = 0;
+      uint8_t *buffer = AMediaCodec_getOutputBuffer(codec, (size_t)index, &cap);
+      bool valid = info.size >= 0 && info.offset >= 0 && (size_t)info.offset <= cap &&
+                   (size_t)info.size <= cap - (size_t)info.offset;
+      bool appended = true;
+      if (info.size > 0 && (!valid || !buffer || channels <= 0 || rate <= 0 ||
+                            (encoding != 2 && encoding != 4))) {
+        AMediaCodec_releaseOutputBuffer(codec, (size_t)index, false);
+        failure = "audio decoder returned invalid PCM";
+        goto done;
+      }
+      if (info.size > 0) {
+        unsigned keep = channels > 2 ? 2 : (unsigned)channels;
+        if (encoding == 4) { // float
+          size_t count = (size_t)info.size / 4 / (size_t)channels;
+          const float *f = (const float *)(buffer + info.offset);
+          int16_t converted[1024 * 2];
+          for (size_t done = 0; done < count;) {
+            size_t n = count - done > 1024 ? 1024 : count - done;
+            for (size_t i = 0; i < n; i++)
+              for (unsigned c = 0; c < keep; c++) {
+                float v = f[(done + i) * (size_t)channels + c] * 32767.0f;
+                converted[i * keep + c] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+              }
+            if (!append(&out, converted, n, keep, keep)) {
+              appended = false;
+              break;
+            }
+            done += n;
+          }
+        } else {
+          size_t count = (size_t)info.size / 2 / (size_t)channels;
+          appended =
+              append(&out, (const int16_t *)(buffer + info.offset), count, (unsigned)channels, keep);
+        }
+      }
+      AMediaCodec_releaseOutputBuffer(codec, (size_t)index, false);
+      if (!appended) {
+        failure = "out of memory decoding complete audio";
+        goto done;
+      }
+      if (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) {
+        completed = true;
+        goto finished;
+      }
     }
+    if (progressed)
+      idle = 0;
+    else
+      idle++;
   }
+finished:
   if (!completed) { failure = "audio decoder timed out before end of stream"; goto done; }
   failure = "audio decoder produced no sound";
   if (out.frames && rate > 0 && channels > 0) {

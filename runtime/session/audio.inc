@@ -10,6 +10,7 @@ static struct {
   bool looping;
 } sound_loops[DG_SOUND_CHANNELS];
 static unsigned sound_started[DG_SOUND_CHANNELS];
+static bool sound_is_stream[DG_SOUND_CHANNELS];
 
 // Channel lifetime follows the service clock: a sound is busy for its
 // authored length in ticks, looping sounds until they are replaced. The
@@ -39,6 +40,7 @@ static void sound(void *ctx, unsigned channel, const dg_member_t *m) {
   if (m && m->looping)
     busy_until[channel] = UINT32_MAX;
   sound_started[channel] = director.ticks;
+  sound_is_stream[channel] = false;
   sound_count++;
   if (!host.sound)
     return;
@@ -50,8 +52,16 @@ static void sound(void *ctx, unsigned channel, const dg_member_t *m) {
 }
 static bool sound_busy(void *ctx, unsigned channel) {
   (void)ctx;
-  return channel < DG_SOUND_CHANNELS &&
-         (sound_paused[channel] || director.ticks < busy_until[channel]);
+  if (channel >= DG_SOUND_CHANNELS) return false;
+  if (sound_paused[channel] || director.ticks < busy_until[channel]) return true;
+  // Streamed speech starts at sample 0 once async host decode completes; let
+  // the short decode-latency tail finish (bounded to 2 s) so the next line
+  // does not clip off the final syllable.
+  if (sound_is_stream[channel] && host.sound_position &&
+      director.ticks < busy_until[channel] + 120u &&
+      host.sound_position(host.ctx, channel) >= 0)
+    return true;
+  return false;
 }
 static void sound_pause(void *ctx, unsigned channel, bool paused) {
   (void)ctx;

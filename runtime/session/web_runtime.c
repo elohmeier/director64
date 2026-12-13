@@ -228,6 +228,7 @@ static void play_file(void *ctx, unsigned channel, const char *name) {
   unsigned milliseconds = host.stream ? host.stream(host.ctx, channel, name) : 0;
   busy_until[channel] = director.ticks + (milliseconds * 60u + 999u) / 1000u;
   sound_started[channel] = director.ticks;
+  sound_is_stream[channel] = name != NULL && milliseconds > 0;
   sound_count++;
 }
 // Shipped read-only data (the exercise task databases), by the runtime's

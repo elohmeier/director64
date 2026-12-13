@@ -13,29 +13,34 @@ static void *test_realloc(void *p,size_t bytes) { return allocation_fails ? NULL
 static AMediaCodec codec;
 static AMediaExtractor extractor;
 static AMediaFormat format;
-static int mode,output_count,released,deleted;
+static int mode,output_count,released,deleted,samples_left,queued_before_out;
 static bool input_done;
 static int16_t pcm[]={-32768,-1,0,32767};
 static float floating[]={-1,0,1,.5f};
-enum { COMPLETE, TIMEOUT, FLOAT_COMPLETE, BAD_BUFFER, INPUT_ERROR };
+enum { COMPLETE, TIMEOUT, FLOAT_COMPLETE, BAD_BUFFER, INPUT_ERROR, PIPELINE };
 int __android_log_print(int p,const char *tag,const char *fmt,...) {(void)p;(void)tag;(void)fmt;return 0;}
 AMediaExtractor *AMediaExtractor_new(void) {return &extractor;}
 media_status_t AMediaExtractor_setDataSourceFd(AMediaExtractor *e,int fd,off64_t o,off64_t n) {(void)e;(void)fd;(void)o;(void)n;return 0;}
 size_t AMediaExtractor_getTrackCount(AMediaExtractor *e) {(void)e;return 1;}
 AMediaFormat *AMediaExtractor_getTrackFormat(AMediaExtractor *e,size_t t) {(void)e;(void)t;return &format;}
 media_status_t AMediaExtractor_selectTrack(AMediaExtractor *e,size_t t) {(void)e;(void)t;return 0;}
-ssize_t AMediaExtractor_readSampleData(AMediaExtractor *e,uint8_t *p,size_t n) {(void)e;(void)p;(void)n;return -1;}
+ssize_t AMediaExtractor_readSampleData(AMediaExtractor *e,uint8_t *p,size_t n) {(void)e;(void)p;(void)n;return samples_left>0?(samples_left--,4):-1;}
 int64_t AMediaExtractor_getSampleTime(AMediaExtractor *e) {(void)e;return 0;}
-bool AMediaExtractor_advance(AMediaExtractor *e) {(void)e;return false;}
+bool AMediaExtractor_advance(AMediaExtractor *e) {(void)e;return samples_left>0;}
 media_status_t AMediaExtractor_delete(AMediaExtractor *e) {(void)e;deleted++;return 0;}
 AMediaCodec *AMediaCodec_createDecoderByType(const char *s) {(void)s;return &codec;}
 media_status_t AMediaCodec_configure(AMediaCodec *c,const AMediaFormat *f,void *w,void *crypto,uint32_t flags) {(void)c;(void)f;(void)w;(void)crypto;(void)flags;return 0;}
 media_status_t AMediaCodec_start(AMediaCodec *c) {(void)c;return 0;}
 media_status_t AMediaCodec_stop(AMediaCodec *c) {(void)c;return 0;}
 media_status_t AMediaCodec_delete(AMediaCodec *c) {(void)c;deleted++;return 0;}
-ssize_t AMediaCodec_dequeueInputBuffer(AMediaCodec *c,int64_t t) {(void)c;(void)t;return input_done?-1:0;}
+ssize_t AMediaCodec_dequeueInputBuffer(AMediaCodec *c,int64_t t) {(void)c;assert(t==0);return input_done?-1:0;}
 uint8_t *AMediaCodec_getInputBuffer(AMediaCodec *c,size_t i,size_t *n) {(void)c;(void)i;*n=sizeof(pcm);return (uint8_t *)pcm;}
-media_status_t AMediaCodec_queueInputBuffer(AMediaCodec *c,size_t i,off_t o,size_t n,uint64_t t,uint32_t flags) {(void)c;(void)i;(void)o;(void)n;(void)t;(void)flags;input_done=true;return mode==INPUT_ERROR?-1:0;}
+media_status_t AMediaCodec_queueInputBuffer(AMediaCodec *c,size_t i,off_t o,size_t n,uint64_t t,uint32_t flags) {
+  (void)c;(void)i;(void)o;(void)n;(void)t;
+  if(!output_count)queued_before_out++;
+  if(flags&AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM)input_done=true;
+  return mode==INPUT_ERROR?-1:0;
+}
 ssize_t AMediaCodec_dequeueOutputBuffer(AMediaCodec *c,AMediaCodecBufferInfo *i,int64_t t) {
   (void)c;(void)t;
   if(output_count++==0)return AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED;
@@ -66,11 +71,15 @@ static void test_pcm(unsigned bits) {
 }
 int main(void) {
   test_pcm(8);test_pcm(16);
-  for(int i=0;i<6;i++) {
-    mode=i==5?COMPLETE:i;allocation_fails=i==5;
-    output_count=released=deleted=0;input_done=false;
+  for(int i=0;i<7;i++) {
+    mode=i==5?COMPLETE:i==6?PIPELINE:i;allocation_fails=i==5;
+    output_count=released=deleted=queued_before_out=0;input_done=false;
+    samples_left=mode==PIPELINE?4:0;
     char error[160];sound_t *s=decode_media(3,0,100,error,sizeof(error));
-    if(mode==COMPLETE&&!allocation_fails) {assert(s&&!error[0]&&s->frames==2&&!memcmp(s->pcm,pcm,sizeof(pcm)));}
+    if((mode==COMPLETE||mode==PIPELINE)&&!allocation_fails) {
+      assert(s&&!error[0]&&s->frames==2&&!memcmp(s->pcm,pcm,sizeof(pcm)));
+      if(mode==PIPELINE) assert(queued_before_out==5); // 4 packets + EOS pipelined before waiting
+    }
     else if(mode==FLOAT_COMPLETE) {assert(s&&!error[0]&&s->frames==2&&s->pcm[0]==-32767&&s->pcm[2]==32767);}
     else {assert(!s&&error[0]);assert(strstr(error,allocation_fails?"memory":mode==TIMEOUT?"end of stream":mode==INPUT_ERROR?"input packet":"invalid PCM"));}
     assert(deleted==3+(mode!=INPUT_ERROR));
