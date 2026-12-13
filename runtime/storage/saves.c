@@ -245,7 +245,7 @@ const char *game_save_name(unsigned n) {
 }
 
 bool game_file_exists(const char *name) {
-  char canonical[NAME];
+  char canonical[NAME] = {0};
   if (save_name(name, canonical) && (store.status == SAVE_VALID || store.status == SAVE_BLANK) &&
       find(store.data, store.count, canonical) >= 0) return true;
   const char *base = name;
@@ -256,7 +256,7 @@ bool game_file_exists(const char *name) {
 }
 
 bool game_read_file(const char *name, char *out, unsigned cap, unsigned *length) {
-  char canonical[NAME];
+  char canonical[NAME] = {0};
   if (save_name(name, canonical) && (store.status == SAVE_VALID || store.status == SAVE_BLANK)) {
     long at = find(store.data, store.count, canonical);
     if (at >= 0) {
@@ -273,7 +273,7 @@ bool game_read_file(const char *name, char *out, unsigned cap, unsigned *length)
   const char *base = name;
   for (const char *p = name; *p; p++) if (*p == '/' || *p == '\\' || *p == ':') base = p + 1;
   for (unsigned i = 0; i < COUNT(files); i++)
-    if (files[i][0] && matches(files[i][0], base, NULL)) {
+    if (files[i][0] && files[i][1] && matches(files[i][0], base, NULL)) {
       size_t size = strlen(files[i][1]);
       if (size >= cap) return false;
       memcpy(out, files[i][1], size + 1);
@@ -285,7 +285,7 @@ bool game_read_file(const char *name, char *out, unsigned cap, unsigned *length)
 
 static bool change_file(const char *name, const char *replacement, const char *data,
                         unsigned length, bool remove, bool rename) {
-  char canonical[NAME], target[NAME];
+  char canonical[NAME] = {0}, target[NAME] = {0};
   if (!save_name(name, canonical) || (replacement && !save_name(replacement, target)) ||
       (store.status != SAVE_VALID && store.status != SAVE_BLANK)) return false;
   long old = find(store.data, store.count, canonical);

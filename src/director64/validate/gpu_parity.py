@@ -226,6 +226,10 @@ class ParitySession:
             err = self.proc.stderr.read() if self.proc.stderr else ""
             raise RuntimeError(f"gles-parity failed to boot:\n{err[-800:]}")
         self.last_state: dict = json.loads(boot)
+        stage = self.last_state.get("stage")
+        if isinstance(stage, list) and len(stage) == 2:
+            self.width = int(stage[0])
+            self.height = int(stage[1])
 
     def cmd(self, line: str) -> dict:
         assert self.proc.stdin is not None and self.proc.stdout is not None
@@ -455,11 +459,14 @@ def run_gpu_parity(
     if jpath.exists():
         jdata = json.loads(jpath.read_text(encoding="utf-8"))
         for j in jdata.get("journeys", ()):
-            routes.append((f"journey:{j['name']}", list(j.get("steps", ()))))
+            if j.get("steps"):
+                routes.append((f"journey:{j['name']}", list(j["steps"])))
     for vpath in sorted((repository() / "games" / game.slug).glob("visual*.json")):
         vdata = json.loads(vpath.read_text(encoding="utf-8"))
         if vdata.get("steps"):
             routes.append((f"route:{vpath.stem}", list(vdata["steps"])))
+    if not routes:
+        routes.append(("boot", [{"step": 180, "label": "boot"}]))
 
     visited_movies: set[str] = set()
     mismatches: list[ParityMismatch] = []
@@ -474,7 +481,7 @@ def run_gpu_parity(
             if k > 0:
                 sess.step(sample_stride)
             shown = include_cursor and (k == sample_frames - 1)
-            px, py = (stage_w // 2, stage_h // 2) if shown else (0, 0)
+            px, py = (sess.width // 2, sess.height // 2) if shown else (0, 0)
             m = sess.check_parity(
                 f"{ctx}_f{k}" + ("_cursor" if shown else ""),
                 tol=tol,

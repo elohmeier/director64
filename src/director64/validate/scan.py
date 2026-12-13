@@ -246,8 +246,10 @@ def detect_film_oscillations(samples: list[dict], context: str) -> list[GlitchFi
                 # fighting-controller or mid-tick rewind glitch.
                 if f0 == f2 and f0 != f1 and d1 <= 3:
                     aba_hits += 1
-                # Non-wrap backward step with rapid return (d1 <= 2) e.g. 3->1->3->2->3
-                if f1 < f0 and f2 > f1 and d1 <= 2 and f0 - f1 > 1:
+                # Non-wrap backward step with rapid return (d1 <= 2) e.g. 3->1->3->2->3;
+                # ignore normal forward loop wraps (e.g. 5->0->1 or 5->1->2).
+                is_loop_wrap = f1 <= 1 and f2 == f1 + 1
+                if f1 < f0 and f2 > f1 and d1 <= 2 and f0 - f1 > 1 and not is_loop_wrap:
                     short_reversals += 1
             if aba_hits >= 3 or short_reversals >= 3:
                 sample0 = samples[seg[0][0]]
@@ -603,6 +605,10 @@ class ProbeSession:
         if not boot_line:
             raise RuntimeError("probe exited before boot")
         self.last_state: dict = json.loads(boot_line)
+        stage = self.last_state.get("stage")
+        if isinstance(stage, list) and len(stage) == 2:
+            self.width = int(stage[0])
+            self.height = int(stage[1])
         self.seen_script_errors = int(self.last_state.get("script_errors", 0))
         self.script_error_counts: Counter[tuple[str, int, str]] = Counter()
         self.runtime_failures: list[GlitchFinding] = []
@@ -630,8 +636,12 @@ class ProbeSession:
 
     def cmd(self, line: str, context: str = "") -> dict:
         assert self.proc.stdin is not None and self.proc.stdout is not None
-        self.proc.stdin.write(line + "\n")
-        self.proc.stdin.flush()
+        try:
+            self.proc.stdin.write(line + "\n")
+            self.proc.stdin.flush()
+        except BrokenPipeError as exc:
+            stderr = self.proc.stderr.read() if self.proc.stderr else ""
+            raise RuntimeError(f"probe exited before {line!r}: {stderr[-500:]}") from exc
         reply = state_line(self.proc.stdout)
         if not reply:
             stderr = self.proc.stderr.read() if self.proc.stderr else ""
@@ -652,6 +662,11 @@ class ProbeSession:
         return str(self.cmd("inspect " + " ".join(words)).get("inspect", ""))
 
     def idle_list_count(self) -> int | None:
+        obj = self.inspect_global("gidleobj")
+        if not obj or obj in {"0", "VOID", "<Void>", "<void>", "<format failed>"}:
+            return None
+        if not (obj.startswith("<offspring") or obj.startswith("[")):
+            return None
         raw = self.inspect_global("gidleobj", "mupdateobjectlist")
         if not raw or raw == "0" or raw == "VOID":
             return None
@@ -927,11 +942,14 @@ def scan_game(
     if jpath.exists():
         jdata = json.loads(jpath.read_text(encoding="utf-8"))
         for j in jdata.get("journeys", ()):
-            routes.append((f"journey:{j['name']}", list(j.get("steps", ()))))
+            if j.get("steps"):
+                routes.append((f"journey:{j['name']}", list(j["steps"])))
     for vpath in sorted((repository() / "games" / game.slug).glob("visual*.json")):
         vdata = json.loads(vpath.read_text(encoding="utf-8"))
         if vdata.get("steps"):
             routes.append((f"route:{vpath.stem}", list(vdata["steps"])))
+    if not routes:
+        routes.append(("boot", [{"step": 180, "label": "boot"}]))
 
     visited_movies: set[str] = set()
     visits: list[dict] = []
@@ -970,6 +988,19 @@ def scan_game(
                         )
                 findings.extend(session.runtime_failures)
                 findings.extend(session.script_error_findings())
+            except RuntimeError as exc:
+                st = session.last_state
+                findings.append(
+                    GlitchFinding(
+                        kind="runtime_error",
+                        severity="error",
+                        movie=str(st.get("movie", "")),
+                        frame=int(st.get("frame", 0)),
+                        context=rname,
+                        summary=str(exc),
+                        details={"error": str(exc)},
+                    )
+                )
             finally:
                 session.close()
 
@@ -1123,6 +1154,19 @@ def scan_game(
                         )
                         findings.extend(session.runtime_failures)
                         findings.extend(session.script_error_findings())
+                    except RuntimeError as exc:
+                        st = session.last_state
+                        findings.append(
+                            GlitchFinding(
+                                kind="runtime_error",
+                                severity="error",
+                                movie=str(st.get("movie", "")),
+                                frame=int(st.get("frame", 0)),
+                                context=f"explore/{base_movie}/{hlabel}",
+                                summary=str(exc),
+                                details={"error": str(exc)},
+                            )
+                        )
                     finally:
                         session.close()
 

@@ -497,6 +497,29 @@ int main(int argc, char **argv) {
       char out_prefix[512] = {0};
       sscanf(line + 6, "%u %d %d %d %511s", &tol, &px, &py, &shown, out_prefix);
 
+      bool modern = dg_p_modern(&director.profile);
+      bool hold_prepare = modern && director.phase == 0 && compositor.drawn &&
+          compositor.owner == &director && !director.transition_active &&
+          !director.values->failed &&
+          (director.transition_pending || director.event_cursor > 0 ||
+           director.values->depth > 0);
+      if (hold_prepare || director.transition_active) {
+        // compositor renders every tick during step while cpu_ref only renders
+        // on parity commands; when holding a previous frame or mid-transition,
+        // cpu_ref's cached previous scene would be from an earlier parity point.
+        printf("{\"movie\":\"%s\",\"frame\":%u,\"tick\":%u,\"gpu_rendered\":%s,"
+               "\"skipped_reason\":\"%s\","
+               "\"scene_mismatched\":0,\"scene_max_diff\":0,"
+               "\"scene_rect\":[0,0,0,0],"
+               "\"first_xy\":[0,0],\"first_cpu\":\"0x00000000\",\"first_gpu\":\"0x00000000\","
+               "\"present_mismatched\":0,\"present_max_diff\":0}\n",
+               d64_movie(), d64_frame(), d64_ticks(),
+               wc_gpu_rendered(&compositor) ? "true" : "false",
+               director.transition_active ? "transition_active" : "hold_prepare");
+        fflush(stdout);
+        continue;
+      }
+
       wc_render(&compositor, &director, px, py, shown != 0, 0);
       wc_render(&cpu_ref, &director, px, py, shown != 0, 0);
       bool gpu_ren = wc_gpu_rendered(&compositor);
