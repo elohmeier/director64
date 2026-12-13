@@ -585,7 +585,7 @@ typedef struct dg_runtime {
   // Authored castLib fileName swaps: a named cast library rebinds to another
   // cast archive (class-specific Structure casts).
   struct {
-    char name[20], stem[20];
+    char name[20], stem[48];
     const dg_movie_t *target;
   } cast_swaps[4];
   unsigned cast_swap_count;

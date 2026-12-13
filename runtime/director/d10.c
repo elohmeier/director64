@@ -1481,19 +1481,70 @@ bool d10_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value) {
       error(d, "cast library range", name);
       return true;
     }
-    char stem[20];
-    snprintf(stem, sizeof(stem), "%s", d10_path_base(lv_cstr(r, value)));
+    const char *raw = lv_cstr(r, value);
+    const char *base = raw, *folder = NULL;
+    size_t folder_len = 0;
+    for (const char *p = raw; *p; p++)
+      if (*p == ':' || *p == '\\' || *p == '/') {
+        if (p > base && !(p - base == 1 && *base == '@')) {
+          folder = base;
+          folder_len = (size_t)(p - base);
+        }
+        base = p + 1;
+      } else if (*p == '@') {
+        base = p + 1;
+      }
+    char stem[48];
+    snprintf(stem, sizeof(stem), "%s", base);
     char *dot = strrchr(stem, '.');
     if (dot) *dot = 0;
-    const dg_movie_t *target =
-        d->platform.find_movie ? d->platform.find_movie(d->context, stem, 0)
-                               : NULL;
+    const dg_movie_t *target = NULL;
+    if (d->platform.find_movie) {
+      char candidate[128], prefix[64];
+      if (folder) {
+        size_t n = 0;
+        for (size_t i = 0; i < folder_len && n + 1 < sizeof(prefix); i++) {
+          char c = (char)toupper((unsigned char)folder[i]);
+          prefix[n++] = (isalnum((unsigned char)c) || c == '_' || c == '-') ? c : '_';
+        }
+        prefix[n] = 0;
+        snprintf(candidate, sizeof(candidate), "%s__%s", prefix, stem);
+        target = d->platform.find_movie(d->context, candidate, 0);
+      }
+      if (!target && d->movie && d->movie->code) {
+        const char *cur = d->movie->code->name;
+        const char *split = strstr(cur, "__");
+        if (split && (size_t)(split - cur) < sizeof(prefix)) {
+          snprintf(prefix, sizeof(prefix), "%.*s", (int)(split - cur), cur);
+          snprintf(candidate, sizeof(candidate), "%s__%s", prefix, stem);
+          target = d->platform.find_movie(d->context, candidate, 0);
+        }
+      }
+      if (!target)
+        target = d->platform.find_movie(d->context, stem, 0);
+    }
     if (!target || target->id == lib->file) {
+      if (target && target->id == lib->file) {
+        for (unsigned i = 0; i < d->cast_swap_count; i++)
+          if (eq(d->cast_swaps[i].name, lib->name)) {
+            for (unsigned j = i + 1; j < d->cast_swap_count; j++)
+              d->cast_swaps[j - 1] = d->cast_swaps[j];
+            d->cast_swap_count--;
+            break;
+          }
+      }
       // Pointing a cast at its own archive or at a plain file name selects
       // its mutable-record storage: the per-player profile mechanism.
       d10_cast_store_bind(d, lib, stem, true);
       return true;
     }
+    for (unsigned i = 0; i < d->cast_store_count; i++)
+      if (d->cast_stores[i].file == lib->file) {
+        for (unsigned j = i + 1; j < d->cast_store_count; j++)
+          d->cast_stores[j - 1] = d->cast_stores[j];
+        d->cast_store_count--;
+        break;
+      }
     unsigned slot = d->cast_swap_count;
     for (unsigned i = 0; i < d->cast_swap_count; i++)
       if (eq(d->cast_swaps[i].name, lib->name)) slot = i;

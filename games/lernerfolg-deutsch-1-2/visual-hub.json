@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "description": "Register ANNA, select class 1, and enter the castle map hub.",
+  "steps": [
+    {"idle": 2200, "label": "login"},
+    {"click": [367, 185], "settle": 30},
+    {"command": "text 13 ANNA"},
+    {"idle": 120},
+    {"click": [473, 301], "settle": 900, "label": "class-select"},
+    {"click": [285, 452], "settle": 60},
+    {"idle": 1200},
+    {"click": [400, 300], "settle": 300, "label": "castle-map"}
+  ]
+}

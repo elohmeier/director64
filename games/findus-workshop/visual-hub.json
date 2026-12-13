@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "description": "Skip intro, visit the farmyard and guardian select, and enter the workshop hub.",
+  "steps": [
+    {"idle": 200},
+    {"click": [50, 100], "settle": 600},
+    {"click": [50, 100], "settle": 600, "label": "garden"},
+    {"click": [195, 300], "settle": 600, "label": "guardian-select"},
+    {"click": [470, 140], "settle": 1200, "label": "workshop"}
+  ]
+}

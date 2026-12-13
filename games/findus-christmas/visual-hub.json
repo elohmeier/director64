@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "description": "Boot to the 24-door Advent calendar hub for automated room exploration.",
+  "steps": [
+    {"idle": 1200, "label": "calendar"}
+  ]
+}

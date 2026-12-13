@@ -592,18 +592,24 @@ class ProbeSession:
         self.capture_dir.mkdir(parents=True, exist_ok=True)
         env = dict(os.environ)
         env["DIRECTOR64_PROBE_CAPTURE"] = str(self.capture_dir)
+        # Spool stderr to an unlinked temp file instead of an undrained PIPE so
+        # verbose native traces can never fill the 64 KiB pipe buffer and deadlock.
+        self._stderr = tempfile.TemporaryFile(  # noqa: SIM115
+            mode="w+t", encoding="utf-8", errors="replace"
+        )
         self.proc = subprocess.Popen(
             ["node", "platforms/web/node/probe.mjs", str(site_dir), entry_movie, "rpc"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=self._stderr,
             text=True,
             env=env,
         )
         assert self.proc.stdout is not None and self.proc.stdin is not None
         boot_line = state_line(self.proc.stdout)
         if not boot_line:
-            raise RuntimeError("probe exited before boot")
+            err = self._read_stderr()
+            raise RuntimeError(f"probe exited before boot: {err[-500:]}")
         self.last_state: dict = json.loads(boot_line)
         stage = self.last_state.get("stage")
         if isinstance(stage, list) and len(stage) == 2:
@@ -634,17 +640,22 @@ class ProbeSession:
             msg = str(st.get("last_script_error") or "<unknown script error>")
             self.script_error_counts[(st.get("movie", ""), int(st.get("frame", 0)), msg)] += delta
 
+    def _read_stderr(self) -> str:
+        self._stderr.flush()
+        self._stderr.seek(0)
+        return self._stderr.read()
+
     def cmd(self, line: str, context: str = "") -> dict:
         assert self.proc.stdin is not None and self.proc.stdout is not None
         try:
             self.proc.stdin.write(line + "\n")
             self.proc.stdin.flush()
         except BrokenPipeError as exc:
-            stderr = self.proc.stderr.read() if self.proc.stderr else ""
+            stderr = self._read_stderr()
             raise RuntimeError(f"probe exited before {line!r}: {stderr[-500:]}") from exc
         reply = state_line(self.proc.stdout)
         if not reply:
-            stderr = self.proc.stderr.read() if self.proc.stderr else ""
+            stderr = self._read_stderr()
             raise RuntimeError(f"probe exited on {line!r}: {stderr[-500:]}")
         parsed = json.loads(reply)
         if "movie" in parsed and "frame" in parsed:
@@ -783,6 +794,22 @@ class ProbeSession:
         except subprocess.TimeoutExpired:
             self.proc.kill()
             self.proc.wait()
+        self._stderr.close()
+
+
+def _matches_condition(state: dict, target: dict) -> bool:
+    for k, expected in target.items():
+        val = state.get(k)
+        if isinstance(expected, dict):
+            if "gte" in expected and (val or 0) < expected["gte"]:
+                return False
+            if "lte" in expected and (val or 0) > expected["lte"]:
+                return False
+            if "ne" in expected and str(val).upper() == str(expected["ne"]).upper():
+                return False
+        elif str(val).upper() != str(expected).upper():
+            return False
+    return True
 
 
 def _run_step(
@@ -794,9 +821,11 @@ def _run_step(
 ) -> list[GlitchFinding]:
     """Execute one journey/visual step, sampling transitions if requested."""
     findings: list[GlitchFinding] = []
+    if "when" in step and not _matches_condition(session.last_state, step["when"]):
+        return findings
     before_movie = session.last_state.get("movie", "")
-    if "idle" in step:
-        ticks = int(step["idle"])
+    if "idle" in step or "step" in step:
+        ticks = int(step.get("idle", step.get("step", 0)))
         if watch_transitions and ticks >= 60:
             head = min(24, ticks)
             findings.extend(
@@ -846,15 +875,7 @@ def _run_step(
         chunk = 30
         while elapsed < max_ticks:
             st = session.state()
-            ok = True
-            for k, expected in target.items():
-                val = st.get(k)
-                if isinstance(expected, dict) and "gte" in expected:
-                    if (val or 0) < expected["gte"]:
-                        ok = False
-                elif str(val).upper() != str(expected).upper():
-                    ok = False
-            if ok:
+            if _matches_condition(st, target):
                 break
             prev_m = st.get("movie", "")
             nxt = session.step(chunk, context=context)
@@ -953,6 +974,9 @@ def scan_game(
 
     visited_movies: set[str] = set()
     visits: list[dict] = []
+    # Map each movie reached along authored routes to the shortest step prefix
+    # that lands on it so BFS explores intermediate hubs (not only dead-end leaves).
+    seed_prefixes: dict[str, list[dict]] = {}
 
     with tempfile.TemporaryDirectory(prefix="d64-scan-") as tmp:
         cap_dir = Path(tmp)
@@ -966,7 +990,14 @@ def scan_game(
                     ctx = f"{rname}/{lbl}"
                     findings.extend(_run_step(session, step, ctx, True, anomaly_dir))
                     st = session.state()
-                    visited_movies.add(st.get("movie", ""))
+                    cur_movie = str(st.get("movie", ""))
+                    if cur_movie:
+                        visited_movies.add(cur_movie)
+                        prefix = list(steps[: idx + 1])
+                        if cur_movie not in seed_prefixes or len(prefix) < len(
+                            seed_prefixes[cur_movie]
+                        ):
+                            seed_prefixes[cur_movie] = prefix
                     if "label" in step:
                         findings.extend(
                             session.sample_window(
@@ -1004,11 +1035,11 @@ def scan_game(
             finally:
                 session.close()
 
-        # 3. Automated BFS hub/room exploration: boot via the first route that reaches the hub,
-        # discover clickable hotspots, enter each reachable room (and sub-rooms up to depth 3),
-        # exercise interactive sprites, and inspect transitions + leaks.
+        # 3. Automated BFS hub/room exploration: seed from every distinct movie
+        # reached along authored route prefixes (deepest first, skipping the raw
+        # entry movie when deeper movies exist), discover clickable hotspots, enter
+        # each reachable room (up to depth 3), and inspect transitions + leaks.
         if explore and routes:
-            prelude = max(routes, key=lambda r: (1 if "yard" in r[0] else 0, len(r[1])))
 
             def _click_and_wait_movie(
                 sess: ProbeSession,
@@ -1021,7 +1052,7 @@ def scan_game(
             ) -> str | None:
                 sess.click(px, py, settle=120, context=f"{tag}_click1")
                 if sess.last_state.get("movie") == src_movie:
-                    sess.step(1800, context=f"{tag}_wait1")
+                    sess.step(600, context=f"{tag}_wait1")
                     sess.click(px, py, settle=0, context=f"{tag}_click2")
                     if watch:
                         findings.extend(
@@ -1032,7 +1063,7 @@ def scan_game(
                             )
                         )
                     sess.step(96, context=f"{tag}_click2_post")
-                for _ in range(40):
+                for _ in range(15):
                     st_now = sess.step(60, context=f"{tag}_settle")
                     if st_now.get("movie") != src_movie:
                         return str(st_now.get("movie", ""))
@@ -1040,9 +1071,10 @@ def scan_game(
 
             def _boot_to_path(
                 sess: ProbeSession,
+                prelude_steps: list[dict],
                 path: list[tuple[int, int, str]],
             ) -> str:
-                for idx, step in enumerate(prelude[1]):
+                for idx, step in enumerate(prelude_steps):
                     _run_step(sess, step, f"explore/prelude{idx}", False, None)
                 cur = str(sess.state().get("movie", ""))
                 for step_i, (px, py, plbl) in enumerate(path):
@@ -1055,39 +1087,45 @@ def scan_game(
                     cur = str(sess.state().get("movie", ""))
                 return cur
 
-            # BFS queue entries: (click_path_from_hub, movie_name)
-            queue: list[tuple[list[tuple[int, int, str]], str]] = []
+            # BFS queue entries: (prelude_steps, click_path_from_prelude, movie_name)
+            queue: list[tuple[list[dict], list[tuple[int, int, str]], str]] = []
             explored_movies: set[str] = set()
 
-            hub_session = ProbeSession(site_dir, entry_movie, cap_dir, stage_w, stage_h)
-            try:
-                hub_movie = _boot_to_path(hub_session, [])
-                if hub_movie:
-                    explored_movies.add(hub_movie)
-                    queue.append(([], hub_movie))
-            finally:
-                hub_session.close()
+            entry_upper = entry_movie.upper()
+            seeds = list(seed_prefixes.items())
+            skip_stems = {entry_upper, "START", "INTRO", "LOGIN", "VORSPANN", "CHECK", "TIVINTRO"}
+            non_entry = [
+                (m, p)
+                for m, p in seeds
+                if m.upper().removesuffix(".DXR").removesuffix(".DIR") not in skip_stems
+            ]
+            for smovie, sprefix in reversed(non_entry or seeds):
+                explored_movies.add(smovie)
+                queue.append((sprefix, [], smovie))
 
             explored = 0
-            while queue and explored < max_rooms:
-                base_path, base_movie = queue.pop(0)
+            attempts = 0
+            max_attempts = max(24, max_rooms * 3)
+            while queue and explored < max_rooms and attempts < max_attempts:
+                base_prelude, base_path, base_movie = queue.pop(0)
                 if len(base_path) >= 3:
                     continue
                 # Discover hotspots in base_movie.
                 disc = ProbeSession(site_dir, entry_movie, cap_dir, stage_w, stage_h)
                 try:
-                    if _boot_to_path(disc, base_path) != base_movie:
+                    if _boot_to_path(disc, base_prelude, base_path) != base_movie:
                         continue
                     hotspots = _discover_hotspots(disc)
                 finally:
                     disc.close()
 
                 for hx, hy, hlabel in hotspots:
-                    if explored >= max_rooms:
+                    if explored >= max_rooms or attempts >= max_attempts:
                         break
+                    attempts += 1
                     session = ProbeSession(site_dir, entry_movie, cap_dir, stage_w, stage_h)
                     try:
-                        if _boot_to_path(session, base_path) != base_movie:
+                        if _boot_to_path(session, base_prelude, base_path) != base_movie:
                             continue
                         room_movie = _click_and_wait_movie(
                             session,
@@ -1105,7 +1143,7 @@ def scan_game(
                         visited_movies.add(room_movie)
                         explored += 1
                         new_path = [*base_path, (hx, hy, hlabel)]
-                        queue.append((new_path, room_movie))
+                        queue.append((base_prelude, new_path, room_movie))
 
                         # Sample right after room entry (catches transitions & intro glitches).
                         findings.extend(

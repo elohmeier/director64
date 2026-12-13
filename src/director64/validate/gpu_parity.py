@@ -390,10 +390,12 @@ def _matches_expect(state: dict, expect: dict) -> bool:
 
 
 def _run_route_step(session: ParitySession, step: dict) -> None:
+    if "when" in step and not _matches_expect(session.last_state, step["when"]):
+        return
     if "command" in step:
         session.cmd(str(step["command"]))
-    elif "idle" in step:
-        session.step(int(step["idle"]))
+    elif "idle" in step or "step" in step:
+        session.step(int(step.get("idle", step.get("step", 0))))
     elif "sprite" in step:
         session.click_sprite(int(step["sprite"]), settle=int(step.get("settle", 60)))
     elif "click" in step:
@@ -510,35 +512,48 @@ def run_gpu_parity(
                 break  # Record first divergence per window to avoid flooding disk.
             gpu_frames += 1
 
-    # 1. Replay all authored journeys & visual routes.
+    # 1. Replay all authored journeys & visual routes, recording shortest step
+    # prefixes to every distinct movie reached so BFS explores intermediate hubs.
+    seed_prefixes: dict[str, list[dict]] = {}
+    entry_movie = str(build["game"].get("entry_movie", ""))
     for rname, steps in routes:
         sess = ParitySession(binary, site_dir, stage_w, stage_h)
         try:
-            for step in steps:
+            for idx, step in enumerate(steps):
                 _run_route_step(sess, step)
-                visited_movies.add(str(sess.last_state.get("movie", "")))
+                cur_movie = str(sess.last_state.get("movie", ""))
+                if cur_movie:
+                    visited_movies.add(cur_movie)
+                    prefix = list(steps[: idx + 1])
+                    if cur_movie not in seed_prefixes or len(prefix) < len(
+                        seed_prefixes[cur_movie]
+                    ):
+                        seed_prefixes[cur_movie] = prefix
                 if "label" in step:
                     _sample_parity(sess, f"{rname}/{step['label']}")
         finally:
             sess.close()
 
-    # 2. BFS room exploration (same depth-3 room discovery as scan.py).
+    # 2. BFS room exploration (same multi-prefix depth-3 room discovery as scan.py).
     if explore and routes:
-        prelude = max(routes, key=lambda r: (1 if "yard" in r[0] else 0, len(r[1])))
 
         def _click_wait_movie(sess: ParitySession, px: int, py: int, src: str) -> str | None:
             sess.click(px, py, settle=120)
             if sess.last_state.get("movie") == src:
-                sess.step(1800)
+                sess.step(600)
                 sess.click(px, py, settle=96)
-            for _ in range(40):
+            for _ in range(15):
                 st = sess.step(60)
                 if st.get("movie") != src:
                     return str(st.get("movie", ""))
             return None
 
-        def _boot_to(sess: ParitySession, path: list[tuple[int, int, str]]) -> str:
-            for step in prelude[1]:
+        def _boot_to(
+            sess: ParitySession,
+            prelude_steps: list[dict],
+            path: list[tuple[int, int, str]],
+        ) -> str:
+            for step in prelude_steps:
                 _run_route_step(sess, step)
             cur = str(sess.state().get("movie", ""))
             for px, py, _lbl in path:
@@ -549,38 +564,42 @@ def run_gpu_parity(
                 cur = str(sess.state().get("movie", ""))
             return cur
 
-        queue: list[tuple[list[tuple[int, int, str]], str]] = []
+        queue: list[tuple[list[dict], list[tuple[int, int, str]], str]] = []
         explored_movies: set[str] = set()
-        hub = ParitySession(binary, site_dir, stage_w, stage_h)
-        try:
-            hub_movie = _boot_to(hub, [])
-            if hub_movie:
-                explored_movies.add(hub_movie)
-                visited_movies.add(hub_movie)
-                _sample_parity(hub, f"explore/{hub_movie}:hub")
-                queue.append(([], hub_movie))
-        finally:
-            hub.close()
+        entry_upper = entry_movie.upper()
+        seeds = list(seed_prefixes.items())
+        skip_stems = {entry_upper, "START", "INTRO", "LOGIN", "VORSPANN", "CHECK", "TIVINTRO"}
+        non_entry = [
+            (m, p)
+            for m, p in seeds
+            if m.upper().removesuffix(".DXR").removesuffix(".DIR") not in skip_stems
+        ]
+        for smovie, sprefix in reversed(non_entry or seeds):
+            explored_movies.add(smovie)
+            queue.append((sprefix, [], smovie))
 
         explored = 0
-        while queue and explored < max_rooms:
-            base_path, base_movie = queue.pop(0)
+        attempts = 0
+        max_attempts = max(24, max_rooms * 3)
+        while queue and explored < max_rooms and attempts < max_attempts:
+            base_prelude, base_path, base_movie = queue.pop(0)
             if len(base_path) >= 3:
                 continue
             disc = ParitySession(binary, site_dir, stage_w, stage_h)
             try:
-                if _boot_to(disc, base_path) != base_movie:
+                if _boot_to(disc, base_prelude, base_path) != base_movie:
                     continue
                 hotspots = _discover_hotspots(disc)
             finally:
                 disc.close()
 
             for hx, hy, hlabel in hotspots:
-                if explored >= max_rooms:
+                if explored >= max_rooms or attempts >= max_attempts:
                     break
+                attempts += 1
                 sess = ParitySession(binary, site_dir, stage_w, stage_h)
                 try:
-                    if _boot_to(sess, base_path) != base_movie:
+                    if _boot_to(sess, base_prelude, base_path) != base_movie:
                         continue
                     room = _click_wait_movie(sess, hx, hy, base_movie)
                     if not room or room in explored_movies:
@@ -588,7 +607,7 @@ def run_gpu_parity(
                     explored_movies.add(room)
                     visited_movies.add(room)
                     explored += 1
-                    queue.append(([*base_path, (hx, hy, hlabel)], room))
+                    queue.append((base_prelude, [*base_path, (hx, hy, hlabel)], room))
                     _sample_parity(sess, f"explore/{room}:entry")
                     sess.step(1800)
                     _sample_parity(sess, f"explore/{room}:active")

@@ -55,3 +55,93 @@ cursor(icrs())
 sound stop 4
 put "SOURCE_AUDIO_UNAVAILABLE @:snd:s03i01"
 '''
+
+# DATA/QUIZ/FRAGEN only ships S1E_01..42, S1E_53..62, and S1E_73..82;
+# questions 43..52, 63..72, and 83..92 have no S1E_* narration file on disc,
+# and DATA/QUIZ/SOUNDS has no S1K02 when random(4, 5) rolls 2.
+[[convert.patch]]
+id = "missing-quiz-explanations"
+movie = "QUIZ.DXR"
+cast = "Intern"
+member = 868
+handler = "exitframe"
+source_sha256 = "ef67bd6d7ab2e5e8d660784548eface083849e256fefc260f9c242fd56fd4172"
+body = '''
+global snd, gQuiz
+case snd of
+  #f:
+    sound playFile 4, "@:fragen:s1f_" & f
+    snd = #wF
+    sprite(124).color = rgb("0000EE")
+  #wF:
+    if soundBusy(4) = 0 then
+      sprite(124).color = rgb("000000")
+      snd = #a1
+    end if
+  #a1:
+    x = sprite(127).member.name
+    sound playFile 4, "@:fragen:s1" & x
+    sprite(127).color = rgb("0000EE")
+    snd = #wa1
+  #wa1:
+    if soundBusy(4) = 0 then
+      snd = #a2
+      sprite(127).color = rgb("000000")
+    end if
+  #a2:
+    x = sprite(128).member.name
+    sound playFile 4, "@:fragen:s1" & x
+    sprite(128).color = rgb("0000EE")
+    snd = #wa2
+  #wa2:
+    if soundBusy(4) = 0 then
+      snd = #a3
+      sprite(128).color = rgb("000000")
+    end if
+  #a3:
+    x = sprite(129).member.name
+    sound playFile 4, "@:fragen:s1" & x
+    sprite(129).color = rgb("0000EE")
+    snd = #wa3
+  #wa3:
+    if soundBusy(4) = 0 then
+      sprite(129).color = rgb("000000")
+      snd = #stop
+    end if
+  #e:
+    if soundBusy(3) = 0 then
+      frageNum = integer(f)
+      if (frageNum >= 1 and frageNum <= 42) or (frageNum >= 53 and frageNum <= 62) or (frageNum >= 73 and frageNum <= 82) then
+        sound playFile 4, "@:fragen:s1e_" & f
+      else
+        sound stop 4
+        put "SOURCE_AUDIO_UNAVAILABLE @:fragen:s1e_" & f
+      end if
+      snd = #we
+    end if
+  #we:
+    if soundBusy(4) = 0 then
+      snd = #stop
+    end if
+  #stop:
+    snd = #nothingLeft
+    if gQuiz.done12 and (gQuiz.answer = 1) then
+      gQuiz.done12 = 0
+      sound playFile 3, "@:sounds:S1K01"
+    else
+      if gQuiz.answer = 1 then
+        frageNum = integer((the frameLabel).char[3..4])
+        if (frageNum > 82) and (frageNum < 93) then
+          pick = random(4, 5)
+          if pick = 2 then
+            sound stop 3
+            put "SOURCE_AUDIO_UNAVAILABLE @:sounds:S1K02"
+          else
+            sound playFile 3, "@:sounds:S1K0" & pick
+          end if
+        end if
+      end if
+    end if
+end case
+go(the frame)
+'''

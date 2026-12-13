@@ -127,10 +127,19 @@ static const lv_movie_t extra2_code={"EXTRA2.CXT",0,NULL,NULL, NULL, NULL, NULL,
 static const dg_movie_t extra2={.code=&extra2_code,.id=4,.tempo=1,.cast_count=1,
  .casts=extra2_casts,.members=extra2_members,.member_count=1,
  .frame_count=1,.frames=empty_frames,.deltas=empty_deltas};
+static const dg_member_t sub_extra2_members[]={
+ {.id=0xa1000a,.number=10,.cast=1,.type=1,.width=8,.height=8,.name="sub_alt"},
+};
+static const dg_cast_t sub_extra2_casts[]={{.name="External",.file=5,.cast=1}};
+static const lv_movie_t sub_extra2_code={"BAUWAGEN__EXTRA2.CXT",0,NULL,NULL, NULL, NULL, NULL, 0};
+static const dg_movie_t sub_extra2={.code=&sub_extra2_code,.id=5,.tempo=1,.cast_count=1,
+ .casts=sub_extra2_casts,.members=sub_extra2_members,.member_count=1,
+ .frame_count=1,.frames=empty_frames,.deltas=empty_deltas};
 static const dg_movie_t *find_movie(void *ctx,const char *stem,unsigned file) {
  (void)ctx;
  if(stem && (!strcmp(stem,"control") || !strcmp(stem,"CONTROL")))return &control;
  if(stem ? (!strcmp(stem,"check") || !strcmp(stem,"CHECK")) : file==3)return &check;
+ if(stem?!strcmp(stem,"BAUWAGEN__extra2"):file==5)return &sub_extra2;
  if(stem?!strcmp(stem,"extra2"):file==4)return &extra2;
  return NULL;
 }
@@ -382,6 +391,14 @@ int main(void) {
  assert(lv_type(swapped)==LV_MEMBER && (uint32_t)lv_id(swapped)==0x81000au);
  assert(!strcmp(lv_cstr(&r,lv_get(&r,NULL,"name",swapped)),"alt"));
   assert(!strcmp(lv_cstr(&r,lv_get(&r,NULL,"filename",lib)),"extra2"));
+ // Folder-qualified castLib fileName resolves FOLDER__stem ahead of a root archive.
+ lv_set(&r,NULL,"filename",lib,lv_text(&r,"@::Bauwagen:extra2",false));
+ assert(!r.failed && d.cast_swap_count==1 && d.cast_swaps[0].target==&sub_extra2);
+ lv_t sub_swapped=lv_reference(&r,"member",lv_num(10),lv_text(&r,"Extra",false));
+ assert(lv_type(sub_swapped)==LV_MEMBER && (uint32_t)lv_id(sub_swapped)==0xa1000au);
+ assert(!strcmp(lv_cstr(&r,lv_get(&r,NULL,"name",sub_swapped)),"sub_alt"));
+ lv_set(&r,NULL,"filename",lib,lv_text(&r,"C:\\data\\extra2.cst",false));
+ assert(!r.failed && d.cast_swap_count==1 && d.cast_swaps[0].target==&extra2);
  // Functional member() inside value() literals (bonus-game EventsPopup tables).
  lv_t parsed=call("value",1,(lv_t[]){lv_text(&r,"[#member:member(\"alt\" ,\"Extra\"), #loc:point(10, 20)]",false)});
  assert(!r.failed && lv_type(parsed)==LV_PROPLIST);

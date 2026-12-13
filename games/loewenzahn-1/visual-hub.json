@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "description": "Play intro clips and land on the panorama hub.",
+  "steps": [
+    {"idle": 4000, "label": "panorama"}
+  ]
+}
