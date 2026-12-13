@@ -21,7 +21,8 @@ static size_t imaging_bytes(const dg_runtime_t *d) {
   dg_imaging_t *store = imaging_store(d);
   for (const dg_image_entry_t *p = store ? store->head : NULL; p; p = p->next)
     used += (size_t)p->image.width * p->image.height * (sizeof(uint32_t) + (p->matte ? 1 : 0)) +
-            (size_t)p->vertex_count * 2 * sizeof(double);
+            (size_t)p->vertex_count * 2 * sizeof(double) +
+            (p->handles ? (size_t)p->vertex_count * (4 * sizeof(double) + 1) : 0);
   return used;
 }
 
@@ -36,7 +37,7 @@ void dg_images_dispose(dg_runtime_t *d) {
     return;
   }
   dg_image_entry_t *p = store->head;
-  while (p) { dg_image_entry_t *next = p->next; free(p->image.pixels); free(p->matte); free(p->vertices); free(p); p = next; }
+  while (p) { dg_image_entry_t *next = p->next; free(p->image.pixels); free(p->matte); free(p->vertices); free(p->handles); free(p->handle_flags); free(p); p = next; }
   free(d->imaging);
   d->imaging = NULL;
 }
@@ -102,7 +103,7 @@ static void imaging_collect(dg_runtime_t *d) {
         p->step != d->values->steps &&
         !lv_has_reference(d->values, LV_IMAGE, (int32_t)p->id)) {
       *link = p->next;
-      free(p->image.pixels); free(p->matte); free(p->vertices); free(p);
+      free(p->image.pixels); free(p->matte); free(p->vertices); free(p->handles); free(p->handle_flags); free(p);
     } else link = &p->next;
   }
 }
@@ -268,21 +269,34 @@ static void imaging_put(dg_image_entry_t *p, int x, int y, uint32_t pixel) {
   if (x >= 0 && y >= 0 && (unsigned)x < p->image.width && (unsigned)y < p->image.height)
     p->image.pixels[(size_t)y * p->image.width + (unsigned)x] = imaging_quantize(&p->image, pixel);
 }
-// Live straight vector polygons use retained source style, not recolored or
-// stretched raster artwork. Bezier/gradient descriptors remain explicit errors
-// when an authored script attempts to edit them.
+// Live vector polygons & cubic Bezier paths use retained source style, not
+// recolored or stretched raster artwork. Compound/gradient descriptors remain
+// explicit errors when an authored script attempts to edit them.
 static bool imaging_vector_get(dg_runtime_t *d, uint32_t member, lv_t *out) {
   const dg_member_t *m = dg_member(d, member);
   if (!m || m->source_xtra != 2) return false;
   dg_image_entry_t *live = dg_imaging_member(d, member);
   const dg_vector_shape_t *v = m->vector_shape;
   const double *points = live && live->vertices ? live->vertices : v ? v->vertices : NULL;
+  const double *handles = live && live->vertices ? live->handles : v ? v->handles : NULL;
+  const uint8_t *hflags = live && live->vertices ? live->handle_flags : v ? v->handle_flags : NULL;
   unsigned count = live && live->vertices ? live->vertex_count : v ? v->vertex_count : 0;
-  if (!points) { lv_fail(d->values, "vector vertexList requires retained straight-polygon metadata"); return true; }
+  if (!points) { lv_fail(d->values, "vector vertexList requires retained polygon metadata"); return true; }
   lv_t vertices[1024];
   for (unsigned i = 0; i < count; i++) {
-    lv_t pair[] = {lv_symbol(d->values, "vertex"), lv_point(d->values, points[i*2], points[i*2+1])};
-    vertices[i] = lv_list(d->values, 2, pair, true);
+    lv_t pairs[6];
+    unsigned n = 0;
+    pairs[n++] = lv_symbol(d->values, "vertex");
+    pairs[n++] = lv_point(d->values, points[i*2], points[i*2+1]);
+    if (handles && hflags && (hflags[i] & 1)) {
+      pairs[n++] = lv_symbol(d->values, "handle1");
+      pairs[n++] = lv_point(d->values, handles[i*4], handles[i*4+1]);
+    }
+    if (handles && hflags && (hflags[i] & 2)) {
+      pairs[n++] = lv_symbol(d->values, "handle2");
+      pairs[n++] = lv_point(d->values, handles[i*4+2], handles[i*4+3]);
+    }
+    vertices[i] = lv_list(d->values, n, pairs, true);
   }
   *out = lv_list(d->values, count, vertices, false);
   return true;
@@ -310,13 +324,72 @@ static bool imaging_polygon_stroke(const double *points, unsigned count, bool cl
   }
   return false;
 }
+static double *imaging_vector_flatten(const double *points, const double *handles,
+                                      const uint8_t *hflags, unsigned count,
+                                      bool closed, unsigned *out_count) {
+  if (!handles || !hflags) { *out_count = count; return NULL; }
+  bool any_curve = false;
+  unsigned segs = closed ? count : count - 1;
+  for (unsigned i = 0; i < segs; i++) {
+    unsigned j = (i + 1) % count;
+    if (((hflags[i] & 1) && (handles[i*4] != 0 || handles[i*4+1] != 0)) ||
+        ((hflags[j] & 2) && (handles[j*4+2] != 0 || handles[j*4+3] != 0))) {
+      any_curve = true;
+      break;
+    }
+  }
+  if (!any_curve) { *out_count = count; return NULL; }
+  enum { STEPS = 16 };
+  unsigned cap = segs * STEPS + 1;
+  double *flat = malloc((size_t)cap * 2 * sizeof(*flat));
+  if (!flat) { *out_count = 0; return NULL; }
+  unsigned n = 0;
+  for (unsigned i = 0; i < segs; i++) {
+    unsigned j = (i + 1) % count;
+    double x0 = points[i*2], y0 = points[i*2+1];
+    double x3 = points[j*2], y3 = points[j*2+1];
+    bool curved = ((hflags[i] & 1) && (handles[i*4] != 0 || handles[i*4+1] != 0)) ||
+                  ((hflags[j] & 2) && (handles[j*4+2] != 0 || handles[j*4+3] != 0));
+    if (!curved) {
+      flat[n*2] = x0; flat[n*2+1] = y0; n++;
+    } else {
+      double x1 = x0 + ((hflags[i] & 1) ? handles[i*4] : 0.0);
+      double y1 = y0 + ((hflags[i] & 1) ? handles[i*4+1] : 0.0);
+      double x2 = x3 + ((hflags[j] & 2) ? handles[j*4+2] : 0.0);
+      double y2 = y3 + ((hflags[j] & 2) ? handles[j*4+3] : 0.0);
+      for (unsigned s = 0; s < STEPS; s++) {
+        double t = (double)s / (double)STEPS;
+        double u = 1.0 - t;
+        double b0 = u * u * u, b1 = 3.0 * u * u * t, b2 = 3.0 * u * t * t, b3 = t * t * t;
+        flat[n*2] = b0*x0 + b1*x1 + b2*x2 + b3*x3;
+        flat[n*2+1] = b0*y0 + b1*y1 + b2*y2 + b3*y3;
+        n++;
+      }
+    }
+  }
+  if (!closed) {
+    flat[n*2] = points[(count-1)*2];
+    flat[n*2+1] = points[(count-1)*2+1];
+    n++;
+  }
+  *out_count = n;
+  return flat;
+}
 static bool imaging_vector_render(dg_runtime_t *d,uint32_t member,double *points,
- unsigned count,uint32_t stroke_rgb,uint32_t fill_rgb) {
+ double *handles,uint8_t *hflags,unsigned count,uint32_t stroke_rgb,uint32_t fill_rgb) {
   const dg_member_t *mem = dg_member(d, member);
   const dg_vector_shape_t *v = mem->vector_shape;
   dg_image_entry_t *old = dg_imaging_member(d, member);
-  double l=points[0],r=l,t=points[1],b=t;
-  for(unsigned i=1;i<count;i++){l=fmin(l,points[i*2]);r=fmax(r,points[i*2]);t=fmin(t,points[i*2+1]);b=fmax(b,points[i*2+1]);}
+  unsigned rcount = count;
+  double *flat = imaging_vector_flatten(points, handles, hflags, count, v->closed, &rcount);
+  if (rcount == 0) {
+    free(points); free(handles); free(hflags);
+    lv_fail(d->values, "vector curve allocation failed");
+    return true;
+  }
+  const double *rpts = flat ? flat : points;
+  double l=rpts[0],r=l,t=rpts[1],b=t;
+  for(unsigned i=1;i<rcount;i++){l=fmin(l,rpts[i*2]);r=fmax(r,rpts[i*2]);t=fmin(t,rpts[i*2+1]);b=fmax(b,rpts[i*2+1]);}
   // Original8.5.1r104 reserves a full stroke width of exterior padding,
   // although the centered stroke itself extends by half that width.
   double pad = v->stroke_width;
@@ -324,10 +397,11 @@ static bool imaging_vector_render(dg_runtime_t *d,uint32_t member,double *points
   int right = (int)ceil(r+pad), bottom = (int)ceil(b+pad);
   if ((uint64_t)(right-left) * (unsigned)(bottom-top) * 4 +
       imaging_bytes(d) + (size_t)count * 2 * sizeof(*points) > 64u * 1024u * 1024u) {
-    free(points); lv_fail(d->values, "vector image memory budget exhausted"); return true;
+    free(flat); free(points); free(handles); free(hflags);
+    lv_fail(d->values, "vector image memory budget exhausted"); return true;
   }
   dg_image_entry_t *p = dg_imaging_new(d, right-left, bottom-top, 32);
-  if (!p) { free(points); return true; }
+  if (!p) { free(flat); free(points); free(handles); free(hflags); return true; }
   p->image.use_alpha = true;
   if (v->fixed_reg_point) {
     p->image.reg_x = old ? old->image.reg_x : mem->reg_x;
@@ -335,7 +409,7 @@ static bool imaging_vector_render(dg_runtime_t *d,uint32_t member,double *points
   } else {
     p->image.reg_x = (right-left)/2; p->image.reg_y = (bottom-top)/2;
   }
-  p->vertices = points; p->vertex_count = count;
+  p->vertices = points; p->handles = handles; p->handle_flags = hflags; p->vertex_count = count;
   p->vector_stroke=stroke_rgb;p->vector_fill=fill_rgb;p->vector_colored=true;
   uint32_t fill = imaging_rgb(d, lv_make(LV_COLOR, fill_rgb));
   uint32_t stroke = imaging_rgb(d, lv_make(LV_COLOR, stroke_rgb));
@@ -345,8 +419,8 @@ static bool imaging_vector_render(dg_runtime_t *d,uint32_t member,double *points
     unsigned sums[4] = {0};
     for (unsigned sy = 0; sy < 4; sy++) for (unsigned sx = 0; sx < 4; sx++) {
       double px = (double)left+x+(sx+.5)/4, py = (double)top+y+(sy+.5)/4;
-      bool edge = imaging_polygon_stroke(points,count,v->closed,v->stroke_width/2,px,py);
-      bool inside = v->filled && imaging_polygon_inside(points,count,px,py);
+      bool edge = imaging_polygon_stroke(rpts,rcount,v->closed,v->stroke_width/2,px,py);
+      bool inside = v->filled && imaging_polygon_inside(rpts,rcount,px,py);
       if (!edge && !inside) continue;
       uint32_t pixel = edge ? stroke : fill;
       sums[3]++;
@@ -359,38 +433,74 @@ static bool imaging_vector_render(dg_runtime_t *d,uint32_t member,double *points
     }
     p->image.pixels[(size_t)y*p->image.width+x] = pixel;
   }
+  free(flat);
   if (old) old->member = 0;
   p->member = member;
   dg_imaging_changed(d,p);
+  return true;
+}
+static bool imaging_parse_point(dg_runtime_t *d, lv_t point, double *ox, double *oy) {
+  if (lv_type(point) != LV_LIST || lv_count(d->values, point) != 2) return false;
+  double x = lv_number(d->values, lv_at(d->values, point, 1));
+  double y = lv_number(d->values, lv_at(d->values, point, 2));
+  if (!isfinite(x) || !isfinite(y) || fabs(x) > 65535 || fabs(y) > 65535) return false;
+  *ox = x; *oy = y;
   return true;
 }
 static bool imaging_vector_set(dg_runtime_t *d, uint32_t member, lv_t value) {
   const dg_member_t *m = dg_member(d, member);
   if (!m || m->source_xtra != 2) { lv_fail(d->values, "vertexList requires a vector shape member"); return true; }
   const dg_vector_shape_t *v = m->vector_shape;
-  if (!v) { lv_fail(d->values, "vector vertexList edit requires retained straight-polygon metadata"); return true; }
+  if (!v) { lv_fail(d->values, "vector vertexList edit requires retained polygon metadata"); return true; }
   unsigned count = lv_count(d->values, value);
   if (lv_type(value) != LV_LIST || count < 2 || count > 1024) {
     lv_fail(d->values, "invalid vector vertexList"); return true;
   }
   double *points = malloc((size_t)count * 2 * sizeof(*points));
-  if (!points) { lv_fail(d->values, "vector vertex allocation failed"); return true; }
+  double *handles = calloc((size_t)count * 4, sizeof(*handles));
+  uint8_t *hflags = calloc((size_t)count, sizeof(*hflags));
+  if (!points || !handles || !hflags) {
+    free(points); free(handles); free(hflags);
+    lv_fail(d->values, "vector vertex allocation failed"); return true;
+  }
+  bool any_handles = false;
   for (unsigned i = 0; i < count; i++) {
     lv_t vertex = lv_at(d->values, value, i+1);
+    unsigned props = lv_type(vertex) == LV_PROPLIST ? lv_count(d->values, vertex) : 0;
+    if (props < 1 || props > 3) {
+      free(points); free(handles); free(hflags);
+      lv_fail(d->values, "invalid vector vertex entry"); return true;
+    }
     lv_t point = imaging_option(d, vertex, "vertex");
-    if (lv_type(vertex) != LV_PROPLIST || lv_count(d->values, vertex) != 1 ||
-        lv_type(point) != LV_LIST || lv_count(d->values, point) != 2) {
-      free(points); lv_fail(d->values, "vector vertexList supports straight vertex points without curve handles"); return true;
+    if (!imaging_parse_point(d, point, &points[i*2], &points[i*2+1])) {
+      free(points); free(handles); free(hflags);
+      lv_fail(d->values, "invalid vector vertex coordinate"); return true;
     }
-    double x = lv_number(d->values, lv_at(d->values, point, 1));
-    double y = lv_number(d->values, lv_at(d->values, point, 2));
-    if (!isfinite(x) || !isfinite(y) || fabs(x) > 65535 || fabs(y) > 65535) {
-      free(points); lv_fail(d->values, "invalid vector vertex coordinate"); return true;
+    unsigned matched = 1;
+    lv_t h1 = imaging_option(d, vertex, "handle1");
+    if (lv_type(h1) != LV_VOID) {
+      if (!imaging_parse_point(d, h1, &handles[i*4], &handles[i*4+1])) {
+        free(points); free(handles); free(hflags);
+        lv_fail(d->values, "invalid vector handle1 coordinate"); return true;
+      }
+      hflags[i] |= 1; any_handles = true; matched++;
     }
-    points[i*2] = x; points[i*2+1] = y;
+    lv_t h2 = imaging_option(d, vertex, "handle2");
+    if (lv_type(h2) != LV_VOID) {
+      if (!imaging_parse_point(d, h2, &handles[i*4+2], &handles[i*4+3])) {
+        free(points); free(handles); free(hflags);
+        lv_fail(d->values, "invalid vector handle2 coordinate"); return true;
+      }
+      hflags[i] |= 2; any_handles = true; matched++;
+    }
+    if (matched != props) {
+      free(points); free(handles); free(hflags);
+      lv_fail(d->values, "unknown property in vector vertexList"); return true;
+    }
   }
+  if (!any_handles) { free(handles); free(hflags); handles = NULL; hflags = NULL; }
   dg_image_entry_t *old=dg_imaging_member(d,member);
-  return imaging_vector_render(d,member,points,count,
+  return imaging_vector_render(d,member,points,handles,hflags,count,
     old&&old->vector_colored?old->vector_stroke:v->stroke,
     old&&old->vector_colored?old->vector_fill:v->fill);
 }
@@ -415,13 +525,24 @@ static bool imaging_vector_color_set(dg_runtime_t *d,uint32_t member,unsigned pr
   dg_image_entry_t *old=dg_imaging_member(d,member);
   unsigned count=old&&old->vertices?old->vertex_count:v->vertex_count;
   const double *source=old&&old->vertices?old->vertices:v->vertices;
+  const double *src_h=old&&old->vertices?old->handles:v->handles;
+  const uint8_t *src_hf=old&&old->vertices?old->handle_flags:v->handle_flags;
   double *points=malloc((size_t)count*2*sizeof(*points));
-  if(!points){lv_fail(d->values,"vector color geometry allocation failed");return true;}
+  double *handles=src_h&&src_hf?malloc((size_t)count*4*sizeof(*handles)):NULL;
+  uint8_t *hflags=src_h&&src_hf?malloc((size_t)count*sizeof(*hflags)):NULL;
+  if(!points||(src_h&&src_hf&&(!handles||!hflags))){
+    free(points);free(handles);free(hflags);
+    lv_fail(d->values,"vector color geometry allocation failed");return true;
+  }
   memcpy(points,source,(size_t)count*2*sizeof(*points));
+  if(handles&&hflags){
+    memcpy(handles,src_h,(size_t)count*4*sizeof(*handles));
+    memcpy(hflags,src_hf,(size_t)count*sizeof(*hflags));
+  }
   uint32_t stroke=old&&old->vector_colored?old->vector_stroke:v->stroke;
   uint32_t fill=old&&old->vector_colored?old->vector_fill:v->fill;
   if(property==LN_STROKECOLOR)stroke=rgb;else fill=rgb;
-  return imaging_vector_render(d,member,points,count,stroke,fill);
+  return imaging_vector_render(d,member,points,handles,hflags,count,stroke,fill);
 }
 bool dg_imaging_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
   unsigned ln = lv_name_id(d->values, name);

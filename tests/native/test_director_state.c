@@ -233,7 +233,30 @@ static void film_and_trails(void) {
   assert(d.trail_count==3); // Non-rendered flag changes do not stamp a duplicate.
   assert(!r.failed);
 }
+static void properties_and_clock(void) {
+  boot();
+  // idleLoadMode / preLoadEventAbort / idleLoadTag are accepted across profiles.
+  lv_set(&r, NULL, "idleloadmode", (lv_t){0}, lv_num(3));
+  lv_set(&r, NULL, "preloadeventabort", (lv_t){0}, lv_num(1));
+  assert(lv_integer(&r, lv_get(&r, NULL, "idleloadmode", (lv_t){0})) == 0);
+  // sprite.lineSize encodes thickness+1 in low 4 bits while preserving high flags.
+  d.sprites[1].value.thickness = DG_HAS_BLEND;
+  lv_t sp = lv_make(LV_SPRITE, 1);
+  lv_set(&r, NULL, "linesize", sp, lv_num(0));
+  assert(d.sprites[1].value.thickness == (DG_HAS_BLEND | 1u));
+  assert(lv_integer(&r, lv_get(&r, NULL, "linesize", sp)) == 0);
+  lv_set(&r, NULL, "linesize", sp, lv_num(5));
+  assert(d.sprites[1].value.thickness == (DG_HAS_BLEND | 6u));
+  assert(lv_integer(&r, lv_get(&r, NULL, "linesize", sp)) == 5);
+  // Clock helpers return valid local wall-clock fields.
+  int h = lv_integer(&r, call("gethours", 0, NULL));
+  int m = lv_integer(&r, call("getminutes", 0, NULL));
+  int s = lv_integer(&r, call("getseconds", 0, NULL));
+  assert(h >= 0 && h <= 23 && m >= 0 && m <= 59 && s >= 0 && s <= 59);
+  assert(!r.failed);
+}
 int main(void) {
   property_ownership(); blend_flags(); field_lifecycle(); audio_lifecycle(); film_and_trails();
+  properties_and_clock();
   puts("Director state: D6 property release, blend flags, field/audio lifecycle, film/trails OK");
 }

@@ -23,9 +23,11 @@ static bool load_vectors(loader_t *l) {
     if (!v) return false;
     unsigned vertices = u16(r), flags = u8(r), reserved = u8(r);
     v->stroke_width = f64(r); v->stroke = u32(r); v->fill = u32(r);
-    if (vertices < 2 || vertices > 1024 || flags > 7 || reserved ||
+    bool has_handles = (flags & 8) != 0;
+    size_t payload_bytes = (size_t)vertices * (16u + (has_handles ? 33u : 0u));
+    if (vertices < 2 || vertices > 1024 || flags > 15 || reserved ||
         !isfinite(v->stroke_width) || v->stroke_width < 0 || v->stroke_width > 255 ||
-        v->stroke > 0xffffff || v->fill > 0xffffff || !need(r, (size_t)vertices * 16))
+        v->stroke > 0xffffff || v->fill > 0xffffff || !need(r, payload_bytes))
       return fail(r, "invalid vector shape properties");
     double *points = allocate(l, (size_t)vertices * 2, sizeof(*points));
     if (!points) return false;
@@ -33,6 +35,24 @@ static bool load_vectors(loader_t *l) {
       points[k] = f64(r);
       if (!isfinite(points[k]) || fabs(points[k]) > 65535)
         return fail(r, "invalid vector shape coordinate");
+    }
+    if (has_handles) {
+      double *handles = allocate(l, (size_t)vertices * 4, sizeof(*handles));
+      uint8_t *hflags = allocate(l, (size_t)vertices, sizeof(*hflags));
+      if (!handles || !hflags) return false;
+      for (unsigned k = 0; k < vertices && !r->failed; k++) {
+        uint8_t mask = u8(r);
+        if (mask > 3) return fail(r, "invalid vector handle mask");
+        hflags[k] = mask;
+        for (unsigned j = 0; j < 4 && !r->failed; j++) {
+          double c = f64(r);
+          if (!isfinite(c) || fabs(c) > 65535)
+            return fail(r, "invalid vector handle coordinate");
+          handles[k * 4 + j] = c;
+        }
+      }
+      v->handles = handles;
+      v->handle_flags = hflags;
     }
     v->vertex_count = vertices; v->vertices = points;
     v->filled = (flags & 1) != 0; v->closed = (flags & 2) != 0;

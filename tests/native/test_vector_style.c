@@ -162,7 +162,40 @@ int main(void) {
  assert(pixel(60, 60) == 0xff0000); // Top-left stroke at (2, 2) local -> (60, 60).
  assert(pixel(79, 75) == 0xffffff); // White interior stays opaque under ink 36!
 
+ // Cubic Bezier vertexList edit (D8.5 springboard pattern): handles round-trip
+ // through vertexList and bow the rendered contour beyond straight vertices.
+ lv_t bow_pts[4];
+ lv_t v0[] = {lv_symbol(&values, "vertex"), lv_point(&values, -20, -2),
+              lv_symbol(&values, "handle1"), lv_point(&values, 10, 20)};
+ lv_t v1[] = {lv_symbol(&values, "vertex"), lv_point(&values, 20, -2),
+              lv_symbol(&values, "handle2"), lv_point(&values, -10, 20)};
+ lv_t v2[] = {lv_symbol(&values, "vertex"), lv_point(&values, 20, 2)};
+ lv_t v3[] = {lv_symbol(&values, "vertex"), lv_point(&values, -20, 2)};
+ bow_pts[0] = lv_list(&values, 4, v0, true);
+ bow_pts[1] = lv_list(&values, 4, v1, true);
+ bow_pts[2] = lv_list(&values, 2, v2, true);
+ bow_pts[3] = lv_list(&values, 2, v3, true);
+ lv_t bow = lv_list(&values, 4, bow_pts, false);
+ lv_set(&values, NULL, "vertexlist", fixed_owner, bow);
+ const dg_pixel_image_t *bow_img = dg_member_image(&director, members[1].id);
+ assert(bow_img && bow_img->height > 12); // Curved sag expands height well past straight 4px.
+ lv_t readback = lv_get(&values, NULL, "vertexlist", fixed_owner);
+ assert(lv_count(&values, readback) == 4);
+ lv_t h1_rb = lv_get(&values, NULL, "handle1", lv_at(&values, readback, 1));
+ lv_t h2_rb = lv_get(&values, NULL, "handle2", lv_at(&values, readback, 2));
+ assert(lv_integer(&values, lv_at(&values, h1_rb, 1)) == 10 &&
+        lv_integer(&values, lv_at(&values, h1_rb, 2)) == 20);
+ assert(lv_integer(&values, lv_at(&values, h2_rb, 1)) == -10 &&
+        lv_integer(&values, lv_at(&values, h2_rb, 2)) == 20);
+ // Recoloring a curved vector preserves its handles and curved geometry.
+ lv_set(&values, NULL, "fillcolor", fixed_owner, lv_make(LV_COLOR, 0x00ff00));
+ const dg_pixel_image_t *bow_recolored = dg_member_image(&director, members[1].id);
+ assert(bow_recolored && bow_recolored->height == bow_img->height);
+ lv_t readback2 = lv_get(&values, NULL, "vertexlist", fixed_owner);
+ lv_t h1_rb2 = lv_get(&values, NULL, "handle1", lv_at(&values, readback2, 1));
+ assert(lv_integer(&values, lv_at(&values, h1_rb2, 2)) == 20);
+
  assert(!values.failed);
  wc_release(&cached);wc_release(&uncached);dg_images_dispose(&director);
- puts("vector styles: authored resize, fixed regPoint, Flash/vector ink 36, snapshots and cached pixels passed");
+ puts("vector styles: authored resize, fixed regPoint, Bezier curves, Flash/vector ink 36, snapshots and cached pixels passed");
 }

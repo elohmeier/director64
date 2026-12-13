@@ -40,6 +40,7 @@ impl Profile {
 #[derive(Clone, Debug)]
 pub struct VectorShape {
     pub vertices: Vec<(f64, f64)>,
+    pub handles: Option<Vec<(f64, f64, f64, f64, u8)>>,
     pub stroke_width: f64,
     pub stroke: u32,
     pub fill: u32,
@@ -58,13 +59,26 @@ fn vector_shape(value: &Value) -> Result<Option<VectorShape>, String> {
         let y = pair[1].as_f64().filter(|v| v.is_finite() && v.abs() <= 65535.0).ok_or("invalid vector y")?;
         Ok((x, y))
     }).collect::<Result<Vec<_>, String>>()?;
+    let handles = match value.get("handles") {
+        None | Some(Value::Null) => None,
+        Some(raw) => {
+            let arr = raw.as_array().filter(|a| a.len() == vertices.len()).ok_or("invalid vector handle list")?;
+            let parsed = arr.iter().map(|h| {
+                let items = h.as_array().filter(|a| a.len() == 5).ok_or("invalid vector handle entry")?;
+                let coord = |idx: usize| items[idx].as_f64().filter(|v| v.is_finite() && v.abs() <= 65535.0).ok_or("invalid vector handle coord");
+                let mask = items[4].as_u64().filter(|m| *m <= 3).ok_or("invalid vector handle mask")? as u8;
+                Ok((coord(0)?, coord(1)?, coord(2)?, coord(3)?, mask))
+            }).collect::<Result<Vec<_>, String>>()?;
+            Some(parsed)
+        }
+    };
     let width = value["strokeWidth"].as_f64().filter(|v| v.is_finite() && (0.0..=255.0).contains(v)).ok_or("invalid vector stroke width")?;
     let color = |name: &str| value[name].as_u64().filter(|v| *v <= 0xffffff).map(|v| v as u32).ok_or("invalid vector color");
     let fixed_reg_point = match value.get("centerRegPoint") {
         Some(v) => !v.as_bool().ok_or("invalid vector centerRegPoint flag")?,
         None => false,
     };
-    Ok(Some(VectorShape { vertices, stroke_width: width, stroke: color("strokeColor")?,
+    Ok(Some(VectorShape { vertices, handles, stroke_width: width, stroke: color("strokeColor")?,
         fill: color("fillColor")?, filled: value["filled"].as_bool().ok_or("invalid vector fill")?,
         closed: value["closed"].as_bool().ok_or("invalid vector closed flag")?,
         fixed_reg_point }))

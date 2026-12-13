@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static inline bool eq(const char *a, const char *b) { return dg_eq(a, b); }
 static inline void error(dg_runtime_t *d, const char *op, const char *name) {
@@ -311,6 +312,9 @@ lv_t dg_get_value(lv_runtime_t *r, const char *name, lv_t owner) {
       return cursor_get(d, d->cursor);
     if (ln == LN_MOVIERATE)
       return lv_num(1);
+    if ((ln == LN_IDLELOADMODE) || (ln == LN_PRELOADEVENTABORT) ||
+        (ln == LN_IDLELOADTAG))
+      return lv_num(0);
   } else if (lv_type(owner) == LV_SPRITE) {
     dg_sprite_t *s = sprite(d, owner);
     if (!s)
@@ -324,6 +328,8 @@ lv_t dg_get_value(lv_runtime_t *r, const char *name, lv_t owner) {
       return lv_num(s->value.member ? member_cast(d, s->value.member) : 0);
     if ((ln == LN_CASTNUM) || (ln == LN_MEMBERNUM))
       return lv_num(s->value.member & 65535);
+    if (ln == LN_LINESIZE)
+      return lv_num((s->value.thickness & 15) ? (s->value.thickness & 15) - 1 : 0);
     if (modern) {
       if (ln == LN_TYPE)
         return lv_num(s->value.type);
@@ -737,6 +743,13 @@ void dg_set_value(lv_runtime_t *r, const char *name, lv_t owner, lv_t value) {
         error(d, "unsupported movie rate", "value");
       return;
     }
+    if ((ln == LN_IDLELOADMODE) || (ln == LN_PRELOADEVENTABORT) ||
+        (ln == LN_IDLELOADTAG))
+      return;
+    // the alertHook names a script that would answer alerts; the port's
+    // alerts are traced, never shown.
+    if (modern && ln == LN_ALERTHOOK)
+      return;
   } else if (lv_type(owner) == LV_SPRITE) {
     // Original7.0.2: RGB color requires a color value; legacy foreColor
     // remains the numeric palette-index interface.
@@ -945,6 +958,15 @@ void dg_set_value(lv_runtime_t *r, const char *name, lv_t owner, lv_t value) {
       s->value.height = v;
       s->stretch = true;
       s->auto_mask |= DG_HEIGHT;
+      return;
+    }
+    if (ln == LN_LINESIZE) {
+      if (v < 0)
+        v = 0;
+      if (v > 14)
+        v = 14;
+      s->value.thickness = (uint8_t)((s->value.thickness & ~15u) | (unsigned)(v + 1));
+      s->auto_mask |= DG_THICKNESS;
       return;
     }
     if (ln == LN_FORECOLOR || (modern && ln == LN_COLOR)) {
@@ -2305,6 +2327,15 @@ bool dg_call_value(lv_runtime_t *r, const char *name, unsigned argc,
   }
   if (ln == LN_PUPPETTRANSITION)
     return puppet_transition(d, argc, a);
+  if (ln == LN_GETHOURS || ln == LN_GETMINUTES || ln == LN_GETSECONDS) {
+    ARITY(0);
+    time_t now = time(NULL);
+    struct tm local = *localtime(&now);
+    *out = lv_num(ln == LN_GETHOURS     ? local.tm_hour
+                  : ln == LN_GETMINUTES ? local.tm_min
+                                        : local.tm_sec);
+    return true;
+  }
 
   // An unrecognized method on a sprite dispatches to its behaviors — the
   // dot form of sendSprite, which authored show/hide toolkits use.

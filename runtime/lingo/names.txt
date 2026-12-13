@@ -229,8 +229,10 @@ getaprop
 getat
 geterror
 getflashproperty
+gethours
 getlast
 getlength
+getminutes
 getnthfilenameinfolder
 getone
 getosdirectory
@@ -242,6 +244,7 @@ getpos
 getposition
 getprop
 getpropat
+getseconds
 gettextformat
 getvariable
 getversion
@@ -300,6 +303,7 @@ length
 line
 linecount
 lineheight
+linesize
 linked
 list
 listp

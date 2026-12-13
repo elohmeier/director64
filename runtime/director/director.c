@@ -1820,7 +1820,7 @@ static bool seek_now(dg_runtime_t *d, unsigned frame) {
       }
     }
   }
-  if (d10) {
+  if (d85 || d10) {
     // Entering a new frame-behavior span delivers beginSprite to the script
     // channel exactly as sprite spans do; the behavior's properties persist on
     // its instance across the span's frames.
@@ -2558,7 +2558,7 @@ bool dg_enter(dg_runtime_t *d, const dg_movie_t *movie, unsigned frame,
     d->begin_cursor = 1;
     d->hover_sprite = 0;
   }
-  if (d10) {
+  if (d85 || d10) {
     // The script channel starts each movie unattached, so its first span
     // reattaches even where the new movie reuses the old one's frame script.
     d->frame_script_member = 0;
@@ -2567,6 +2567,8 @@ bool dg_enter(dg_runtime_t *d, const dg_movie_t *movie, unsigned frame,
       d->frame_behaviors = NULL;
       d->values->roots[DG_BEHAVIOR_ROOT] = (lv_t){0};
     }
+  }
+  if (d10) {
     d->linked_focus = 0;
     memset(d->film_sound_sprite, 0, sizeof(d->film_sound_sprite));
     memset(d->film_sound_pose, 0, sizeof(d->film_sound_pose));
@@ -2676,6 +2678,27 @@ void dg_dispatch_begin_sprite(dg_runtime_t *d, unsigned channel) {
   lv_t list = r->roots[DG_BEHAVIOR_ROOT + channel];
   unsigned previous = d->current_event_sprite;
   d->current_event_sprite = channel;
+  for (unsigned n = 1; n <= lv_count(r, list) && !r->failed; n++) {
+    lv_t instance = lv_at(r, list, n);
+    lv_t script = lv_get(r, NULL, "script", instance);
+    const lv_movie_t *owner = NULL;
+    // Dispatch keeps collection running across the begin fan-out.
+    if (resolve_script(r, script, "beginsprite", &owner))
+      lv_dispatch_method(r, r->depth ? &r->frames[r->depth - 1] : NULL,
+                         "beginsprite", instance, 0, NULL);
+  }
+  d->current_event_sprite = previous;
+}
+static void dispatch_frame_begin_sprite(dg_runtime_t *d) {
+  lv_runtime_t *r = d->values;
+  if (!d->frame_script_begin_pending || r->failed)
+    return;
+  lv_t list = r->roots[DG_BEHAVIOR_ROOT];
+  if (lv_type(list) != LV_LIST || !lv_count(r, list))
+    return;
+  d->frame_script_begin_pending = false;
+  unsigned previous = d->current_event_sprite;
+  d->current_event_sprite = 0;
   for (unsigned n = 1; n <= lv_count(r, list) && !r->failed; n++) {
     lv_t instance = lv_at(r, list, n);
     lv_t script = lv_get(r, NULL, "script", instance);
@@ -3013,7 +3036,7 @@ static bool d6_queue_cleanup(dg_runtime_t *d, unsigned frame, bool advance,
     for (unsigned n = 1; n <= size; n++) lv_set_at(r, snapshot, n, lv_at(r, list, n));
     lv_set_at(r, pairs, ++entries, snapshot);
   }
-  if (d10) {
+  if (d85 || d10) {
     lv_t list = r->roots[DG_BEHAVIOR_ROOT];
     bool frame_replacing = movie ||
                            target_frame_behaviors != d->frame_behaviors ||
@@ -3073,16 +3096,24 @@ bool dg_service(dg_runtime_t *d, unsigned budget) {
     }
     // D6 updateSprites runs beginSprite before startMovie and before a go
     // continuation observes the newly entered span (ScummVM startPlay).
+    // Channel-0 frame behaviors run ahead of sprite channels 1..N so level
+    // initializers populate globals before sprite behaviors read them.
     // seek_now rewinds begin_cursor whenever it queues a new attachment.
     // Once drained, avoid scanning every score slot between each event.
-    if (extended && d->begin_cursor < sprite_limit && !d->cleanup_active &&
-        (!d->start_movie_pending || !r->depth)) {
+    bool frame_begin_ready =
+        (d85 || d10) && d->frame_script_begin_pending &&
+        lv_type(r->roots[DG_BEHAVIOR_ROOT]) == LV_LIST &&
+        lv_count(r, r->roots[DG_BEHAVIOR_ROOT]) > 0;
+    if (extended && (d->begin_cursor < sprite_limit || frame_begin_ready) &&
+        !d->cleanup_active && (!d->start_movie_pending || !r->depth)) {
       // A handler that ran out of budget just as a call returned resumes
       // reading that call's result; every handler the fan-out runs resets
       // it. Birthday's scoreWrite saved its animation object as 0 and the
       // next room's load failed on it.
       if (d85)
         r->roots[DG_HELD_RESULT_ROOT] = r->result;
+      if (frame_begin_ready)
+        dispatch_frame_begin_sprite(d);
       for (unsigned i = 1; i < sprite_limit && !r->failed; i++) {
         if (!d->begin_pending[i]) continue;
         dg_dispatch_begin_sprite(d, i);
@@ -3155,7 +3186,7 @@ bool dg_service(dg_runtime_t *d, unsigned budget) {
       d85_sound_service(d);
     if (d5 && d->source_paused) break;
     if (modern) {
-      if (d10 && d->frame_script_begin_pending) {
+      if ((d85 || d10) && d->frame_script_begin_pending) {
         d->frame_script_begin_pending = false;
         d->current_event_sprite = 0;
         if (frame_event(d, "beginsprite", d->frame_script_member, EVENT_BEGIN))

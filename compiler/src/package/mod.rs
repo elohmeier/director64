@@ -399,13 +399,23 @@ pub fn write(
             vectors.u8(
                 u8::from(v.filled)
                     | (u8::from(v.closed) << 1)
-                    | (u8::from(v.fixed_reg_point) << 2),
+                    | (u8::from(v.fixed_reg_point) << 2)
+                    | (u8::from(v.handles.is_some()) << 3),
             );
             vectors.u8(0);
             vectors.f64(v.stroke_width);
             vectors.u32(v.stroke);
             vectors.u32(v.fill);
             for &(x, y) in &v.vertices { vectors.f64(x); vectors.f64(y); }
+            if let Some(handles) = &v.handles {
+                for &(h1x, h1y, h2x, h2y, mask) in handles {
+                    vectors.u8(mask);
+                    vectors.f64(h1x);
+                    vectors.f64(h1y);
+                    vectors.f64(h2x);
+                    vectors.f64(h2y);
+                }
+            }
         }
     }
     let sections: Vec<(&[u8; 4], Vec<u8>)> = vec![

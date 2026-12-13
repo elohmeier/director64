@@ -178,10 +178,12 @@ typedef struct {
   uint16_t layout_flags; // Host layout hints; not stored in RICH records.
 } dg_text_format_t;
 enum { DG_TEXT_NO_WRAP = 1, DG_TEXT_CLASSIC_FIELD = 2 };
-// Retained source vector polygon, before runtime vertexList changes.
+// Retained source vector polygon/curve, before runtime vertexList changes.
 typedef struct {
   uint16_t vertex_count;
   const double *vertices; // Alternating horizontal, vertical coordinates.
+  const double *handles;  // Optional per-vertex (h1x, h1y, h2x, h2y) offsets.
+  const uint8_t *handle_flags; // Bit 0: handle1 present, bit 1: handle2 present.
   double stroke_width;
   uint32_t stroke, fill; // 0xRRGGBB.
   bool filled, closed, fixed_reg_point;

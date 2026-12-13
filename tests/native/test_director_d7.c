@@ -98,6 +98,9 @@ int main(void) {
  lv_set(&r,NULL,"visible",sprite,lv_num(1));
  assert(dg_mouse_hit(&d,5,5)==1 && hit_calls==2);
  call("unload",2,(lv_t[]){lv_num(1),lv_num(9)});
+ lv_set(&r,NULL,"alerthook",(lv_t){0},lv_num(0));
+ lv_set(&r,NULL,"alerthook",(lv_t){0},lv_make(LV_SCRIPT, 0x210001));
+ assert(!r.failed);
  lv_frame_t caller={.movie=&code,.handler=&handlers[0]};
  assert(lv_invoke(&r,&caller,"go",2,(lv_t[]){lv_num(1),lv_text(&r,"kalender.dir",false)})==LV_YIELD);
  assert(!r.failed && !strcmp(d.next_movie,"kalender.DXR"));

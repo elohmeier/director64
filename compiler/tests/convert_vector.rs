@@ -164,7 +164,7 @@ fn empty_templates_and_contour_markers_preserve_the_static_source_shape() {
     );
 }
 #[test]
-fn bezier_handles_are_validated_before_deferring_live_curve_edits() {
+fn bezier_handles_are_validated_and_retained_for_live_curve_edits() {
     let mut curve = descriptor();
     curve[240..244].copy_from_slice(&3u32.to_be_bytes());
     // Append handle properties immediately after the first integer point.
@@ -181,5 +181,6 @@ fn bezier_handles_are_validated_before_deferring_live_curve_edits() {
     curve.extend(tail);
     let len = curve.len() as u32;
     curve[4..8].copy_from_slice(&len.to_be_bytes());
-    assert!(vector_shape_model(&curve).unwrap().is_none());
+    let model = vector_shape_model(&curve).unwrap().unwrap();
+    assert_eq!(model["handles"], json!([[3, 2, 3, 2, 3], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]]));
 }

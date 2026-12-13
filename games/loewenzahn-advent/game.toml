@@ -45,3 +45,43 @@ handler = "getregoptimal"
 all = true
 calls = "glunew"
 body = "return serNum"
+
+# BW_BETT.DXR and BW_VORN.DXR sit directly under DATA/ (unlike TAG*/ sub-movies),
+# so their copy-pasted SchmuckSRC behavior's "@::SOUNDS:SCHMUCK:" path walks above
+# DATA/; fix it to "@:SOUNDS:SCHMUCK:" so collecting hidden ornaments plays the
+# packaged WB_01_01..05 sound instead of failing virtual path resolution.
+[[convert.patch]]
+id = "bw-bett-schmuck-sound-path"
+movie = "BW_BETT.DXR"
+cast = "Interne"
+member = 66
+handler = "mouseup"
+source_sha256 = "63698c70c9f4158f4a1d6916d009c58952a8521b3efb6e5ce465053684d06505"
+body = '''
+pBS = gUserAllPrefs.BaumSchm
+if getOne(pBS, pGetNum) = 0 then
+  add(pBS, pGetNum)
+  gUserAllPrefs.BaumSchm = pBS
+  writeNewPrefs()
+  sound playFile 4, "@:SOUNDS:SCHMUCK:WB_01_0" & random(5)
+  me.setOutSite()
+end if
+'''
+
+[[convert.patch]]
+id = "bw-vorn-schmuck-sound-path"
+movie = "BW_VORN.DXR"
+cast = "Interne"
+member = 205
+handler = "mouseup"
+source_sha256 = "63698c70c9f4158f4a1d6916d009c58952a8521b3efb6e5ce465053684d06505"
+body = '''
+pBS = gUserAllPrefs.BaumSchm
+if getOne(pBS, pGetNum) = 0 then
+  add(pBS, pGetNum)
+  gUserAllPrefs.BaumSchm = pBS
+  writeNewPrefs()
+  sound playFile 4, "@:SOUNDS:SCHMUCK:WB_01_0" & random(5)
+  me.setOutSite()
+end if
+'''

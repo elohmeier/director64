@@ -212,6 +212,8 @@ typedef struct dg_image_entry {
   dg_pixel_image_t image;
   uint8_t *matte;
   double *vertices;
+  double *handles;
+  uint8_t *handle_flags;
   unsigned vertex_count;
   uint32_t vector_stroke, vector_fill;
   uint32_t id, member, step, revision;

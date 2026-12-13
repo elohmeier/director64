@@ -116,6 +116,7 @@ pub fn vector_shape_model(payload: &[u8]) -> R<Option<Value>> {
         return Err("invalid vector vertex count".into());
     }
     let mut vertices = Vec::new();
+    let mut handles_out: Vec<Value> = Vec::new();
     let mut curved = false;
     let mut compound = false;
     for _ in 0..count {
@@ -138,7 +139,8 @@ pub fn vector_shape_model(payload: &[u8]) -> R<Option<Value>> {
             return Err("invalid vector vertex properties".into());
         }
         let mut point = None;
-        let mut handles = [false; 2];
+        let mut h1: Option<(i32, i32)> = None;
+        let mut h2: Option<(i32, i32)> = None;
         for _ in 0..properties {
             let key = r.symbol()?;
             if r.word()? != 8 {
@@ -151,14 +153,18 @@ pub fn vector_shape_model(payload: &[u8]) -> R<Option<Value>> {
             }
             match key.as_str() {
                 "vertex" if point.is_none() => point = Some((x, y)),
-                "handle1" if !handles[0] => handles[0] = true,
-                "handle2" if !handles[1] => handles[1] = true,
+                "handle1" if h1.is_none() => h1 = Some((x, y)),
+                "handle2" if h2.is_none() => h2 = Some((x, y)),
                 _ => return Err("unknown or repeated vector vertex property".into()),
             }
         }
         let (x, y) = point.ok_or("vector vertex point is absent")?;
-        curved |= handles.iter().any(|handle| *handle);
+        let mask = u8::from(h1.is_some()) | (u8::from(h2.is_some()) << 1);
+        curved |= mask != 0;
+        let (h1x, h1y) = h1.unwrap_or((0, 0));
+        let (h2x, h2y) = h2.unwrap_or((0, 0));
         vertices.push(json!([x, y]));
+        handles_out.push(json!([h1x, h1y, h2x, h2y, mask]));
     }
     if version == Some(26) {
         // Selected Director10.1 source descriptors retain the same header
@@ -175,17 +181,16 @@ pub fn vector_shape_model(payload: &[u8]) -> R<Option<Value>> {
             return Ok(None);
         }
     }
-    // Empty/single-point editor templates and compound/Bezier paths are
-    // legitimate authored descriptors, not corrupt polygons. Their exact
-    // static SWF remains usable; live edits still require the corresponding
-    // topology support and fail explicitly instead of inventing geometry.
-    if vertices.len() < 2 || curved || compound {
+    // Empty/single-point editor templates and compound paths remain static SWF.
+    if vertices.len() < 2 || compound {
         return Ok(None);
     }
     let center_reg_point = word(16).is_none_or(|v| v != 0);
-    Ok(Some(
-        json!({"vertices":vertices,"closed":closed != 0,"filled":mode == 1,
+    let mut model = json!({"vertices":vertices,"closed":closed != 0,"filled":mode == 1,
         "strokeWidth":width,"strokeColor":stroke,"fillColor":fill,
-        "centerRegPoint":center_reg_point}),
-    ))
+        "centerRegPoint":center_reg_point});
+    if curved {
+        model["handles"] = Value::Array(handles_out);
+    }
+    Ok(Some(model))
 }
