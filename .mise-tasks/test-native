@@ -121,23 +121,11 @@ done
 compile lingo_d8 -DDIRECTOR64_DIRECTOR_VERSION=8 tests/native/test_lingo_d8.c
 compile lingo_collect tests/native/test_lingo_collect.c
 compile lingo_collect_extended_d6 -DDIRECTOR64_EXTENDED_D6=1 tests/native/test_lingo_collect.c
-compile_standalone saves -Iruntime -Itests/native/saves_profile tests/native/test_saves.c runtime/storage/saves.c
-compile_standalone scoped_saves -Iruntime -Itests/native/scoped_saves_profile tests/native/test_scoped_saves.c runtime/storage/saves.c
-compile_standalone large_saves -Iruntime -Itests/native/large_saves_profile tests/native/test_large_saves.c runtime/storage/saves.c
 for test in director director_timing director_state; do
     compile "$test" "tests/native/test_$test.c"
 done
 for stage in 0 1; do
     compile "input_$stage" -DDIRECTOR64_NATIVE_STAGE="$stage" tests/native/test_input.c
-done
-for profile in 6 10 85; do
-    options=(-DDIRECTOR64_EXTENDED_D6=1)
-    version="$profile"
-    if [ "$profile" = 85 ]; then version=10; options+=(-DDIRECTOR64_D85=1); fi
-    compile "web_input_$profile" "${options[@]}" -DDIRECTOR64_DIRECTOR_VERSION="$version" \
-        -Iruntime -Itests/native/input_profile \
-        -ffunction-sections -fdata-sections -Wl,--gc-sections \
-        tests/native/test_web_input.c
 done
 compile director_d8 -DDIRECTOR64_DIRECTOR_VERSION=8 tests/native/test_director_d8.c
 for profile in 5 6 8 10 85; do

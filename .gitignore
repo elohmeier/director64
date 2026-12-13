@@ -14,6 +14,8 @@ __pycache__/
 /CLAUDE.local.md
 /compiler/target/
 /runtime/target/
+/platforms/web/rust/target/
+/platforms/android/rust/target/
 /games/*/host/*.local.toml
 # Box art for the Android launcher (docs/android.md): the publishers' artwork,
 # kept local like the discs.

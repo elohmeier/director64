@@ -5394,6 +5394,35 @@ unsafe extern "C" {
 unsafe extern "C" {
     pub fn dg_session_typed_key_code(character: core::ffi::c_uint) -> core::ffi::c_uint;
 }
+pub type save_read_fn = ::core::option::Option<
+    unsafe extern "C" fn(
+        context: *mut core::ffi::c_void,
+        offset: usize,
+        data: *mut core::ffi::c_void,
+        length: usize,
+    ) -> bool,
+>;
+pub type save_write_fn = ::core::option::Option<
+    unsafe extern "C" fn(
+        context: *mut core::ffi::c_void,
+        offset: usize,
+        data: *const core::ffi::c_void,
+        length: usize,
+    ) -> bool,
+>;
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct save_backend_t {
+    pub read: save_read_fn,
+    pub write: save_write_fn,
+    pub context: *mut core::ffi::c_void,
+}
+pub const SAVE_BLANK: save_status_t = 0;
+pub const SAVE_VALID: save_status_t = 1;
+pub const SAVE_CORRUPT: save_status_t = 2;
+pub const SAVE_IO_ERROR: save_status_t = 3;
+pub const SAVE_FULL: save_status_t = 4;
+pub type save_status_t = core::ffi::c_uint;
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct web_host_t {

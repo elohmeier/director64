@@ -27,4 +27,44 @@ fn main() {
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     fs::write(out_dir.join("lingo_names_table.rs"), out).expect("write lingo_names_table.rs");
+
+    println!("cargo:rerun-if-env-changed=DIRECTOR64_PROFILE_RS");
+    let profile_rs = match env::var("DIRECTOR64_PROFILE_RS") {
+        Ok(path) if !path.is_empty() => {
+            println!("cargo:rerun-if-changed={path}");
+            fs::read_to_string(&path).unwrap_or_else(|e| {
+                panic!("failed to read DIRECTOR64_PROFILE_RS={path}: {e}")
+            })
+        }
+        _ => r#"// Default game profile when DIRECTOR64_PROFILE_RS is unset.
+pub static COMPILED_GAME_PROFILE: GameProfile = GameProfile {
+    entry_movie: b"\0",
+    abi: [0u8; 16],
+    save_slot_bytes: 65536,
+    save_paths: false,
+    saves: &[],
+    files: &[],
+    folders: &[],
+    movie_folders: &[],
+    stream_root: None,
+    movie_paths: &[],
+    stream_names: &[],
+    long_date: None,
+    movie_path: None,
+    data_folder: None,
+    right_mouse_movie: None,
+    pad_arrows_movie: None,
+    key_field: KeyFieldProfile::None,
+    stream_paths: false,
+    media_root: None,
+    color_depth: 0,
+    stage_width: 640,
+    stage_height: 480,
+    source_cursor_mask: 0,
+    image_budget: 192 * 1024 * 1024,
+};
+"#
+        .to_string(),
+    };
+    fs::write(out_dir.join("game_profile.rs"), profile_rs).expect("write game_profile.rs");
 }
