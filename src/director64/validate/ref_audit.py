@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import shutil
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
@@ -146,6 +147,54 @@ def _top_sprite_label(region: dict) -> str:
     return f"ch{top.get('channel')}:{name} (ink {top.get('ink')})"
 
 
+def _format_audio_details(audio: dict) -> str:
+    status = str(audio.get("status", "unobserved"))
+    source = audio.get("source")
+    if source == "probe-channel-activity":
+        parts = []
+        if "original_audible_s" in audio and "port_audible_s" in audio:
+            parts.append(
+                f"orig {audio['original_audible_s']:.1f}s / port {audio['port_audible_s']:.1f}s"
+            )
+        if "activity_iou" in audio:
+            parts.append(f"IoU {audio['activity_iou']:.2f}")
+        if "best_lag_s" in audio and audio["best_lag_s"]:
+            parts.append(f"lag {audio['best_lag_s']:+.1f}s")
+        if "sounds_started" in audio:
+            parts.append(f"{audio['sounds_started']} starts")
+        return ", ".join(parts) or status
+    if source == "pcm-wav":
+        return (
+            f"IoU {audio.get('activity_iou', 0.0):.2f}, "
+            f"spec {audio.get('spectral_cosine', 0.0):.2f}, "
+            f"rms {audio.get('port_rms', 0.0):.4f}/{audio.get('original_rms', 0.0):.4f}"
+        )
+    if "original_rms" in audio:
+        return f"orig rms {audio['original_rms']:.4f}"
+    return str(audio.get("note") or status)
+
+
+def _format_save_details(saves: dict) -> str:
+    parts = []
+    if saves.get("matched"):
+        parts.append(f"matched: {', '.join(saves['matched'])}")
+    if saves.get("differs"):
+        parts.append(f"differs: {', '.join(d['file'] for d in saves['differs'])}")
+    if saves.get("missing_in_port"):
+        parts.append(f"missing: {', '.join(saves['missing_in_port'])}")
+    if saves.get("extra_in_port"):
+        parts.append(f"extra: {', '.join(saves['extra_in_port'])}")
+    if saves.get("unchanged_reference"):
+        parts.append(f"untouched: {', '.join(saves['unchanged_reference'])}")
+    if parts:
+        return "; ".join(parts)
+    if saves.get("reference_files"):
+        return f"ref: {', '.join(saves['reference_files'])}"
+    if saves.get("note"):
+        return str(saves["note"])
+    return "—"
+
+
 def render_audit_html(report: dict, out_dir: Path) -> Path:
     """Write a self-contained HTML visual review gallery next to ref-audit-report.json."""
     verdict_colors = {
@@ -153,6 +202,17 @@ def render_audit_html(report: dict, out_dir: Path) -> Path:
         "sync-error": "#ad1457",
         "warn": "#ef6c00",
         "pass": "#2e7d32",
+    }
+    parity_colors = {
+        "matched": "#2e7d32",
+        "activity-matched": "#2e7d32",
+        "both-silent": "#2e7d32",
+        "no-saves": "#2e7d32",
+        "original-silent": "#ef6c00",
+        "extra-port-audio": "#ef6c00",
+        "activity-diverged": "#c62828",
+        "silent-mismatch": "#c62828",
+        "diverged": "#c62828",
     }
 
     def _row_html(item: dict) -> str:
@@ -195,6 +255,34 @@ def render_audit_html(report: dict, out_dir: Path) -> Path:
             f"</tr>"
         )
 
+    captures_section = ""
+    captures = report.get("captures") or []
+    if captures:
+        cap_rows = []
+        for cap in captures:
+            audio = cap.get("audio") or {}
+            saves = cap.get("saves") or {}
+            a_status = str(audio.get("status", "unobserved"))
+            s_status = str(saves.get("status", "unobserved"))
+            a_color = parity_colors.get(a_status, "#555")
+            s_color = parity_colors.get(s_status, "#555")
+            cap_rows.append(
+                "<tr>"
+                f"<td><code>{html.escape(str(cap.get('capture_id', '')))}</code></td>"
+                f"<td>{html.escape(str(cap.get('environment') or 'unknown'))}</td>"
+                f"<td><strong style='color:{a_color}'>{html.escape(a_status)}</strong></td>"
+                f"<td><small>{html.escape(_format_audio_details(audio))}</small></td>"
+                f"<td><strong style='color:{s_color}'>{html.escape(s_status)}</strong></td>"
+                f"<td><small>{html.escape(_format_save_details(saves))}</small></td>"
+                "</tr>"
+            )
+        captures_section = (
+            "<h2>Capture Audio &amp; Save Parity</h2>"
+            "<table><thead><tr><th>Capture</th><th>Environment</th><th>Audio</th>"
+            "<th>Audio Details</th><th>Saves</th><th>Save Details</th></tr></thead>"
+            "<tbody>" + "\n".join(cap_rows) + "</tbody></table>"
+        )
+
     summary_rows = [_row_html(item) for item in report.get("worst_by_movie", [])]
     detail_rows = [_row_html(item) for item in report["ranked_movies"]]
     thead = (
@@ -202,6 +290,15 @@ def render_audit_html(report: dict, out_dir: Path) -> Path:
         "<th>Burst Diff</th><th>Pacing / Motion</th><th>Reasons</th><th>Top Attributed Sprites</th>"
         "<th>Visual Diffs (Port | Original | Mask)</th></tr></thead>"
     )
+    audio_counts = report.get("audio_counts") or {}
+    save_counts = report.get("save_counts") or {}
+    parity_summary = ""
+    if audio_counts or save_counts:
+        a_str = ", ".join(f"{k}: {v}" for k, v in sorted(audio_counts.items())) or "none"
+        s_str = ", ".join(f"{k}: {v}" for k, v in sorted(save_counts.items())) or "none"
+        parity_summary = (
+            f"<p>Audio parity — {html.escape(a_str)} | Save parity — {html.escape(s_str)}</p>"
+        )
     body = (
         "<!doctype html><html><head><meta charset='utf-8'>"
         f"<title>Ref Audit: {html.escape(report['game'])}</title>"
@@ -217,6 +314,8 @@ def render_audit_html(report: dict, out_dir: Path) -> Path:
         f"fail: {report['counts'].get('fail', 0)}, "
         f"sync-error: {report['counts'].get('sync-error', 0)}, "
         f"warn: {report['counts'].get('warn', 0)}, pass: {report['counts'].get('pass', 0)}</p>"
+        f"{parity_summary}"
+        f"{captures_section}"
         "<h2>Per-Movie Summary (Worst In-Sync Capture Per Movie)</h2>"
         f"<table>{thead}<tbody>" + "\n".join(summary_rows) + "</tbody></table>"
         "<h2>All Capture Segments (Ranked Worst-First)</h2>"
@@ -293,6 +392,8 @@ def run_ref_audit(
         cap_id = cap["id"]
         safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in cap_id)
         sub_out = out_dir / safe
+        if sub_out.exists():
+            shutil.rmtree(sub_out)
         sub_out.mkdir(parents=True, exist_ok=True)
         try:
             rep = compare_capture(
@@ -368,19 +469,28 @@ def run_ref_audit(
     counts: dict[str, int] = {}
     for item in ranked_movies:
         counts[item["verdict"]] = counts.get(item["verdict"], 0) + 1
+    audio_counts: dict[str, int] = {}
+    save_counts: dict[str, int] = {}
+    for cap in per_capture:
+        a_st = str((cap.get("audio") or {}).get("status", "unobserved"))
+        s_st = str((cap.get("saves") or {}).get("status", "unobserved"))
+        audio_counts[a_st] = audio_counts.get(a_st, 0) + 1
+        save_counts[s_st] = save_counts.get(s_st, 0) + 1
 
     # Build per-movie summary preferring valid in-sync comparisons over sync-errors.
     worst_by_movie = summarize_by_movie(ranked_movies)
     unique_movies = sorted({item["movie"] for item in ranked_movies})
 
     report = {
-        "schema_version": 1,
+        "schema_version": 2,
         "game": game.slug,
         "source": game.source["id"],
         "generated_at": datetime.now(UTC).isoformat(),
         "captures_compared": len(per_capture),
         "capture_errors": errors,
         "counts": counts,
+        "audio_counts": audio_counts,
+        "save_counts": save_counts,
         "unique_movies": unique_movies,
         "worst_by_movie": worst_by_movie,
         "ranked_movies": ranked_movies,
@@ -437,6 +547,12 @@ def main(game: GameSpec, argv: list[str] | None = None) -> int:
         f"fail={c.get('fail', 0)}, sync-error={c.get('sync-error', 0)}, "
         f"warn={c.get('warn', 0)}, pass={c.get('pass', 0)}"
     )
+    a_counts = report.get("audio_counts") or {}
+    s_counts = report.get("save_counts") or {}
+    if a_counts or s_counts:
+        a_str = ", ".join(f"{k}={v}" for k, v in sorted(a_counts.items())) or "none"
+        s_str = ", ".join(f"{k}={v}" for k, v in sorted(s_counts.items())) or "none"
+        print(f"  parity: audio[{a_str}] saves[{s_str}]")
     for item in report["worst_by_movie"]:
         top_r = (item.get("regions") or item.get("burst_regions") or [None])[0]
         who = f" top={_top_sprite_label(top_r)}" if top_r else ""
@@ -447,6 +563,19 @@ def main(game: GameSpec, argv: list[str] | None = None) -> int:
             f"burst={item['burst_diff_fraction']:.2%} "
             f"pacing={item['pacing_ratio']:.2f}x motion={item['motion_status']}{reasons}{who}"
         )
+    for cap in report.get("captures") or []:
+        audio = cap.get("audio") or {}
+        saves = cap.get("saves") or {}
+        if audio.get("status") in {"silent-mismatch", "activity-diverged", "diverged"}:
+            print(
+                f"  [AUDIO     ] {cap['capture_id']}: {audio['status']} "
+                f"({_format_audio_details(audio)})"
+            )
+        if saves.get("status") == "diverged":
+            print(
+                f"  [SAVES     ] {cap['capture_id']}: {saves['status']} "
+                f"({_format_save_details(saves)})"
+            )
     for err in report["capture_errors"]:
         print(f"  [ERROR     ] {err['capture_id']}: {err['error']}")
     print(f"report: {report['report_path']}")

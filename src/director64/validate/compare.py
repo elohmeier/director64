@@ -25,6 +25,7 @@ comparison:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -259,6 +260,72 @@ def journey_replay(name: str, record: dict) -> tuple[dict, list[str]]:
     return replay, [*kept_commands, f"step 60 {x or 0} {y or 0} 0"]
 
 
+_JSON_HIGH_TO_BYTE: dict[int, int] = {
+    codepoint: 128 + idx
+    for idx, codepoint in enumerate(
+        (
+            0x20AC,
+            0x81,
+            0x201A,
+            0x192,
+            0x201E,
+            0x2026,
+            0x2020,
+            0x2021,
+            0x2C6,
+            0x2030,
+            0x160,
+            0x2039,
+            0x152,
+            0x8D,
+            0x17D,
+            0x8F,
+            0x90,
+            0x2018,
+            0x2019,
+            0x201C,
+            0x201D,
+            0x2022,
+            0x2013,
+            0x2014,
+            0x2DC,
+            0x2122,
+            0x161,
+            0x203A,
+            0x153,
+            0x9D,
+            0x17E,
+            0x178,
+        )
+    )
+}
+
+
+def _decode_probe_save_bytes(text: str) -> bytes:
+    """Reverse runtime/session/json_text.h d64_json_quote back to raw save bytes."""
+    out = bytearray()
+    for ch in text:
+        cp = ord(ch)
+        if cp < 256:
+            out.append(cp)
+        elif cp in _JSON_HIGH_TO_BYTE:
+            out.append(_JSON_HIGH_TO_BYTE[cp])
+        else:
+            out.extend(ch.encode("utf-8"))
+    return bytes(out)
+
+
+def _probe_save_hashes(state: dict) -> dict[str, str] | None:
+    """Hash raw save contents from a probe state reply, or None if unobserved."""
+    saves = state.get("saves")
+    if not isinstance(saves, dict):
+        return None
+    return {
+        str(name): hashlib.sha256(_decode_probe_save_bytes(str(content))).hexdigest()
+        for name, content in saves.items()
+    }
+
+
 def port_frames(
     game, commands: list[str], duration_ms: int, fps: float, scratch: Path, timeout: float
 ) -> tuple[np.ndarray, list[dict]]:
@@ -277,6 +344,7 @@ def port_frames(
     state = probe.receive(timeout=300)  # the boot state precedes any command
     pending = deque(commands)
     tick, samples = 0, []
+    prev_sounds = int(state.get("sounds", 0))
     count = int(duration_ms * fps / 1000)
     try:
         for index in range(count):
@@ -322,15 +390,43 @@ def port_frames(
                 break  # the commands end before the recording does
             state = probe.send(f"capture {index:05}.rgba")
             sprites = probe.send("sprites").get("sprites", [])
-            samples.append(
-                {
-                    "index": index,
-                    "tick": tick,
-                    "movie": state.get("movie"),
-                    "frame": state.get("frame"),
-                    "sprites": sprites,
-                }
+            channel_busy = state.get("channel_busy")
+            channel_volumes = state.get("channel_volumes")
+            has_audio_obs = isinstance(channel_busy, list) and isinstance(channel_volumes, list)
+            sounds_started = int(state.get("sounds", prev_sounds))
+            active_channels = (
+                [
+                    ch
+                    for ch, (busy, vol) in enumerate(
+                        zip(channel_busy, channel_volumes, strict=False)
+                    )
+                    if busy and int(vol) > 0
+                ]
+                if has_audio_obs
+                else []
             )
+            video_playing = any(
+                float(sp.get("video_rate", 0.0) or 0.0) != 0.0 for sp in state.get("sprites", ())
+            )
+            sound_triggered = sounds_started > prev_sounds
+            prev_sounds = sounds_started
+            sample_entry: dict = {
+                "index": index,
+                "tick": tick,
+                "movie": state.get("movie"),
+                "frame": state.get("frame"),
+                "sprites": sprites,
+            }
+            if has_audio_obs or "sounds" in state:
+                sample_entry["audio_active"] = bool(
+                    active_channels or sound_triggered or video_playing
+                )
+                sample_entry["active_channels"] = active_channels
+                sample_entry["sounds_started"] = sounds_started
+            samples.append(sample_entry)
+        final_saves = _probe_save_hashes(state)
+        if samples and final_saves is not None:
+            samples[-1]["save_hashes"] = final_saves
     finally:
         probe.close()
     stage = state["stage"]
@@ -386,6 +482,12 @@ def load_browser_capture(capture_dir: Path) -> tuple[np.ndarray, list[dict], Pat
                 audio_meta = cp["audio"]
     if not images:
         raise ValueError(f"browser capture contains no frames: {capture_dir}")
+    for cp in reversed(meta.get("checkpoints", [])):
+        if isinstance(cp.get("state"), dict):
+            final_saves = _probe_save_hashes(cp["state"])
+            if final_saves is not None:
+                samples[-1]["save_hashes"] = final_saves
+            break
     return np.stack(images), samples, audio_path, audio_meta
 
 
@@ -652,6 +754,89 @@ def _rms_envelope(samples: np.ndarray, rate: int, bin_s: float = 0.05) -> np.nda
     return np.sqrt(np.mean(blocks.astype(np.float64) ** 2, axis=1))
 
 
+def _compare_audio_probe_activity(
+    orig: np.ndarray,
+    orig_rate: int,
+    orig_rms: float,
+    port_samples: list[dict],
+    sample_fps: float,
+    *,
+    offset_s: float = 0.0,
+    audible_threshold: float = 0.005,
+) -> dict:
+    """Compare original WAV audible envelope against Node probe sound-channel activity."""
+    p_act = np.array([bool(s.get("audio_active", False)) for s in port_samples], dtype=bool)
+    if offset_s >= 0:
+        o_start = min(len(orig), int(round(offset_s * orig_rate)))
+        p_start = 0
+    else:
+        o_start = 0
+        p_start = min(len(p_act), int(round(-offset_s * sample_fps)))
+    orig_aligned = orig[o_start:]
+    p_aligned = p_act[p_start:]
+    o_env = _rms_envelope(orig_aligned, orig_rate, bin_s=1.0 / sample_fps)
+    n_bins = min(len(o_env), len(p_aligned))
+    sounds_started = max((int(s.get("sounds_started", 0)) for s in port_samples), default=0)
+    if n_bins < 2:
+        return {
+            "status": "too-short",
+            "source": "probe-channel-activity",
+            "shared_duration_s": round(n_bins / sample_fps, 3),
+            "original_rms": round(orig_rms, 6),
+            "sounds_started": sounds_started,
+        }
+    o_act = o_env[:n_bins] >= audible_threshold
+    p_trim = p_aligned[:n_bins]
+    max_lag = min(int(round(1.5 * sample_fps)), max(0, n_bins // 4))
+    best_iou = -1.0
+    best_lag = 0
+    best_missing = 0
+    best_extra = 0
+    for lag in range(-max_lag, max_lag + 1):
+        if lag >= 0:
+            a, b = p_trim[: n_bins - lag], o_act[lag:]
+        else:
+            a, b = p_trim[-lag:], o_act[: n_bins + lag]
+        if len(a) < 2:
+            continue
+        union = int(np.logical_or(a, b).sum())
+        inter = int(np.logical_and(a, b).sum())
+        iou = (inter / union) if union else 1.0
+        if iou > best_iou + 1e-9 or (abs(iou - best_iou) <= 1e-9 and abs(lag) < abs(best_lag)):
+            best_iou = iou
+            best_lag = lag
+            best_missing = int(np.logical_and(b, ~a).sum())
+            best_extra = int(np.logical_and(a, ~b).sum())
+
+    orig_audible_s = int(o_act.sum()) / sample_fps
+    port_audible_s = int(p_trim.sum()) / sample_fps
+    orig_has_audio = orig_audible_s >= 0.5
+    port_has_audio = port_audible_s >= 0.5
+    if not orig_has_audio and not port_has_audio:
+        status = "both-silent"
+    elif orig_has_audio and not port_has_audio:
+        status = "silent-mismatch"
+    elif not orig_has_audio and port_has_audio:
+        status = "original-silent" if orig_rms < 1e-4 else "extra-port-audio"
+    elif best_iou < 0.4:
+        status = "activity-diverged"
+    else:
+        status = "activity-matched"
+    return {
+        "status": status,
+        "source": "probe-channel-activity",
+        "shared_duration_s": round(n_bins / sample_fps, 3),
+        "original_rms": round(orig_rms, 6),
+        "original_audible_s": round(orig_audible_s, 3),
+        "port_audible_s": round(port_audible_s, 3),
+        "missing_in_port_s": round(best_missing / sample_fps, 3),
+        "extra_in_port_s": round(best_extra / sample_fps, 3),
+        "activity_iou": round(max(0.0, best_iou), 4),
+        "best_lag_s": round(best_lag / sample_fps, 3),
+        "sounds_started": sounds_started,
+    }
+
+
 def compare_audio(
     original_wav: Path,
     port_audio: Path | None,
@@ -660,13 +845,30 @@ def compare_audio(
     port_rate: int = 44100,
     port_channels: int = 2,
     audible_threshold: float = 0.005,
+    port_samples: list[dict] | None = None,
+    sample_fps: float | None = None,
 ) -> dict:
-    """Compare original lossless WAV audio against port PCM/WAV audio."""
+    """Compare original WAV audio against port PCM/WAV audio or probe channel activity."""
     if not original_wav.is_file():
         return {"status": "missing-original-audio"}
     orig, orig_rate = load_audio_mono(original_wav)
     orig_rms = float(np.sqrt(np.mean(orig.astype(np.float64) ** 2))) if len(orig) else 0.0
     if port_audio is None or not port_audio.is_file():
+        if (
+            port_samples
+            and sample_fps
+            and sample_fps > 0
+            and any("audio_active" in s for s in port_samples)
+        ):
+            return _compare_audio_probe_activity(
+                orig,
+                orig_rate,
+                orig_rms,
+                port_samples,
+                sample_fps,
+                offset_s=offset_s,
+                audible_threshold=audible_threshold,
+            )
         return {
             "status": "unobserved",
             "original_duration_s": round(len(orig) / max(orig_rate, 1), 3),
@@ -738,6 +940,7 @@ def compare_audio(
 
     return {
         "status": status,
+        "source": "pcm-wav",
         "shared_duration_s": round(shared_s, 3),
         "original_rms": round(orig_rms, 6),
         "port_rms": round(port_rms, 6),
@@ -748,39 +951,98 @@ def compare_audio(
     }
 
 
-def compare_saves(reference_saves: dict[str, str], port_saves: dict[str, str] | None) -> dict:
+def _norm_save_path(name: str) -> str:
+    return name.replace("\\", "/").lstrip("./").lower()
+
+
+def _is_associated_save(name: str) -> bool:
+    return _norm_save_path(name).startswith("__associated__/")
+
+
+def compare_saves(
+    reference_saves: dict[str, str],
+    port_saves: dict[str, str] | None,
+    *,
+    initial_reference_saves: dict[str, str] | None = None,
+) -> dict:
     """Compare final save-file SHA-256 digests between original and port."""
+    filtered_ref = {k: v for k, v in reference_saves.items() if not _is_associated_save(k)}
     if port_saves is None:
         return {
             "status": "unobserved",
-            "reference_files": sorted(reference_saves),
+            "reference_files": sorted(filtered_ref),
         }
-    ref_norm = {k.lower(): (k, v) for k, v in reference_saves.items()}
-    port_norm = {k.lower(): (k, v) for k, v in port_saves.items()}
-    matched, differs, missing_in_port, extra_in_port = [], [], [], []
-    for key in sorted(set(ref_norm) | set(port_norm)):
-        if key in ref_norm and key in port_norm:
-            if ref_norm[key][1] == port_norm[key][1]:
-                matched.append(ref_norm[key][0])
-            else:
-                differs.append(
-                    {
-                        "file": ref_norm[key][0],
-                        "original_sha256": ref_norm[key][1],
-                        "port_sha256": port_norm[key][1],
-                    }
-                )
-        elif key in ref_norm:
-            missing_in_port.append(ref_norm[key][0])
+    ref_norm = {_norm_save_path(k): (k, v) for k, v in filtered_ref.items()}
+    port_norm = {_norm_save_path(k): (k, v) for k, v in port_saves.items()}
+    init_norm = (
+        {
+            _norm_save_path(k): v
+            for k, v in initial_reference_saves.items()
+            if not _is_associated_save(k)
+        }
+        if initial_reference_saves
+        else {}
+    )
+
+    pairs: list[tuple[str, str]] = []
+    unmatched_ref = set(ref_norm)
+    unmatched_port = set(port_norm)
+    for key in sorted(unmatched_ref & unmatched_port):
+        pairs.append((key, key))
+        unmatched_ref.remove(key)
+        unmatched_port.remove(key)
+
+    # Match folder-qualified Windows paths (e.g. "SCORE/pfScore.dat") against bare
+    # port save names ("pfscore.dat") whenever the basename is unique on both sides.
+    ref_by_base: dict[str, list[str]] = {}
+    for rk in sorted(unmatched_ref):
+        ref_by_base.setdefault(Path(rk).name, []).append(rk)
+    port_by_base: dict[str, list[str]] = {}
+    for pk in sorted(unmatched_port):
+        port_by_base.setdefault(Path(pk).name, []).append(pk)
+    for base in sorted(set(ref_by_base) & set(port_by_base)):
+        if len(ref_by_base[base]) == 1 and len(port_by_base[base]) == 1:
+            rk, pk = ref_by_base[base][0], port_by_base[base][0]
+            pairs.append((rk, pk))
+            unmatched_ref.remove(rk)
+            unmatched_port.remove(pk)
+
+    matched, differs, missing_in_port, extra_in_port, unchanged_reference = [], [], [], [], []
+    for rk, pk in sorted(pairs):
+        r_name, r_hash = ref_norm[rk]
+        _p_name, p_hash = port_norm[pk]
+        if r_hash == p_hash:
+            matched.append(r_name)
         else:
-            extra_in_port.append(port_norm[key][0])
-    status = "matched" if not (differs or missing_in_port or extra_in_port) else "diverged"
+            differs.append(
+                {
+                    "file": r_name,
+                    "original_sha256": r_hash,
+                    "port_sha256": p_hash,
+                }
+            )
+    for rk in sorted(unmatched_ref):
+        r_name, r_hash = ref_norm[rk]
+        if init_norm.get(rk) == r_hash:
+            unchanged_reference.append(r_name)
+        else:
+            missing_in_port.append(r_name)
+    for pk in sorted(unmatched_port):
+        extra_in_port.append(port_norm[pk][0])
+
+    if differs or missing_in_port or extra_in_port:
+        status = "diverged"
+    elif matched:
+        status = "matched"
+    else:
+        status = "no-saves"
     return {
         "status": status,
         "matched": matched,
         "differs": differs,
         "missing_in_port": missing_in_port,
         "extra_in_port": extra_in_port,
+        "unchanged_reference": unchanged_reference,
     }
 
 
@@ -1019,14 +1281,43 @@ def compare(
         movie["counts"] += blocks
         movie["samples"].append((i, lo + best, int(blocks.sum())))
 
+    if port_saves is None and samples and "save_hashes" in samples[-1]:
+        port_saves = samples[-1]["save_hashes"]
     audio_report = compare_audio(
         capture / "original.wav",
         port_audio,
         offset_s=offset / fps,
         port_rate=audio_rate,
         port_channels=audio_channels,
+        port_samples=samples,
+        sample_fps=fps,
     )
-    save_report = compare_saves(capture_meta.get("final_save_hashes", {}), port_saves)
+    final_ref_saves = capture_meta.get("final_save_hashes")
+    init_ref_saves = capture_meta.get("initial_save_hashes")
+    legacy_wine_no_saves = (
+        not native_windows
+        and not capture_meta.get("save_snapshot_version")
+        and not final_ref_saves
+        and not init_ref_saves
+        and bool(port_saves)
+        and any(not name.lower().endswith(".txt") for name in (port_saves or ()))
+    )
+    if not isinstance(final_ref_saves, dict) or legacy_wine_no_saves:
+        save_report = {
+            "status": "unobserved",
+            "port_files": sorted(port_saves or ()),
+            "note": (
+                "legacy Wine capture only snapshotted DATA/*.TXT; re-capture to compare saves"
+                if legacy_wine_no_saves
+                else "reference capture did not record final_save_hashes"
+            ),
+        }
+    else:
+        save_report = compare_saves(
+            final_ref_saves,
+            port_saves,
+            initial_reference_saves=init_ref_saves if isinstance(init_ref_saves, dict) else None,
+        )
 
     report = {
         "schema_version": 2,

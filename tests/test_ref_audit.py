@@ -165,11 +165,31 @@ def test_render_audit_html_writes_summary_and_details(tmp_path: Path):
         "captures_compared": 1,
         "unique_movies": ["HOF.DXR"],
         "counts": {"warn": 1},
+        "audio_counts": {"activity-matched": 1},
+        "save_counts": {"matched": 1},
+        "captures": [
+            {
+                "capture_id": "cap-1",
+                "environment": "wine",
+                "audio": {
+                    "status": "activity-matched",
+                    "source": "probe-channel-activity",
+                    "original_audible_s": 12.0,
+                    "port_audible_s": 11.5,
+                    "activity_iou": 0.91,
+                    "sounds_started": 5,
+                },
+                "saves": {"status": "matched", "matched": ["SCORE/pfScore.dat"]},
+            }
+        ],
         "worst_by_movie": [entry],
         "ranked_movies": [entry],
     }
     out = ref_audit.render_audit_html(report, tmp_path)
     text = out.read_text(encoding="utf-8")
+    assert "Capture Audio &amp; Save Parity" in text
+    assert "activity-matched" in text
+    assert "SCORE/pfScore.dat" in text
     assert "Per-Movie Summary" in text
     assert "All Capture Segments" in text
     assert "cap-1/HOF.DXR-burst.png" in text
@@ -190,6 +210,10 @@ def test_port_frames_forwards_printable_keys_to_editable_sprite(monkeypatch, tmp
                 "frame": 1,
                 "tick": 0,
                 "stage": [4, 4],
+                "sounds": 2,
+                "channel_busy": [True, False],
+                "channel_volumes": [255, 255],
+                "saves": {"pfscore.dat": "ANNA\r\n"},
                 "sprites": [
                     {
                         "id": 7,
@@ -228,10 +252,13 @@ def test_port_frames_forwards_printable_keys_to_editable_sprite(monkeypatch, tmp
         "key 51 8 0",
         "step 30 0 0 0",
     ]
-    frames, _samples = compare.port_frames(
+    frames, samples = compare.port_frames(
         game, commands, duration_ms=500, fps=2.0, scratch=tmp_path, timeout=30.0
     )
     assert frames.shape == (1, 4, 4, 3)
+    assert samples[0]["audio_active"] is True
+    assert samples[0]["sounds_started"] == 2
+    assert "pfscore.dat" in samples[-1]["save_hashes"]
     assert sent[sent.index("key 0 65 1") + 1] == "text 7 A"
     assert sent[sent.index("key 45 78 1") + 1] == "text 7 AN"
     assert sent[sent.index("key 51 8 1") + 1] == "text 7 A"

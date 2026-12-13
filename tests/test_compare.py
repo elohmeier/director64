@@ -243,3 +243,117 @@ def test_journey_replay_truncates_multi_launch_reboot_cleanly():
     replay, cmds = journey_replay("multi-launch", record)
     assert [c for c in cmds if c.startswith("reboot")] == []
     assert [a["id"] for a in replay["actions"] if a["type"] == "checkpoint"] == ["first"]
+
+
+def test_compare_audio_probe_activity_modes(tmp_path):
+    import wave
+
+    from director64.validate.compare import compare_audio
+
+    rate = 16000
+    t = np.arange(rate * 4, dtype=np.float32) / rate
+    # Active for 0..2s, silent for 2..4s.
+    tone = 0.25 * np.sin(2 * np.pi * 440 * t) * (t < 2.0).astype(np.float32)
+    silence = np.zeros_like(t)
+
+    def write_wav(path, mono):
+        pcm = np.clip(mono * 32767.0, -32768, 32767).astype("<i2")
+        stereo = np.stack([pcm, pcm], axis=1).reshape(-1)
+        with wave.open(str(path), "wb") as handle:
+            handle.setnchannels(2)
+            handle.setsampwidth(2)
+            handle.setframerate(rate)
+            handle.writeframes(stereo.tobytes())
+
+    orig_tone = tmp_path / "tone.wav"
+    orig_silent = tmp_path / "silent.wav"
+    write_wav(orig_tone, tone)
+    write_wav(orig_silent, silence)
+
+    # 2 fps -> 8 samples over 4 seconds: first 4 active, last 4 silent.
+    matched_samples = [
+        {"audio_active": i < 4, "sounds_started": 1 if i >= 0 else 0} for i in range(8)
+    ]
+    matched = compare_audio(
+        orig_tone, None, port_samples=matched_samples, sample_fps=2.0
+    )
+    assert matched["status"] == "activity-matched"
+    assert matched["source"] == "probe-channel-activity"
+    assert matched["activity_iou"] >= 0.9
+
+    # Delayed by 0.5s (1 sample) still aligns via lag search.
+    lagged_samples = [{"audio_active": 1 <= i < 5, "sounds_started": 2} for i in range(8)]
+    lagged = compare_audio(orig_tone, None, port_samples=lagged_samples, sample_fps=2.0)
+    assert lagged["status"] == "activity-matched"
+    assert lagged["activity_iou"] >= 0.9
+
+    # Port silent while original has tone -> silent-mismatch.
+    silent_samples = [{"audio_active": False, "sounds_started": 0} for _ in range(8)]
+    missing = compare_audio(orig_tone, None, port_samples=silent_samples, sample_fps=2.0)
+    assert missing["status"] == "silent-mismatch"
+
+    # Both silent -> both-silent.
+    both_quiet = compare_audio(orig_silent, None, port_samples=silent_samples, sample_fps=2.0)
+    assert both_quiet["status"] == "both-silent"
+
+    # Original WAV silent (e.g. muted Wine capture) while port plays audio -> original-silent.
+    orig_muted = compare_audio(orig_silent, None, port_samples=matched_samples, sample_fps=2.0)
+    assert orig_muted["status"] == "original-silent"
+
+    # Disjoint activity (original 0..2s, port 2..4s) -> activity-diverged.
+    disjoint_samples = [{"audio_active": i >= 6, "sounds_started": 1} for i in range(8)]
+    diverged = compare_audio(orig_tone, None, port_samples=disjoint_samples, sample_fps=2.0)
+    assert diverged["status"] == "activity-diverged"
+
+
+def test_compare_saves_normalizes_paths_associated_and_untouched():
+    from director64.validate.compare import _decode_probe_save_bytes, compare_saves
+
+    # Folder-qualified Windows save matches bare port save name; __associated__ ignored.
+    res = compare_saves(
+        {
+            "SCORE/pfScore.dat": "abc123",
+            "__associated__/SCORE/PFSCORE.DAT": "resfork",
+            "SPIEL/SCORE/generalSettings.dat": "init00",
+        },
+        {"pfscore.dat": "abc123"},
+        initial_reference_saves={
+            "SCORE/PFSCORE.DAT": "empty0",
+            "__associated__/SCORE/PFSCORE.DAT": "resfork",
+            "SPIEL/SCORE/generalSettings.dat": "init00",
+        },
+    )
+    assert res["status"] == "matched"
+    assert res["matched"] == ["SCORE/pfScore.dat"]
+    assert res["missing_in_port"] == []
+    assert res["extra_in_port"] == []
+    assert res["unchanged_reference"] == ["SPIEL/SCORE/generalSettings.dat"]
+
+    # When neither side wrote any save (only untouched CD placeholder existed), report no-saves.
+    empty = compare_saves(
+        {"SCORE/PFSCORE.DAT": "e3b0"},
+        {},
+        initial_reference_saves={"SCORE/PFSCORE.DAT": "e3b0"},
+    )
+    assert empty["status"] == "no-saves"
+    assert empty["unchanged_reference"] == ["SCORE/PFSCORE.DAT"]
+
+    # Reverse of d64_json_quote preserves ASCII, NUL, cp1252 high bytes, and Latin-1 umlauts.
+    decoded = _decode_probe_save_bytes("A\x00\u20ac\x81ä\xff")
+    assert decoded == b"A\x00\x80\x81\xe4\xff"
+
+
+def test_wine_snapshot_saves_matches_globs_digits_and_aliases(tmp_path):
+    from director64.validate.reference_runner import snapshot_saves
+
+    (tmp_path / "SCORE").mkdir()
+    (tmp_path / "SCORE" / "pfScore.dat").write_bytes(b"score")
+    (tmp_path / "SCORE" / "001.sav").write_bytes(b"slot1")
+    (tmp_path / "SCORE" / "abc.sav").write_bytes(b"not-digits")
+    (tmp_path / "USER.USR").write_bytes(b"usr")
+    (tmp_path / "data.cst").write_bytes(b"cst")
+    (tmp_path / "__associated__" / "SCORE").mkdir(parents=True)
+    (tmp_path / "__associated__" / "SCORE" / "pfScore.dat").write_bytes(b"resfork")
+
+    found = snapshot_saves(tmp_path, ["pfscore.dat", "###.sav", "*.usr", "data.cxt|data.cst"])
+    assert set(found) == {"SCORE/pfScore.dat", "SCORE/001.sav", "USER.USR", "data.cst"}

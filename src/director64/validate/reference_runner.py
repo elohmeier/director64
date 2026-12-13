@@ -8,6 +8,7 @@ platform equivalence, injects random choices, or awards scene coverage.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import hashlib
 import json
 import os
@@ -278,6 +279,7 @@ def capture(args: argparse.Namespace) -> int:
             inventory = inventory_report(handle)
     layout = layout_for(game_spec, source, iso=iso, windows_version=args.windows_version,
                         inventory=inventory, unmodified=args.unmodified)
+    layout["saves"] = list(game_spec.data.get("port", {}).get("saves", []))
     experiment_source = None
     if args.experiment:
         if not IDENTIFIER.fullmatch(args.experiment):
@@ -650,6 +652,40 @@ def stop(process: subprocess.Popen, graceful: bool = False) -> None:
         process.wait(timeout=5)
 
 
+def _matches_save_pattern(rel: str, name: str, pattern: str) -> bool:
+    """Match a game.toml save spec (supports pipe aliases, `*` globs, and `#` digits)."""
+    low_rel = rel.casefold()
+    low_name = name.casefold()
+    for alt in pattern.split("|"):
+        spec = alt.strip().replace("\\", "/").lstrip("./").casefold()
+        if not spec:
+            continue
+        glob = "".join("[0-9]" if ch == "#" else ch for ch in spec)
+        target = low_rel if "/" in glob else low_name
+        if fnmatch.fnmatchcase(target, glob):
+            return True
+    return False
+
+
+def snapshot_saves(root: Path, declared_saves: list[str]) -> dict[str, str]:
+    """Hash declared save files plus DATA/*.TXT under the private Wine install."""
+    if not root.is_dir():
+        return {}
+    hashes: dict[str, str] = {}
+    for path in sorted(root.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(root).as_posix()
+        if rel.casefold().startswith("__associated__/"):
+            continue
+        if (
+            any(_matches_save_pattern(rel, path.name, pat) for pat in declared_saves)
+            or (path.parent.name.upper() == "DATA" and path.suffix.upper() == ".TXT")
+        ):
+            hashes[rel] = digest(path)
+    return hashes
+
+
 def container_capture(args: argparse.Namespace) -> int:
     session = Path("/session")
     layout = json.loads((session / "layout.json").read_text())
@@ -738,9 +774,9 @@ def container_capture(args: argparse.Namespace) -> int:
                           f"wineserver {waited.returncode}\n{completed.stdout}{completed.stderr}\n")
             result.setdefault("prerequisites", []).append(
                 {**item, "exit_code": completed.returncode})
-        result["initial_save_hashes"] = {
-            path.name: digest(path) for path in sorted((game / "DATA").glob("*.TXT"))
-        }
+        declared_saves = list(layout.get("saves", []))
+        result["save_snapshot_version"] = 2
+        result["initial_save_hashes"] = snapshot_saves(installed, declared_saves)
         if layout.get("optical_drive"):
             optical = layout["optical_drive"]
             map_optical_drive(session / "wine/dosdevices", optical)
@@ -960,10 +996,8 @@ def container_capture(args: argparse.Namespace) -> int:
             log.close()
         result["checkpoints"] = checkpoints
         result["actions"] = performed
-        data = session / "wine" / "drive_c" / "Original" / "DATA"
-        result["final_save_hashes"] = {
-            path.name: digest(path) for path in sorted(data.glob("*.TXT"))
-        }
+        installed = session / "wine" / "drive_c" / "Original"
+        result["final_save_hashes"] = snapshot_saves(installed, list(layout.get("saves", [])))
         result["logs"] = {
             path.name: digest(path)
             for path in session.glob("*.log")
