@@ -1,5 +1,12 @@
+pub mod core;
+pub mod d10;
 pub mod d5;
 pub mod d6;
+pub mod film_children;
+pub mod imaging;
+pub mod linked_windows;
 pub mod media;
+pub mod properties;
 pub mod shape;
+pub mod text_fields;
 pub mod user_files;
