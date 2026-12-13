@@ -734,7 +734,8 @@ typedef struct dg_runtime {
   // The name `the movieName` answers when the platform entered the movie
   // by an authored long name its 8.3 file truncates ("Baumhoehle.dxr").
   char movie_alias[40];
-  char mouse_down_script[80], key_down_script[64];
+  char mouse_down_script[80], key_down_script[64], key_up_script[64];
+  uint32_t clipboard_member;
   bool mouse_down_dispatch;
   unsigned next_movie_frame;
   dg_file_t files[4];

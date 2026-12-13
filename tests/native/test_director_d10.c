@@ -430,6 +430,80 @@ int main(void) {
  stream_busy_flag=false;
  call("play",1,(lv_t[]){ch8});
  assert(!r.failed && played_stream_count==1 && played_stream_channel==7 && !strcmp(played_stream,"sfx/music1"));
+ // sound(n).member & sound(n).playNext() advance queued sounds and stop when empty.
+ call("queue",2,(lv_t[]){ch8,music});
+ call("playnext",1,(lv_t[]){ch8});
+ assert(!r.failed && played_stream_count==2);
+ lv_t snd_mem=lv_get(&r,NULL,"member",ch8);
+ assert(!r.failed && lv_type(snd_mem)==LV_MEMBER && (uint32_t)lv_id(snd_mem)==0x22000eu);
+ call("playnext",1,(lv_t[]){ch8});
+ assert(!r.failed && lv_type(lv_get(&r,NULL,"member",ch8))==LV_VOID);
+ // System properties, stage proplist fields, window.close/modal, timeout.forget(arg),
+ // 3D vector/distanceTo, FileIO readToken, and Buddy API helpers.
+ {
+  lv_t ll = lv_get(&r, NULL, "labellist", (lv_t){0});
+  assert(!r.failed && lv_type(ll) == LV_STRING);
+  assert(lv_type(lv_get(&r, NULL, "framescript", (lv_t){0})) == LV_NUMBER);
+  assert(lv_type(lv_get(&r, NULL, "framepalette", (lv_t){0})) == LV_NUMBER);
+  assert(lv_numeric(lv_get(&r, NULL, "pausestate", (lv_t){0})) == 0);
+  assert(lv_numeric(lv_get(&r, NULL, "colorqd", (lv_t){0})) == 1);
+  assert(lv_numeric(lv_get(&r, NULL, "centerstage", (lv_t){0})) == 1);
+  lv_set(&r, NULL, "centerstage", (lv_t){0}, lv_num(1));
+  lv_set(&r, NULL, "idlereadchunksize", (lv_t){0}, lv_num(65536));
+  lv_set(&r, NULL, "keyupscript", (lv_t){0}, lv_text(&r, "onKeyUp", false));
+  assert(!strcmp(lv_cstr(&r, lv_get(&r, NULL, "keyupscript", (lv_t){0})), "onKeyUp"));
+  lv_t env = lv_get(&r, NULL, "environment", (lv_t){0});
+  assert(lv_type(env) == LV_PROPLIST &&
+         !strcmp(lv_cstr(&r, lv_get(&r, NULL, "runmode", env)), "Projector"));
+  assert(strlen(lv_cstr(&r, lv_get(&r, NULL, "abbrdate", (lv_t){0}))) > 0);
+  lv_t stage = lv_get(&r, NULL, "stage", (lv_t){0});
+  assert(lv_type(lv_get(&r, NULL, "drawrect", stage)) == LV_LIST);
+  assert(lv_type(lv_get(&r, NULL, "bgcolor", stage)) == LV_COLOR);
+  assert(lv_type(lv_get(&r, NULL, "picture", stage)) == LV_IMAGE);
+  // timeout.forget(extra_arg) accepts extra arguments without error.
+  lv_t to = call("timeout", 1, (lv_t[]){lv_text(&r, "picken", false)});
+  call("new", 3, (lv_t[]){to, lv_num(500), lv_symbol(&r, "tick")});
+  call("forget", 2, (lv_t[]){to, lv_num(2000)});
+  assert(!r.failed && lv_count(&r, lv_get(&r, NULL, "timeoutlist", (lv_t){0})) == 0);
+  // window.modal & window.close().
+  lv_t w = lv_make(LV_WINDOW, 1);
+  lv_set(&r, NULL, "modal", w, lv_num(1));
+  assert(!r.failed && lv_type(lv_get(&r, NULL, "sourcerect", w)) == LV_LIST);
+  call("close", 1, (lv_t[]){w});
+  assert(!r.failed && !d.window_open && !d.window_visible);
+  // 3D vector(x, y, z) & v1.distanceTo(v2).
+  lv_t v1 = call("vector", 3, (lv_t[]){lv_num(0), lv_num(0), lv_num(0)});
+  lv_t v2 = call("vector", 3, (lv_t[]){lv_num(3), lv_num(4), lv_num(0)});
+  lv_t dist = call("distanceto", 2, (lv_t[]){v1, v2});
+  assert(!r.failed && lv_number(&r, dist) > 4.999 && lv_number(&r, dist) < 5.001);
+  // member.linePosToLocV(line) and member fillMode/defaultRect.
+  lv_t tmem = lv_make(LV_MEMBER, 0x220001);
+  lv_t lv_y = call("linepostolocv", 2, (lv_t[]){tmem, lv_num(1)});
+  assert(!r.failed && lv_integer(&r, lv_y) == 0);
+  assert(lv_type(lv_get(&r, NULL, "fillmode", tmem)) == LV_SYMBOL);
+  assert(lv_type(lv_get(&r, NULL, "defaultrect", tmem)) == LV_LIST);
+  // Buddy API additions: baReadFile, baRenameFile, baSystemTime, baFolderExist,
+  // baFilePermissions, baCopyFileProgress, baFileAge, copyFile.
+  call("bawritefile", 2, (lv_t[]){lv_text(&r, "C:\\Lernwort.txt", false), lv_text(&r, "TR:O12:#:", false)});
+  lv_t rd = call("bareadfile", 1, (lv_t[]){lv_text(&r, "C:\\Lernwort.txt", false)});
+  assert(!r.failed && !strcmp(lv_cstr(&r, rd), "TR:O12:#:"));
+  call("barenamefile", 2, (lv_t[]){lv_text(&r, "C:\\Lernwort.txt", false), lv_text(&r, "C:\\start.ini", false)});
+  lv_t rd2 = call("bareadfile", 1, (lv_t[]){lv_text(&r, "C:\\start.ini", false)});
+  assert(!r.failed && !strcmp(lv_cstr(&r, rd2), "TR:O12:#:"));
+  // FileIO readToken(file, EMPTY, ":") includes break char when skip is empty.
+  lv_t fio = call("new", 1, (lv_t[]){call("xtra", 1, (lv_t[]){lv_text(&r, "fileio", false)})});
+  call("openfile", 3, (lv_t[]){fio, lv_text(&r, "C:\\start.ini", false), lv_num(1)});
+  lv_t tok1 = call("readtoken", 3, (lv_t[]){fio, lv_text(&r, "", false), lv_text(&r, ":", false)});
+  lv_t tok2 = call("readtoken", 3, (lv_t[]){fio, lv_text(&r, "", false), lv_text(&r, ":", false)});
+  assert(!r.failed && !strcmp(lv_cstr(&r, tok1), "TR:") && !strcmp(lv_cstr(&r, tok2), "O12:"));
+  call("closefile", 1, (lv_t[]){fio});
+  lv_t st = call("basystemtime", 1, (lv_t[]){lv_text(&r, "%0H:%0M:%0S", false)});
+  assert(!r.failed && strlen(lv_cstr(&r, st)) == 8);
+  assert(lv_numeric(call("bafolderexist", 1, (lv_t[]){lv_text(&r, "C:\\", false)})) == 1);
+  assert(lv_numeric(call("bafileage", 1, (lv_t[]){lv_text(&r, "C:\\start.ini", false)})) == 0);
+  assert(lv_numeric(call("copyfile", 2, (lv_t[]){lv_text(&r, "C:\\start.ini", false), lv_text(&r, "C:\\Lernwort.txt", false)})) == 1);
+  assert(!r.failed);
+ }
  // Emergency in-place collection: when one step outgrows the free
  // remainder, garbage from earlier steps frees without moving anything —
  // rooted values keep their content AND their raw heap addresses, and

@@ -453,51 +453,60 @@ static bool imaging_vector_set(dg_runtime_t *d, uint32_t member, lv_t value) {
   if (!m || m->source_xtra != 2) { lv_fail(d->values, "vertexList requires a vector shape member"); return true; }
   const dg_vector_shape_t *v = m->vector_shape;
   if (!v) { lv_fail(d->values, "vector vertexList edit requires retained polygon metadata"); return true; }
-  unsigned count = lv_count(d->values, value);
-  if (lv_type(value) != LV_LIST || count < 2 || count > 1024) {
+  unsigned raw_count = lv_count(d->values, value);
+  if (lv_type(value) != LV_LIST || raw_count < 1 || raw_count > 1024) {
     lv_fail(d->values, "invalid vector vertexList"); return true;
   }
-  double *points = malloc((size_t)count * 2 * sizeof(*points));
-  double *handles = calloc((size_t)count * 4, sizeof(*handles));
-  uint8_t *hflags = calloc((size_t)count, sizeof(*hflags));
+  double *points = malloc((size_t)raw_count * 2 * sizeof(*points));
+  double *handles = calloc((size_t)raw_count * 4, sizeof(*handles));
+  uint8_t *hflags = calloc((size_t)raw_count, sizeof(*hflags));
   if (!points || !handles || !hflags) {
     free(points); free(handles); free(hflags);
     lv_fail(d->values, "vector vertex allocation failed"); return true;
   }
   bool any_handles = false;
-  for (unsigned i = 0; i < count; i++) {
+  unsigned count = 0;
+  for (unsigned i = 0; i < raw_count; i++) {
     lv_t vertex = lv_at(d->values, value, i+1);
+    if (lv_type(vertex) == LV_LIST && lv_count(d->values, vertex) == 1 &&
+        dg_eq(lv_cstr(d->values, lv_at(d->values, vertex, 1)), "newcurve"))
+      continue;
     unsigned props = lv_type(vertex) == LV_PROPLIST ? lv_count(d->values, vertex) : 0;
     if (props < 1 || props > 3) {
       free(points); free(handles); free(hflags);
       lv_fail(d->values, "invalid vector vertex entry"); return true;
     }
     lv_t point = imaging_option(d, vertex, "vertex");
-    if (!imaging_parse_point(d, point, &points[i*2], &points[i*2+1])) {
+    if (!imaging_parse_point(d, point, &points[count*2], &points[count*2+1])) {
       free(points); free(handles); free(hflags);
       lv_fail(d->values, "invalid vector vertex coordinate"); return true;
     }
     unsigned matched = 1;
     lv_t h1 = imaging_option(d, vertex, "handle1");
     if (lv_type(h1) != LV_VOID) {
-      if (!imaging_parse_point(d, h1, &handles[i*4], &handles[i*4+1])) {
+      if (!imaging_parse_point(d, h1, &handles[count*4], &handles[count*4+1])) {
         free(points); free(handles); free(hflags);
         lv_fail(d->values, "invalid vector handle1 coordinate"); return true;
       }
-      hflags[i] |= 1; any_handles = true; matched++;
+      hflags[count] |= 1; any_handles = true; matched++;
     }
     lv_t h2 = imaging_option(d, vertex, "handle2");
     if (lv_type(h2) != LV_VOID) {
-      if (!imaging_parse_point(d, h2, &handles[i*4+2], &handles[i*4+3])) {
+      if (!imaging_parse_point(d, h2, &handles[count*4+2], &handles[count*4+3])) {
         free(points); free(handles); free(hflags);
         lv_fail(d->values, "invalid vector handle2 coordinate"); return true;
       }
-      hflags[i] |= 2; any_handles = true; matched++;
+      hflags[count] |= 2; any_handles = true; matched++;
     }
     if (matched != props) {
       free(points); free(handles); free(hflags);
       lv_fail(d->values, "unknown property in vector vertexList"); return true;
     }
+    count++;
+  }
+  if (count < 2) {
+    free(points); free(handles); free(hflags);
+    lv_fail(d->values, "invalid vector vertexList"); return true;
   }
   if (!any_handles) { free(handles); free(hflags); handles = NULL; hflags = NULL; }
   dg_image_entry_t *old=dg_imaging_member(d,member);
@@ -550,6 +559,16 @@ bool dg_imaging_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
   if(lv_type(owner)==LV_MEMBER&&imaging_vector_color_get(d,(uint32_t)lv_id(owner),ln,out))return true;
   if (lv_type(owner) == LV_MEMBER && ln == LN_VERTEXLIST)
     return imaging_vector_get(d, (uint32_t)lv_id(owner), out);
+  if (lv_type(owner) == LV_MEMBER && ln == LN_CENTERREGPOINT) {
+    uint32_t id = (uint32_t)lv_id(owner);
+    dg_image_entry_t *live = dg_imaging_member(d, id);
+    const dg_member_t *m = dg_member(d, id);
+    bool centered = live ? (live->image.reg_x == (int)live->image.width / 2 &&
+                            live->image.reg_y == (int)live->image.height / 2)
+                         : (m && m->reg_x == (int)m->width / 2 && m->reg_y == (int)m->height / 2);
+    *out = lv_num(centered);
+    return true;
+  }
   if (lv_type(owner) == LV_MEMBER && (ln == LN_IMAGE || ln == LN_PICTURE)) {
     *out = imaging_value(dg_imaging_read(d, (uint32_t)lv_id(owner))); return true;
   }
@@ -576,6 +595,17 @@ bool dg_imaging_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value) {
   if(lv_type(owner)==LV_MEMBER&&imaging_vector_color_set(d,(uint32_t)lv_id(owner),ln,value))return true;
   if (ln == LN_VERTEXLIST && lv_type(owner) == LV_MEMBER)
     return imaging_vector_set(d, (uint32_t)lv_id(owner), value);
+  if (ln == LN_CENTERREGPOINT && lv_type(owner) == LV_MEMBER) {
+    if (lv_truth(d->values, value)) {
+      dg_image_entry_t *p = dg_imaging_read(d, (uint32_t)lv_id(owner));
+      if (p) {
+        p->image.reg_x = (int)p->image.width / 2;
+        p->image.reg_y = (int)p->image.height / 2;
+        dg_imaging_changed(d, p);
+      }
+    }
+    return true;
+  }
   if (ln == LN_REGPOINT && lv_type(owner) == LV_MEMBER) {
     dg_image_entry_t *p = dg_imaging_read(d, (uint32_t)lv_id(owner));
     if (p && lv_type(value) == LV_LIST && lv_count(d->values, value) == 2) {
@@ -862,6 +892,117 @@ bool dg_imaging_call(dg_runtime_t *d, const char *name, unsigned argc,
       p->image.grayscale = lv_type(palette) == LV_SYMBOL && dg_eq(lv_cstr(r, palette), "grayscale");
     }
     *out = imaging_value(p); return true;
+  }
+  if (argc >= 3 && argc <= 5 && lv_type(a[0]) == LV_MEMBER && ln == LN_ADDVERTEX) {
+    uint32_t member = (uint32_t)lv_id(a[0]);
+    const dg_member_t *m = dg_member(d, member);
+    if (!m || m->source_xtra != 2 || !m->vector_shape) {
+      lv_fail(r, "addVertex requires a vector shape member");
+      return true;
+    }
+    const dg_vector_shape_t *v = m->vector_shape;
+    dg_image_entry_t *old = dg_imaging_member(d, member);
+    unsigned count = old && old->vertices ? old->vertex_count : v->vertex_count;
+    if (count >= 1024) {
+      lv_fail(r, "vector vertexList capacity exceeded");
+      return true;
+    }
+    double vx = 0, vy = 0, h1x = 0, h1y = 0, h2x = 0, h2y = 0;
+    if (!imaging_parse_point(d, a[2], &vx, &vy)) {
+      lv_fail(r, "invalid vector vertex coordinate");
+      return true;
+    }
+    uint8_t new_flag = 0;
+    if (argc >= 4 && lv_type(a[3]) != LV_VOID) {
+      if (!imaging_parse_point(d, a[3], &h1x, &h1y)) {
+        lv_fail(r, "invalid vector handle1 coordinate");
+        return true;
+      }
+      new_flag |= 1;
+    }
+    if (argc >= 5 && lv_type(a[4]) != LV_VOID) {
+      if (!imaging_parse_point(d, a[4], &h2x, &h2y)) {
+        lv_fail(r, "invalid vector handle2 coordinate");
+        return true;
+      }
+      new_flag |= 2;
+    }
+    long raw_idx = lv_integer(r, a[1]);
+    unsigned insert = raw_idx <= 1 ? 0u : (unsigned)(raw_idx - 1);
+    if (insert > count) insert = count;
+    const double *src_pts = old && old->vertices ? old->vertices : v->vertices;
+    const double *src_h = old && old->vertices ? old->handles : v->handles;
+    const uint8_t *src_hf = old && old->vertices ? old->handle_flags : v->handle_flags;
+    bool keep_handles = (src_h && src_hf) || new_flag != 0;
+    unsigned next_count = count + 1;
+    double *points = malloc((size_t)next_count * 2 * sizeof(*points));
+    double *handles = keep_handles ? calloc((size_t)next_count * 4, sizeof(*handles)) : NULL;
+    uint8_t *hflags = keep_handles ? calloc((size_t)next_count, sizeof(*hflags)) : NULL;
+    if (!points || (keep_handles && (!handles || !hflags))) {
+      free(points); free(handles); free(hflags);
+      lv_fail(r, "vector vertex allocation failed");
+      return true;
+    }
+    if (insert > 0 && src_pts)
+      memcpy(points, src_pts, (size_t)insert * 2 * sizeof(*points));
+    points[insert * 2] = vx;
+    points[insert * 2 + 1] = vy;
+    if (insert < count && src_pts)
+      memcpy(points + (insert + 1) * 2, src_pts + insert * 2,
+             (size_t)(count - insert) * 2 * sizeof(*points));
+    if (keep_handles) {
+      if (src_h && src_hf) {
+        if (insert > 0) {
+          memcpy(handles, src_h, (size_t)insert * 4 * sizeof(*handles));
+          memcpy(hflags, src_hf, (size_t)insert * sizeof(*hflags));
+        }
+        if (insert < count) {
+          memcpy(handles + (insert + 1) * 4, src_h + insert * 4,
+                 (size_t)(count - insert) * 4 * sizeof(*handles));
+          memcpy(hflags + insert + 1, src_hf + insert,
+                 (size_t)(count - insert) * sizeof(*hflags));
+        }
+      }
+      handles[insert * 4] = h1x;
+      handles[insert * 4 + 1] = h1y;
+      handles[insert * 4 + 2] = h2x;
+      handles[insert * 4 + 3] = h2y;
+      hflags[insert] = new_flag;
+    }
+    imaging_vector_render(d, member, points, handles, hflags, next_count,
+                          old && old->vector_colored ? old->vector_stroke : v->stroke,
+                          old && old->vector_colored ? old->vector_fill : v->fill);
+    *out = lv_num(1);
+    return true;
+  }
+  if (argc == 1 && lv_type(a[0]) == LV_MEMBER && ln == LN_COPYTOCLIPBOARD) {
+    d->clipboard_member = (uint32_t)lv_id(a[0]);
+    *out = lv_num(1);
+    return true;
+  }
+  if (argc == 1 && lv_type(a[0]) == LV_MEMBER && ln == LN_PASTECLIPBOARDINTO) {
+    if (d->clipboard_member) {
+      const dg_member_t *src_m = dg_member(d, d->clipboard_member);
+      uint32_t dst_id = (uint32_t)lv_id(a[0]);
+      if (src_m && (src_m->type == 3 || src_m->type == 7)) {
+        lv_t txt = lv_get(r, NULL, "text", lv_make(LV_MEMBER, (int32_t)d->clipboard_member));
+        lv_set(r, NULL, "text", a[0], txt);
+      } else {
+        dg_image_entry_t *src_im = dg_imaging_read(d, d->clipboard_member);
+        if (src_im) {
+          dg_image_entry_t *copy = dg_imaging_copy(
+              d, src_im, 0, 0, (int)src_im->image.width, (int)src_im->image.height);
+          if (copy) {
+            dg_image_entry_t *old = dg_imaging_member(d, dst_id);
+            if (old) old->member = 0;
+            copy->member = dst_id;
+            dg_imaging_changed(d, copy);
+          }
+        }
+      }
+    }
+    *out = lv_num(1);
+    return true;
   }
   if (argc && lv_type(a[0]) == LV_MEMBER && ln == LN_CROP && argc == 2) {
     uint32_t member = (uint32_t)lv_id(a[0]);

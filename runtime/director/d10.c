@@ -933,6 +933,7 @@ static void d85_sound_start(dg_runtime_t *d, unsigned channel, uint32_t id) {
     if (d->platform.trace) d->platform.trace(d->context, "SOUND_PLAY_EMPTY");
     return;
   }
+  d->sounds[channel] = m->id;
   d->sound_puppet[channel] = true;
   d->sound_serial[channel]++;
   play_member(d, channel, m);
@@ -1131,6 +1132,7 @@ bool d10_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
     }
     if (ln == LN_APPLICATIONNAME) { *out = lv_text(r, "Projector.exe", false); return true; }
     if ((ln == LN_DATE) || (ln == LN_SHORTDATE)) { *out = lv_text(r, "11.10.2026", false); return true; }
+    if (ln == LN_ABBRDATE) { *out = lv_text(r, "Sun, Oct 11, 2026", false); return true; }
     if (dg_p_d85(&d->profile) && ln == LN_SYSTEMDATE) { *out = d85_system_date(r); return true; }
     if (ln == LN_WINDOWLIST) {
       dg_runtime_t *root=d;
@@ -1195,10 +1197,13 @@ bool d10_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
       // The stage's image is image 0: assigned to a member, it becomes the
       // platform's snapshot of what the stage shows (d10_set).
       lv_t rect = lv_rect(r, 0, 0, 800, 600);
-      *out = lv_list(r, 6,
+      *out = lv_list(r, 12,
                      (lv_t[]){lv_text(r, "rect", true), rect,
                               lv_text(r, "sourcerect", true), rect,
-                              lv_text(r, "image", true), lv_make(LV_IMAGE, 0)},
+                              lv_text(r, "drawrect", true), rect,
+                              lv_text(r, "bgcolor", true), lv_make(LV_COLOR, (int32_t)d->stage_color),
+                              lv_text(r, "image", true), lv_make(LV_IMAGE, 0),
+                              lv_text(r, "picture", true), lv_make(LV_IMAGE, 0)},
                      true);
       return true;
     }
@@ -1375,11 +1380,25 @@ bool d10_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
     *out = lv_text(r, d->window_movie_name, false);
     return true;
   }
-  if ((ln == LN_RECT) || (ln == LN_DRAWRECT)) {
+  if ((ln == LN_RECT) || (ln == LN_DRAWRECT) || (ln == LN_SOURCERECT)) {
     *out = lv_rect(r, d->window_rect[0], d->window_rect[1], d->window_rect[2], d->window_rect[3]);
     return true;
   }
-  // Property-form window actions: window("control").forget and .open.
+  if (ln == LN_MODAL || ln == LN_TITLEVISIBLE || ln == LN_WINDOWTYPE) {
+    *out = lv_num(0);
+    return true;
+  }
+  if (ln == LN_TITLE) {
+    *out = lv_text(r, "", false);
+    return true;
+  }
+  // Property-form window actions: window("control").close, .forget, and .open.
+  if (ln == LN_CLOSE) {
+    d->window_open = d->window_visible = false;
+    d->visual_revision++;
+    *out = (lv_t){0};
+    return true;
+  }
   if (ln == LN_FORGET) {
     d->window_open=d->window_visible=false;d->window_forget=true;
     d->window_movie_name[0]=0;d->visual_revision++;
@@ -1661,7 +1680,8 @@ bool d10_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value) {
     d->visual_revision++;
     return true;
   }
-  if ((ln == LN_TITLE) || (ln == LN_TITLEVISIBLE) || (ln == LN_WINDOWTYPE))
+  if ((ln == LN_TITLE) || (ln == LN_TITLEVISIBLE) || (ln == LN_WINDOWTYPE) ||
+      (ln == LN_MODAL))
     return true;
   return false;
 }
@@ -1894,7 +1914,7 @@ bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
     *out = a[0];
     return true;
   }
-  if ((ln == LN_FORGET) && argc == 1 && lv_type(a[0]) == LV_TIMEOUT) {
+  if ((ln == LN_FORGET) && argc >= 1 && lv_type(a[0]) == LV_TIMEOUT) {
     unsigned slot = (unsigned)lv_id(a[0]) - 1;
     if (slot < DG_TIMEOUTS) {
       d->timeouts[slot].active = false;
@@ -2043,11 +2063,25 @@ bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
   // play(sound) starts that one at once and the queue follows it.
   if ((dg_p_d85(&d->profile) || dg_p_d10(&d->profile)) &&
       ((ln == LN_QUEUE) || (ln == LN_SETPLAYLIST) || (ln == LN_GETPLAYLIST) ||
-       (ln == LN_PLAY)) &&
+       (ln == LN_PLAY) || (ln == LN_PLAYNEXT)) &&
       argc >= 1 && lv_type(a[0]) == LV_SOUND) {
     unsigned ch = (unsigned)lv_id(a[0]) - 1;
     if (ch >= DG_SOUND_CHANNELS) {
       error(d, "audio channel", name);
+      return true;
+    }
+    if ((ln == LN_PLAYNEXT) && argc == 1) {
+      d->sound_paused[ch] = false;
+      if (d->sound_queue_count[ch]) {
+        d85_sound_next(d, ch);
+        d->sound_chain[ch] = true;
+      } else {
+        d->sounds[ch] = 0;
+        d->sound_puppet[ch] = false;
+        d->sound_serial[ch]++;
+        d->sound_chain[ch] = false;
+        play_member(d, ch, NULL);
+      }
       return true;
     }
     if ((ln == LN_QUEUE) && argc == 2) {
@@ -2096,6 +2130,7 @@ bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
     }
     const dg_member_t *m = dg_member(d, (uint32_t)lv_id(a[1]));
     if (m && m->type == 6) {
+      d->sounds[play_channel] = m->id;
       d->sound_puppet[play_channel] = true;
       d->sound_serial[play_channel]++;
       play_member(d, play_channel, m);
@@ -2490,7 +2525,7 @@ bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
   // back as absent.
   // baCopyFile(from, to, overwrite): a save file copies within the save
   // store; anything else (the disc's movies) answers success untouched.
-  if ((ln == LN_BACOPYFILE) && argc >= 2) {
+  if ((ln == LN_BACOPYFILE || ln == LN_BACOPYFILEPROGRESS || ln == LN_COPYFILE) && argc >= 2) {
     unsigned length = 0;
     const char *from = lv_cstr(r, a[0]);
     if (d->platform.read_file && d->platform.write_file &&
@@ -2500,7 +2535,92 @@ bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
       snprintf(target, sizeof(target), "%s", d10_path_base(lv_cstr(r, a[1])));
       d->platform.write_file(d->context, target, d10_ini_data, length);
     }
-    *out = lv_num(0);
+    *out = lv_num(ln == LN_COPYFILE ? 1 : 0);
+    return true;
+  }
+  if (ln == LN_BARENAMEFILE && argc >= 2) {
+    const char *from = d10_path_base(lv_cstr(r, a[0]));
+    char target[128];
+    snprintf(target, sizeof(target), "%s", d10_path_base(lv_cstr(r, a[1])));
+    bool ok = false;
+    if (d->platform.rename_file) {
+      ok = d->platform.rename_file(d->context, from, target);
+    } else if (d->platform.read_file && d->platform.write_file) {
+      unsigned length = 0;
+      if (d->platform.read_file(d->context, from, d10_ini_data, sizeof(d10_ini_data), &length) && length) {
+        ok = d->platform.write_file(d->context, target, d10_ini_data, length);
+        if (ok) d->platform.write_file(d->context, from, "", 0);
+      }
+    }
+    *out = lv_num(ok ? 1 : 0);
+    return true;
+  }
+  if (ln == LN_BAREADFILE && argc == 1) {
+    unsigned length = 0;
+    const char *file = d10_path_base(lv_cstr(r, a[0]));
+    if (d->platform.read_file &&
+        d->platform.read_file(d->context, file, d10_ini_data, sizeof(d10_ini_data), &length) &&
+        length <= sizeof(d10_ini_data)) {
+      *out = lv_bytes(r, d10_ini_data, length);
+    } else {
+      *out = lv_text(r, "", false);
+    }
+    return true;
+  }
+  if (ln == LN_BASYSTEMTIME && argc >= 1) {
+    unsigned seconds = d->ticks / 60u;
+    unsigned hh = 10u + (seconds / 3600u) % 12u;
+    unsigned mm = (seconds / 60u) % 60u;
+    unsigned ss = seconds % 60u;
+    const char *fmt = lv_cstr(r, a[0]);
+    char buf[64];
+    size_t pos = 0;
+    for (const char *p = fmt; *p && pos + 4 < sizeof(buf); p++) {
+      if (*p == '%' && p[1]) {
+        bool zero = (p[1] == '0');
+        char spec = zero ? p[2] : p[1];
+        if (spec == 'H' || spec == 'h') {
+          pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, zero ? "%02u" : "%u", hh);
+          p += zero ? 2 : 1;
+          continue;
+        }
+        if (spec == 'M' || spec == 'm') {
+          pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, zero ? "%02u" : "%u", mm);
+          p += zero ? 2 : 1;
+          continue;
+        }
+        if (spec == 'S' || spec == 's') {
+          pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, zero ? "%02u" : "%u", ss);
+          p += zero ? 2 : 1;
+          continue;
+        }
+      }
+      buf[pos++] = *p;
+    }
+    buf[pos] = 0;
+    *out = lv_text(r, buf, false);
+    return true;
+  }
+  if (ln == LN_BAFILEPERMISSIONS && argc >= 1) { *out = lv_text(r, "rw", false); return true; }
+  if (ln == LN_BAFILEAGE && argc >= 1) { *out = lv_num(0); return true; }
+  // 3D vector(x, y, z) and v1.distanceTo(v2) (Lernerfolg GAME002 collision math).
+  if (ln == LN_VECTOR && argc <= 3) {
+    double vx = argc >= 1 ? lv_number(r, a[0]) : 0.0;
+    double vy = argc >= 2 ? lv_number(r, a[1]) : 0.0;
+    double vz = argc >= 3 ? lv_number(r, a[2]) : 0.0;
+    *out = lv_list(r, 6,
+                   (lv_t[]){lv_symbol(r, "x"), lv_num(vx),
+                            lv_symbol(r, "y"), lv_num(vy),
+                            lv_symbol(r, "z"), lv_num(vz)},
+                   true);
+    return true;
+  }
+  if (ln == LN_DISTANCETO && argc == 2 &&
+      lv_type(a[0]) == LV_PROPLIST && lv_type(a[1]) == LV_PROPLIST) {
+    double dx = lv_number(r, lv_get(r, NULL, "x", a[0])) - lv_number(r, lv_get(r, NULL, "x", a[1]));
+    double dy = lv_number(r, lv_get(r, NULL, "y", a[0])) - lv_number(r, lv_get(r, NULL, "y", a[1]));
+    double dz = lv_number(r, lv_get(r, NULL, "z", a[0])) - lv_number(r, lv_get(r, NULL, "z", a[1]));
+    *out = lv_num(sqrt(dx * dx + dy * dy + dz * dz));
     return true;
   }
   // The stage window's handle, and blocking the mouse to it: Birthday's
@@ -2548,13 +2668,60 @@ bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
                    lv_number(r, lv_at(r, a[0], 3)) + dx, lv_number(r, lv_at(r, a[0], 4)) + dy);
     return true;
   }
-  if (dg_p_d85(&d->profile)) {
-    // sprite.pointToWord(point) / pointToChar(point): the word or character
-    // of a text sprite under a stage point, -1 where there is none (Optik's
-    // lexicons find the link word clicked this way).
-    if (((ln == LN_POINTTOWORD) || (ln == LN_POINTTOCHAR)) && argc == 2 && lv_type(a[0]) == LV_SPRITE) {
+  if (dg_p_d85(&d->profile) || dg_p_d10(&d->profile)) {
+    // sprite.pointToWord(point) / pointToChar(point) / pointToLine(point):
+    // the word, character, or line of a text sprite under a stage point (-1 if none).
+    if (((ln == LN_POINTTOWORD) || (ln == LN_POINTTOCHAR) || (ln == LN_POINTTOLINE)) &&
+        argc == 2 && lv_type(a[0]) == LV_SPRITE) {
       unsigned channel = (unsigned)lv_id(a[0]);
       int index = d85_sprite_char(d, channel, a[1]);
+      if (ln == LN_POINTTOLINE) {
+        if (!channel || channel >= DG_SPRITES || lv_type(a[1]) != LV_LIST) {
+          *out = lv_num(-1);
+          return true;
+        }
+        const dg_member_t *m = dg_member(d, d->sprites[channel].value.member);
+        if (!m || (m->type != 3 && m->type != 7)) {
+          *out = lv_num(-1);
+          return true;
+        }
+        const char *text = d85_member_text(d, m);
+        if (index < 0 && d->platform.text_char_at) {
+          int l, t, rr, b;
+          dg_sprite_bounds(d, &d->sprites[channel], &l, &t, &rr, &b);
+          int px = (int)lv_integer(r, lv_at(r, a[1], 1)) - l;
+          int py = (int)lv_integer(r, lv_at(r, a[1], 2)) - t;
+          if (px >= 0 && px < rr - l && py >= 0 && py < b - t)
+            index = d->platform.text_char_at(d->context, m->id, channel, 0, py);
+        }
+        if (index >= 0) {
+          size_t at = d85_char_byte(text, index);
+          int line_num = 1;
+          for (size_t i = 0; i < at && text[i]; i++)
+            if (text[i] == '\r') line_num++;
+          *out = lv_num(line_num);
+          return true;
+        }
+        int l, t, rr, b;
+        dg_sprite_bounds(d, &d->sprites[channel], &l, &t, &rr, &b);
+        int px = (int)lv_integer(r, lv_at(r, a[1], 1)) - l;
+        int py = (int)lv_integer(r, lv_at(r, a[1], 2)) - t;
+        if (px < 0 || px >= rr - l || py < 0 || py >= b - t) {
+          *out = lv_num(-1);
+          return true;
+        }
+        int pitch = (int)lv_integer(r, lv_get(r, NULL, "lineHeight", lv_make(LV_MEMBER, (int32_t)m->id)));
+        if (pitch <= 0) pitch = 14;
+        int scroll = 0;
+        for (unsigned i = 0; i < d->field_count; i++)
+          if (d->field_members[i] == m->id) scroll = d->field_scroll[i];
+        int total_lines = 1;
+        for (const char *p = text; *p; p++)
+          if (*p == '\r') total_lines++;
+        int line_num = (py + (scroll > 0 ? scroll : 0)) / pitch + 1;
+        *out = lv_num(line_num >= 1 && line_num <= total_lines ? line_num : -1);
+        return true;
+      }
       if (index < 0) { *out = lv_num(-1); return true; }
       if (ln == LN_POINTTOCHAR) { *out = lv_num(index + 1); return true; }
       const char *text = d85_member_text(d, dg_member(d, d->sprites[channel].value.member));
@@ -2619,6 +2786,37 @@ bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
       d->mouse_hit_valid = false;
       return true;
     }
+    // member.linePosToLocV(line): vertical pixel offset of the top of 1-based
+    // line `line` inside a text/field member (Loewenzahn 6 BAT highscore).
+    if ((ln == LN_LINEPOSTOLOCV) && argc == 2 &&
+        (lv_type(a[0]) == LV_MEMBER || lv_type(a[0]) == LV_FIELD)) {
+      long target_line = lv_integer(r, a[1]);
+      if (target_line <= 1) {
+        *out = lv_num(0);
+        return true;
+      }
+      uint32_t mid = (uint32_t)lv_id(a[0]);
+      const dg_member_t *m = dg_member(d, mid);
+      if (m && d->platform.text_position) {
+        const char *text = d85_member_text(d, m);
+        long line = 1;
+        size_t byte_pos = 0;
+        while (text[byte_pos] && line < target_line) {
+          if (text[byte_pos] == '\r') line++;
+          byte_pos++;
+        }
+        int char_pos = d85_byte_char(text, byte_pos) + 1;
+        int x = 0, y = 0;
+        if (d->platform.text_position(d->context, mid, char_pos, &x, &y)) {
+          *out = lv_num(y);
+          return true;
+        }
+      }
+      int pitch = (int)lv_integer(r, lv_get(r, NULL, "lineHeight", a[0]));
+      if (pitch <= 0) pitch = 14;
+      *out = lv_num((int32_t)((target_line - 1) * pitch));
+      return true;
+    }
     // locToCharPos(member, point): the character at a point of the member's
     // own box, 1-based (0 where there is none).
     if ((ln == LN_LOCTOCHARPOS) && argc == 2 && lv_type(a[0]) == LV_MEMBER && lv_type(a[1]) == LV_LIST) {
@@ -2680,7 +2878,7 @@ bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
                                         &length) && length);
     return true;
   }
-  if ((ln == LN_BACREATEFOLDER) || (ln == LN_BAFOLDEREXISTS) ||
+  if ((ln == LN_BACREATEFOLDER) || (ln == LN_BAFOLDEREXISTS) || (ln == LN_BAFOLDEREXIST) ||
       (ln == LN_BASETFILEPERMISSIONS) || (ln == LN_BAFLUSHINI) ||
       (ln == LN_BAADMINISTRATOR) || (ln == LN_BAPLACECURSOR) ||
       (ln == LN_BARESTRICTCURSOR) || (ln == LN_BAFREECURSOR) ||

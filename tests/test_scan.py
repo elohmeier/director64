@@ -9,9 +9,12 @@ from director64.validate.scan import (
     audit_builtin_arities,
     audit_conversion,
     audit_program_streams,
+    audit_system_properties,
+    audit_typed_members_and_methods,
     detect_film_oscillations,
     detect_pixel_flicker,
     detect_revisit_leaks,
+    detect_rewind_reversions,
     detect_sprite_dropouts,
     detect_transition_flashes,
     tile_hashes_and_luma,
@@ -529,3 +532,148 @@ def test_audit_builtin_arities_catches_invalid_and_allows_valid_or_overridden(
         ("builtin_arity", "error", "random", 3, 21),
         ("builtin_arity", "error", "getat", 3, 22),
     ]
+
+
+def test_audit_system_properties_and_typed_members(tmp_path: Path) -> None:
+    program = tmp_path / "program.json"
+    program.write_text(
+        json.dumps(
+            {
+                "handlers": [
+                    {
+                        "movie": "TEST.DXR",
+                        "member": 5,
+                        "name": "exitFrame",
+                        "body": [
+                            # Supported `the` properties and authoring-only allowlist -> clean
+                            {
+                                "line": 1,
+                                "op": "set",
+                                "target": ["variable", "a"],
+                                "value": ["the", "labelList"],
+                            },
+                            {
+                                "line": 2,
+                                "op": "set",
+                                "target": ["variable", "b"],
+                                "value": ["the", "frameScript"],
+                            },
+                            {
+                                "line": 3,
+                                "op": "set",
+                                "target": ["variable", "c"],
+                                "value": ["the", "activeCastLib"],
+                            },
+                            # Unknown `the` property -> flagged
+                            {
+                                "line": 4,
+                                "op": "set",
+                                "target": ["variable", "d"],
+                                "value": ["the", "bogusSystemProp"],
+                            },
+                            # Supported typed props & methods -> clean
+                            {
+                                "line": 5,
+                                "op": "call",
+                                "value": [
+                                    "method",
+                                    "playNext",
+                                    ["call", "sound", [["number", 1]]],
+                                    [],
+                                ],
+                            },
+                            {
+                                "line": 6,
+                                "op": "set",
+                                "target": ["variable", "e"],
+                                "value": ["get", "drawRect", ["the", "stage"]],
+                            },
+                            # Unsupported typed property, unknown method, wrong arity -> flagged
+                            {
+                                "line": 10,
+                                "op": "set",
+                                "target": ["variable", "f"],
+                                "value": ["get", "unknownProp", ["call", "sound", [["number", 1]]]],
+                            },
+                            {
+                                "line": 11,
+                                "op": "call",
+                                "value": [
+                                    "method",
+                                    "bogusMethod",
+                                    ["call", "window", [["string", "w"]]],
+                                    [],
+                                ],
+                            },
+                            {
+                                "line": 12,
+                                "op": "call",
+                                "value": [
+                                    "method",
+                                    "play",
+                                    ["call", "sound", [["number", 1]]],
+                                    [["number", 1], ["number", 2]],
+                                ],
+                            },
+                        ],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    sys_hits = audit_system_properties(program)
+    assert [(h.kind, h.details["property"], h.details["line"]) for h in sys_hits] == [
+        ("unknown_system_property", "bogussystemprop", 4)
+    ]
+
+    typed_hits = audit_typed_members_and_methods(program)
+    assert [
+        (h.kind, h.details["receiver"], h.details["target"], h.details["line"])
+        for h in typed_hits
+    ] == [
+        ("unknown_typed_member", "sound", ".unknownprop", 10),
+        ("unknown_typed_member", "window", ".bogusmethod()", 11),
+        ("unknown_typed_member", "sound", ".play(2)", 12),
+    ]
+
+
+def test_detect_rewind_reversions_catches_placeholder_collapse_and_ignores_distinct_scene() -> None:
+    before = {
+        "movie": "SCHIESSB.DXR",
+        "frame": 824,
+        "sprites": [
+            {"channel": 100, "member": 501, "name": "ziel_1", "visible": True},
+            {"channel": 101, "member": 502, "name": "ziel_2", "visible": True},
+            {"channel": 102, "member": 503, "name": "ziel_3", "visible": True},
+            {"channel": 103, "member": 504, "name": "ziel_4", "visible": True},
+        ],
+    }
+    collapsed = {
+        "movie": "SCHIESSB.DXR",
+        "frame": 176,
+        "sprites": [
+            {"channel": 100, "member": 12, "name": "dumdum", "visible": True},
+            {"channel": 101, "member": 12, "name": "dumdum", "visible": True},
+            {"channel": 102, "member": 12, "name": "dumdum", "visible": True},
+            {"channel": 103, "member": 12, "name": "dumdum", "visible": True},
+        ],
+    }
+    hits = detect_rewind_reversions([before, collapsed], "help_click")
+    assert len(hits) == 1
+    assert hits[0].kind == "rewind_placeholder_reversion"
+    assert hits[0].details["target_name"] == "dumdum"
+    assert hits[0].details["reverted_count"] == 4
+
+    # Normal scene jump to distinct members must not trigger.
+    distinct = {
+        "movie": "SCHIESSB.DXR",
+        "frame": 176,
+        "sprites": [
+            {"channel": 100, "member": 601, "name": "other_1", "visible": True},
+            {"channel": 101, "member": 602, "name": "other_2", "visible": True},
+            {"channel": 102, "member": 603, "name": "other_3", "visible": True},
+            {"channel": 103, "member": 604, "name": "other_4", "visible": True},
+        ],
+    }
+    assert detect_rewind_reversions([before, distinct], "distinct_scene") == []

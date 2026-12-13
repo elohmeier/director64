@@ -110,6 +110,18 @@ static void vector_patches(void) {
   lv_set(&values,NULL,"vertexlist",alpha_member,lv_list(&values,3,
       (lv_t[]){vertex(0,0),vertex(1,0),vertex(0,1)},false));
   assert(pixel(saved_alpha,4,4)==0);
+  // member.addVertex(index, point) inserts a vertex and re-renders; [#newCurve]
+  // markers in vertexList are accepted (Loewenzahn 7 Fotolabor lasso).
+  lv_t new_curve = lv_list(&values, 1, (lv_t[]){lv_symbol(&values, "newcurve")}, false);
+  lv_set(&values, NULL, "vertexlist", alpha_member,
+         lv_list(&values, 3, (lv_t[]){vertex(0, 0), vertex(6, 0), new_curve}, false));
+  assert(!values.failed);
+  call("addvertex", 3, (lv_t[]){alpha_member, lv_num(3), lv_point(&values, 0, 6)});
+  assert(!values.failed);
+  lv_t after_add = lv_get(&values, NULL, "vertexlist", alpha_member);
+  assert(lv_count(&values, after_add) == 3);
+  lv_t third = lv_get(&values, NULL, "vertex", lv_at(&values, after_add, 3));
+  assert(lv_integer(&values, lv_at(&values, third, 2)) == 6);
 }
 int main(void) {
   dg_init(&director, &values, (dg_platform_t){.read_image = read_image}, NULL, NULL, 0, 1);
@@ -250,6 +262,25 @@ int main(void) {
     assert(!values.failed && lv_numeric(dup_again) == 100);
     const dg_pixel_image_t *restored = dg_member_image(&director, DG_ID(1, 1, 100));
     assert(restored && restored->width == 5 && restored->height == 5);
+    // member.centerRegPoint re-centers a bitmap's registration point.
+    lv_set(&values, NULL, "regpoint", dup_mem, lv_point(&values, 0, 0));
+    assert(lv_numeric(lv_get(&values, NULL, "centerregpoint", dup_mem)) == 0);
+    lv_set(&values, NULL, "centerregpoint", dup_mem, lv_num(1));
+    assert(!values.failed && lv_numeric(lv_get(&values, NULL, "centerregpoint", dup_mem)) == 1);
+    lv_t rp = lv_get(&values, NULL, "regpoint", dup_mem);
+    assert(lv_integer(&values, lv_at(&values, rp, 1)) == 2 &&
+           lv_integer(&values, lv_at(&values, rp, 2)) == 2);
+    // copyToClipboard / pasteClipboardInto copy bitmaps and text across members.
+    lv_t text_src = lv_make(LV_MEMBER, DG_ID(1, 1, 3));
+    lv_t text_dst = lv_make(LV_MEMBER, DG_ID(1, 1, 4));
+    lv_set(&values, NULL, "text", text_src, lv_text(&values, "clipboard-copy", false));
+    call("copytoclipboard", 1, (lv_t[]){text_src});
+    call("pasteclipboardinto", 1, (lv_t[]){text_dst});
+    assert(!values.failed && !strcmp(lv_cstr(&values, lv_get(&values, NULL, "text", text_dst)), "clipboard-copy"));
+    call("copytoclipboard", 1, (lv_t[]){target});
+    call("crop", 2, (lv_t[]){dup_mem, rect(0, 0, 2, 2)});
+    call("pasteclipboardinto", 1, (lv_t[]){dup_mem});
+    assert(!values.failed && dg_member_image(&director, DG_ID(1, 1, 100))->width == 5);
   }
   vector_patches();
   dg_images_dispose(&director);

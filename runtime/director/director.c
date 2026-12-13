@@ -2621,7 +2621,7 @@ bool dg_enter(dg_runtime_t *d, const dg_movie_t *movie, unsigned frame,
   d->next_movie[0] = 0;
   d->mouse_up_script[0] = 0;
   if (extended) {
-    d->mouse_down_script[0] = d->key_down_script[0] = 0;
+    d->mouse_down_script[0] = d->key_down_script[0] = d->key_up_script[0] = 0;
     d->mouse_down_dispatch = false;
     d->text_pending = false;
     d->input_stage = d->text_sprite = 0;

@@ -538,6 +538,434 @@ def audit_builtin_arities(program_path: Path) -> list[GlitchFinding]:
     return findings
 
 
+SUPPORTED_THE_PROPERTIES: frozenset[str] = frozenset(
+    {
+        "abbrdate",
+        "actorlist",
+        "alerthook",
+        "applicationname",
+        "applicationpath",
+        "centerstage",
+        "clickloc",
+        "clickon",
+        "colordepth",
+        "colorqd",
+        "commanddown",
+        "controldown",
+        "currentspritenum",
+        "cursor",
+        "date",
+        "debugplaybackenabled",
+        "desktoprectlist",
+        "doubleclick",
+        "environment",
+        "exitlock",
+        "floatprecision",
+        "frame",
+        "framelabel",
+        "framepalette",
+        "framescript",
+        "framesound1",
+        "framesound2",
+        "frametempo",
+        "freeblock",
+        "freebytes",
+        "globals",
+        "idlehandlerperiod",
+        "idleloadmode",
+        "idleloadtag",
+        "idlereadchunksize",
+        "itemdelimiter",
+        "key",
+        "keyboardfocussprite",
+        "keycode",
+        "keydownscript",
+        "keypressed",
+        "keyupscript",
+        "labellist",
+        "lastchannel",
+        "lastevent",
+        "lastframe",
+        "longdate",
+        "longtime",
+        "machinetype",
+        "marker",
+        "markerlist",
+        "maxinteger",
+        "memorysize",
+        "milliseconds",
+        "mousecast",
+        "mousedown",
+        "mousedownscript",
+        "mouseh",
+        "mouseline",
+        "mouseloc",
+        "mousemember",
+        "mouseup",
+        "mouseupscript",
+        "mousev",
+        "movie",
+        "moviename",
+        "moviepath",
+        "movierate",
+        "numberofcastlibs",
+        "numberofxtras",
+        "optiondown",
+        "paramcount",
+        "pathname",
+        "pausestate",
+        "platform",
+        "preloadeventabort",
+        "quicktimepresent",
+        "randomseed",
+        "result",
+        "rightmousedown",
+        "rollover",
+        "runmode",
+        "scoreselection",
+        "scriptingxtralist",
+        "searchcurrentfolder",
+        "searchpath",
+        "searchpaths",
+        "selend",
+        "selstart",
+        "shiftdown",
+        "shortdate",
+        "shorttime",
+        "sounddevice",
+        "sounddevicelist",
+        "soundkeepdevice",
+        "soundlevel",
+        "stage",
+        "stagebottom",
+        "stagecolor",
+        "stageleft",
+        "stageright",
+        "stagetop",
+        "stilldown",
+        "systemdate",
+        "ticks",
+        "time",
+        "timeoutlength",
+        "timeoutlist",
+        "timeoutscript",
+        "timer",
+        "usefastquads",
+        "windowlist",
+        "xtralist",
+    }
+)
+
+# Authoring-only `the` properties present in dead IDE helper scripts in retail CDs.
+AUTHORING_ONLY_THE_PROPERTIES: frozenset[str] = frozenset({"activecastlib"})
+
+SUPPORTED_TYPED_PROPS: dict[str, frozenset[str]] = {
+    "castlib": frozenset({"filename", "name", "number", "numberofmembers", "selection"}),
+    "sound": frozenset(
+        {"currenttime", "elapsedtime", "endtime", "member", "pan", "status", "volume"}
+    ),
+    "stage": frozenset({"bgcolor", "drawrect", "image", "picture", "rect", "sourcerect"}),
+    "timeout": frozenset({"name", "period", "persistent", "target", "time"}),
+    "window": frozenset(
+        {
+            "drawrect",
+            "filename",
+            "modal",
+            "name",
+            "rect",
+            "sourcerect",
+            "title",
+            "titlevisible",
+            "visible",
+            "windowtype",
+        }
+    ),
+    "xtra": frozenset({"name"}),
+}
+
+SUPPORTED_TYPED_METHODS: dict[str, dict[str, frozenset[int]]] = {
+    "castlib": {
+        "save": frozenset({0, 1}),
+    },
+    "sound": {
+        "breakloop": frozenset({0}),
+        "fadein": frozenset({0, 1}),
+        "fadeout": frozenset({0, 1}),
+        "fadeto": frozenset({1, 2}),
+        "getplaylist": frozenset({0}),
+        "isbusy": frozenset({0}),
+        "pause": frozenset({0}),
+        "play": frozenset({0, 1}),
+        "playnext": frozenset({0}),
+        "queue": frozenset({1}),
+        "setplaylist": frozenset({1}),
+        "stop": frozenset({0}),
+    },
+    "timeout": {
+        "forget": frozenset({0, 1}),
+        "new": frozenset({2, 3}),
+    },
+    "window": {
+        "close": frozenset({0}),
+        "forget": frozenset({0}),
+        "movetofront": frozenset({0}),
+        "open": frozenset({0}),
+    },
+}
+
+
+def audit_system_properties(program_path: Path) -> list[GlitchFinding]:
+    """Statically verify every `the <prop>` access in program.json is supported."""
+    if not program_path.is_file():
+        return []
+    program = json.loads(program_path.read_text(encoding="utf-8"))
+    findings: list[GlitchFinding] = []
+    seen: set[tuple[str, int, str]] = set()
+
+    def walk(node: object, movie: str, handler_name: str, member: int, cur_line: int) -> None:
+        if isinstance(node, list):
+            if len(node) == 2 and node[0] == "the" and isinstance(node[1], str):
+                prop = node[1].lower()
+                if (
+                    prop not in SUPPORTED_THE_PROPERTIES
+                    and prop not in AUTHORING_ONLY_THE_PROPERTIES
+                ):
+                    key = (movie, cur_line, prop)
+                    if key not in seen:
+                        seen.add(key)
+                        findings.append(
+                            GlitchFinding(
+                                kind="unknown_system_property",
+                                severity="error",
+                                movie=movie,
+                                frame=0,
+                                context=f"static:{movie}:{member}:{handler_name}",
+                                summary=f"unsupported `the {prop}` at line {cur_line}",
+                                details={
+                                    "member": member,
+                                    "handler": handler_name,
+                                    "line": cur_line,
+                                    "property": prop,
+                                },
+                            )
+                        )
+            for item in node:
+                if isinstance(item, (dict, list)):
+                    walk(item, movie, handler_name, member, cur_line)
+            return
+        if isinstance(node, dict):
+            ln = int(node.get("line", cur_line)) if isinstance(node.get("line"), int) else cur_line
+            for v in node.values():
+                if isinstance(v, (dict, list)):
+                    walk(v, movie, handler_name, member, ln)
+
+    for handler in program.get("handlers", ()):
+        walk(
+            handler.get("body"),
+            str(handler.get("movie", "")),
+            str(handler.get("name", "")),
+            int(handler.get("member", 0)),
+            0,
+        )
+    return findings
+
+
+def _typed_receiver(expr: object) -> str | None:
+    if not isinstance(expr, list) or not expr:
+        return None
+    if expr[0] == "call" and len(expr) >= 2 and isinstance(expr[1], str):
+        name = expr[1].lower()
+        if name in SUPPORTED_TYPED_PROPS:
+            return name
+    if (
+        expr[0] == "the"
+        and len(expr) == 2
+        and isinstance(expr[1], str)
+        and expr[1].lower() == "stage"
+    ):
+        return "stage"
+    return None
+
+
+def audit_typed_members_and_methods(program_path: Path) -> list[GlitchFinding]:
+    """Statically verify typed property accesses and method calls/arities in program.json."""
+    if not program_path.is_file():
+        return []
+    program = json.loads(program_path.read_text(encoding="utf-8"))
+    findings: list[GlitchFinding] = []
+    seen: set[tuple[str, int, str, str]] = set()
+
+    def record(
+        movie: str,
+        member: int,
+        handler_name: str,
+        line: int,
+        receiver: str,
+        label: str,
+        summary: str,
+    ) -> None:
+        key = (movie, line, receiver, label)
+        if key in seen:
+            return
+        seen.add(key)
+        findings.append(
+            GlitchFinding(
+                kind="unknown_typed_member",
+                severity="error",
+                movie=movie,
+                frame=0,
+                context=f"static:{movie}:{member}:{handler_name}",
+                summary=summary,
+                details={
+                    "member": member,
+                    "handler": handler_name,
+                    "line": line,
+                    "receiver": receiver,
+                    "target": label,
+                },
+            )
+        )
+
+    def walk(node: object, movie: str, handler_name: str, member: int, cur_line: int) -> None:
+        if isinstance(node, list):
+            if len(node) == 3 and node[0] == "get" and isinstance(node[1], str):
+                recv = _typed_receiver(node[2])
+                if recv is not None:
+                    prop = node[1].lower()
+                    if prop not in SUPPORTED_TYPED_PROPS[recv]:
+                        record(
+                            movie,
+                            member,
+                            handler_name,
+                            cur_line,
+                            recv,
+                            f".{prop}",
+                            f"unsupported {recv}.{prop} property at line {cur_line}",
+                        )
+            elif (
+                len(node) == 4
+                and node[0] == "method"
+                and isinstance(node[1], str)
+                and isinstance(node[3], list)
+            ):
+                recv = _typed_receiver(node[2])
+                if recv in SUPPORTED_TYPED_METHODS:
+                    meth = node[1].lower()
+                    argc = len(node[3])
+                    allowed = SUPPORTED_TYPED_METHODS[recv].get(meth)
+                    if allowed is None:
+                        record(
+                            movie,
+                            member,
+                            handler_name,
+                            cur_line,
+                            recv,
+                            f".{meth}()",
+                            f"unsupported {recv}.{meth}({argc}) method at line {cur_line}",
+                        )
+                    elif argc not in allowed:
+                        expected = ", ".join(str(n) for n in sorted(allowed))
+                        record(
+                            movie,
+                            member,
+                            handler_name,
+                            cur_line,
+                            recv,
+                            f".{meth}({argc})",
+                            (
+                                f"{recv}.{meth}() called with {argc} arg(s) at line {cur_line} "
+                                f"(runtime allows {expected})"
+                            ),
+                        )
+            for item in node:
+                if isinstance(item, (dict, list)):
+                    walk(item, movie, handler_name, member, cur_line)
+            return
+        if isinstance(node, dict):
+            ln = int(node.get("line", cur_line)) if isinstance(node.get("line"), int) else cur_line
+            for v in node.values():
+                if isinstance(v, (dict, list)):
+                    walk(v, movie, handler_name, member, ln)
+
+    for handler in program.get("handlers", ()):
+        walk(
+            handler.get("body"),
+            str(handler.get("movie", "")),
+            str(handler.get("name", "")),
+            int(handler.get("member", 0)),
+            0,
+        )
+    return findings
+
+
+def detect_rewind_reversions(samples: list[dict], context: str) -> list[GlitchFinding]:
+    """Detect mass collapse of distinct sprite members into a single placeholder on rewind."""
+    if len(samples) < 2:
+        return []
+    findings: list[GlitchFinding] = []
+    seen: set[tuple[str, int, int, int]] = set()
+    for i in range(1, len(samples)):
+        prev = samples[i - 1]
+        cur = samples[i]
+        movie = str(cur.get("movie", ""))
+        if not movie or movie != str(prev.get("movie", "")):
+            continue
+        f_prev = int(prev.get("frame", 0))
+        f_cur = int(cur.get("frame", 0))
+        if f_cur >= f_prev:
+            continue
+        prev_by_ch = {
+            int(sp["channel"]): sp
+            for sp in prev.get("sprites", ())
+            if sp.get("visible", True) and int(sp.get("member", 0))
+        }
+        reverted_by_target: dict[int, list[tuple[int, int, str]]] = {}
+        for sp in cur.get("sprites", ()):
+            if not sp.get("visible", True):
+                continue
+            ch = int(sp["channel"])
+            cur_mem = int(sp.get("member", 0))
+            if not cur_mem or ch not in prev_by_ch:
+                continue
+            old_mem = int(prev_by_ch[ch].get("member", 0))
+            if old_mem and old_mem != cur_mem:
+                reverted_by_target.setdefault(cur_mem, []).append(
+                    (ch, old_mem, str(sp.get("name", "")))
+                )
+        for target_mem, entries in reverted_by_target.items():
+            distinct_prev = {old_mem for _ch, old_mem, _nm in entries}
+            if len(entries) >= 4 and len(distinct_prev) >= 3:
+                key = (movie, f_prev, f_cur, target_mem)
+                if key in seen:
+                    continue
+                seen.add(key)
+                target_name = entries[0][2] or str(target_mem)
+                channels = [ch for ch, _old, _nm in entries]
+                findings.append(
+                    GlitchFinding(
+                        kind="rewind_placeholder_reversion",
+                        severity="error",
+                        movie=movie,
+                        frame=f_cur,
+                        context=context,
+                        summary=(
+                            f"{len(entries)} sprites collapsed to shared member {target_name!r} "
+                            f"on rewind {movie} f{f_prev} -> f{f_cur}"
+                        ),
+                        details={
+                            "from_frame": f_prev,
+                            "to_frame": f_cur,
+                            "target_member": target_mem,
+                            "target_name": target_name,
+                            "reverted_count": len(entries),
+                            "distinct_previous_members": len(distinct_prev),
+                            "channels": channels[:24],
+                        },
+                    )
+                )
+    return findings
+
+
 def tile_hashes_and_luma(
     raw: bytes, width: int, height: int, cols: int = GRID_COLS, rows: int = GRID_ROWS
 ) -> tuple[list[int], float, float]:
@@ -1157,6 +1585,7 @@ class ProbeSession:
         findings: list[GlitchFinding] = []
         findings.extend(detect_film_oscillations(samples, context))
         findings.extend(detect_sprite_dropouts(samples, context))
+        findings.extend(detect_rewind_reversions(samples, context))
         findings.extend(
             detect_pixel_flicker(tile_series, samples, self.width, self.height, context)
         )
@@ -1378,6 +1807,8 @@ def scan_game(
         )
     )
     findings.extend(audit_builtin_arities(program_path))
+    findings.extend(audit_system_properties(program_path))
+    findings.extend(audit_typed_members_and_methods(program_path))
     total_movies = 0
     if model_path.is_file():
         model_meta = json.loads(model_path.read_text(encoding="utf-8"))

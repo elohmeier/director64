@@ -121,6 +121,20 @@ static __attribute__((noinline)) lv_t marker_list(lv_runtime_t *r, dg_runtime_t 
     lv_set_at(r, result, i + 1, lv_text(r, d->movie->labels[i].name, false));
   return result;
 }
+static __attribute__((noinline)) lv_t label_list(lv_runtime_t *r, dg_runtime_t *d) {
+  static char buf[8192];
+  size_t pos = 0;
+  for (unsigned i = 0; d->movie && i < d->movie->label_count; i++) {
+    const char *s = d->movie->labels[i].name;
+    size_t len = strlen(s);
+    if (pos + len + 2 >= sizeof(buf)) break;
+    memcpy(buf + pos, s, len);
+    pos += len;
+    buf[pos++] = '\r';
+  }
+  buf[pos] = 0;
+  return lv_text(r, buf, false);
+}
 lv_t dg_get_value(lv_runtime_t *r, const char *name, lv_t owner) {
   dg_runtime_t *d = r->context;
   const bool modern = dg_p_modern(&d->profile);
@@ -180,9 +194,13 @@ lv_t dg_get_value(lv_runtime_t *r, const char *name, lv_t owner) {
         return lv_make(LV_COLOR, (int32_t)d->stage_color);
       if (ln == LN_STAGE) {
         lv_t rect = lv_rect(r, 0, 0, 640, 480);
-        return lv_list(r, 4,
+        return lv_list(r, 12,
                        (lv_t[]){lv_text(r, "rect", true), rect,
-                                lv_text(r, "sourcerect", true), rect}, true);
+                                lv_text(r, "sourcerect", true), rect,
+                                lv_text(r, "drawrect", true), rect,
+                                lv_text(r, "bgcolor", true), lv_make(LV_COLOR, (int32_t)d->stage_color),
+                                lv_text(r, "image", true), lv_make(LV_IMAGE, 0),
+                                lv_text(r, "picture", true), lv_make(LV_IMAGE, 0)}, true);
       }
       if ((ln == LN_MOUSEMEMBER) || (ln == LN_MOUSECAST)) {
         unsigned hit = dg_hit(d, d->mouse_x, d->mouse_y);
@@ -245,6 +263,34 @@ lv_t dg_get_value(lv_runtime_t *r, const char *name, lv_t owner) {
         return lv_list(r, 1, (lv_t[]){lv_rect(r, 0, 0, 640, 480)}, false);
       if (ln == LN_MARKERLIST)
         return marker_list(r, d);
+      if (ln == LN_LABELLIST)
+        return label_list(r, d);
+      if (ln == LN_FRAMESCRIPT) {
+        uint32_t id = d->score[0].script;
+        unsigned cast = id ? member_cast(d, id) : 0;
+        return lv_num(id ? ((cast ? cast - 1 : 0) << 17) | (id & 65535) : 0);
+      }
+      if (ln == LN_FRAMEPALETTE) {
+        uint32_t id = d->score[5].member;
+        if ((int32_t)id < 0) return lv_num((int32_t)id);
+        unsigned cast = id ? member_cast(d, id) : 0;
+        return lv_num(id ? ((cast ? cast - 1 : 0) << 17) | (id & 65535) : 0);
+      }
+      if (ln == LN_PAUSESTATE)
+        return lv_num(d->source_paused ? 1 : 0);
+      if (ln == LN_ENVIRONMENT) {
+        return lv_list(r, 10,
+                       (lv_t[]){lv_symbol(r, "runmode"), lv_text(r, "Projector", false),
+                                lv_symbol(r, "platform"), lv_text(r, "Windows,32", false),
+                                lv_symbol(r, "colordepth"), lv_num(d->color_depth),
+                                lv_symbol(r, "osversion"), lv_text(r, "Windows XP", false),
+                                lv_symbol(r, "productversion"), lv_text(r, "8.5.1", false)},
+                       true);
+      }
+      if (ln == LN_COLORQD || ln == LN_CENTERSTAGE)
+        return lv_num(1);
+      if (ln == LN_ABBRDATE)
+        return lv_text(r, "Sun, Oct 11, 2026", false);
       if (ln == LN_FRAMELABEL) {
         // The label *of this frame*, empty where it has none -- not the last
         // label at or before it, which is what marker(0) answers. Willy's login
@@ -299,7 +345,24 @@ lv_t dg_get_value(lv_runtime_t *r, const char *name, lv_t owner) {
     if (extended) {
       if (ln == LN_MOUSEDOWNSCRIPT) return lv_text(r, d->mouse_down_script, false);
       if (ln == LN_KEYDOWNSCRIPT) return lv_text(r, d->key_down_script, false);
+      if (ln == LN_KEYUPSCRIPT) return lv_text(r, d->key_up_script, false);
     }
+    if (ln == LN_LABELLIST)
+      return label_list(r, d);
+    if (ln == LN_FRAMESCRIPT) {
+      uint32_t id = d->score[0].script;
+      return lv_num(id & 65535);
+    }
+    if (ln == LN_FRAMEPALETTE) {
+      uint32_t id = d->score[5].member;
+      return lv_num((int32_t)id < 0 ? (int32_t)id : (int32_t)(id & 65535));
+    }
+    if (ln == LN_PAUSESTATE)
+      return lv_num(d->source_paused ? 1 : 0);
+    if (ln == LN_COLORQD || ln == LN_CENTERSTAGE)
+      return lv_num(1);
+    if (ln == LN_IDLEREADCHUNKSIZE)
+      return lv_num(32768);
     if (ln == LN_MOUSEUPSCRIPT)
       return lv_text(r, d->mouse_up_script, false);
     if (ln == LN_SOUNDLEVEL)
@@ -427,6 +490,10 @@ lv_t dg_get_value(lv_runtime_t *r, const char *name, lv_t owner) {
                    : lv_num(s->value.back);
     } else if (ln == LN_FORECOLOR) {
       return lv_num(s->value.fore);
+    } else if (modern && ln == LN_ORIGINMODE) {
+      return lv_symbol(r, "center");
+    } else if (modern && (ln == LN_ORIGINH || ln == LN_ORIGINV)) {
+      return lv_num(0);
     }
     if (extended) {
       lv_t instance = behavior_property(d, (unsigned)lv_id(owner), name);
@@ -475,6 +542,10 @@ lv_t dg_get_value(lv_runtime_t *r, const char *name, lv_t owner) {
       const dg_member_t *m = dg_member(d, d->sounds[lv_id(owner) - 1]);
       return lv_num(m && m->rate ? (double)m->samples * 1000.0 / m->rate : 0);
     }
+    if (ln == LN_MEMBER) {
+      uint32_t id = d->sounds[lv_id(owner) - 1];
+      return id ? lv_make(LV_MEMBER, (int32_t)id) : (lv_t){0};
+    }
   } else if (modern && lv_type(owner) == LV_XTRA) {
     if (ln == LN_NAME)
       return lv_text(r, native_xtra_name((unsigned)lv_id(owner)), false);
@@ -483,6 +554,10 @@ lv_t dg_get_value(lv_runtime_t *r, const char *name, lv_t owner) {
     if (modern && ln==LN_HILITE && m && m->type==7)
       return lv_num(dg_button_hilite(d,m->id));
     if (ln == LN_PATTERN) return lv_num(dg_member_pattern(d,m));
+    if (modern && ln == LN_FILLMODE)
+      return lv_symbol(r, (m && m->vector_shape && !m->vector_shape->filled) ? "none" : "solid");
+    if (modern && ln == LN_DEFAULTRECT)
+      return lv_rect(r, 0, 0, m ? m->width : 0, m ? m->height : 0);
     if (dg_p_cap_text_box(&d->profile)) {
       lv_t box_value;if(text_box_property(d,ln,(uint32_t)lv_id(owner),&box_value))return box_value;
       if (m && (m->type==3 || m->type==7) && !dg_button_kind(m) &&
@@ -719,8 +794,10 @@ void dg_set_value(lv_runtime_t *r, const char *name, lv_t owner, lv_t value) {
       r->roots[0] = value;
       return;
     }
-    if (extended && ((ln == LN_MOUSEDOWNSCRIPT) || (ln == LN_KEYDOWNSCRIPT))) {
-      char *target = (ln == LN_MOUSEDOWNSCRIPT) ? d->mouse_down_script : d->key_down_script;
+    if (extended && ((ln == LN_MOUSEDOWNSCRIPT) || (ln == LN_KEYDOWNSCRIPT) || (ln == LN_KEYUPSCRIPT))) {
+      char *target = (ln == LN_MOUSEDOWNSCRIPT) ? d->mouse_down_script
+                   : (ln == LN_KEYDOWNSCRIPT)   ? d->key_down_script
+                                                : d->key_up_script;
       if (strlen(lv_cstr(r, value)) >= 64) error(d, "input handler name", "capacity");
       else strcpy(target, lv_cstr(r, value));
       return;
@@ -752,7 +829,8 @@ void dg_set_value(lv_runtime_t *r, const char *name, lv_t owner, lv_t value) {
       return;
     }
     if ((ln == LN_IDLELOADMODE) || (ln == LN_PRELOADEVENTABORT) ||
-        (ln == LN_IDLELOADTAG))
+        (ln == LN_IDLELOADTAG) || (ln == LN_IDLEREADCHUNKSIZE) ||
+        (ln == LN_CENTERSTAGE))
       return;
     // the alertHook names a script that would answer alerts; the port's
     // alerts are traced, never shown.
@@ -999,6 +1077,8 @@ void dg_set_value(lv_runtime_t *r, const char *name, lv_t owner, lv_t value) {
       s->auto_mask |= DG_BACK;
       return;
     }
+    if (modern && (ln == LN_ORIGINMODE || ln == LN_ORIGINH || ln == LN_ORIGINV))
+      return;
     int l, t, rr, b;
     dg_bounds(d, (unsigned)lv_id(owner), &l, &t, &rr, &b);
     if (ln == LN_LEFT) {
@@ -1136,7 +1216,8 @@ void dg_set_value(lv_runtime_t *r, const char *name, lv_t owner, lv_t value) {
         return;
       // Vector vertexList edits are handled by the owned imaging surface.
       if ((ln == LN_CLOSED) || (ln == LN_CURVATURE) ||
-          (ln == LN_FLASHRECT) || (ln == LN_ORIGINPOINT))
+          (ln == LN_FLASHRECT) || (ln == LN_ORIGINPOINT) ||
+          (ln == LN_FILLMODE) || (ln == LN_DEFAULTRECT))
         return;
       // A text member's colour is its foreground; on a converted bitmap or
       // vector member the authored fill and stroke describe artwork the
@@ -1497,6 +1578,23 @@ static bool d8_file_call(dg_runtime_t *d, const char *name, unsigned argc,
     else
       f->position = position;
     *out = lv_num(f->status);
+    return true;
+  }
+  if (METHOD("readtoken")) {
+    if (!f->opened || f->position >= f->length) {
+      *out = lv_text(r, "", false);
+      return true;
+    }
+    const char *skip_s = argc > 1 ? lv_cstr(r, a[1]) : "";
+    const char *break_s = argc > 2 ? lv_cstr(r, a[2]) : "";
+    while (f->position < f->length && *skip_s && strchr(skip_s, f->data[f->position]))
+      f->position++;
+    unsigned begin = f->position;
+    while (f->position < f->length && (!*break_s || !strchr(break_s, f->data[f->position])))
+      f->position++;
+    if (f->position < f->length && *skip_s == '\0')
+      f->position++;
+    *out = lv_bytes(r, f->data + begin, f->position - begin);
     return true;
   }
   if (METHOD("readfile") || METHOD("readline") || METHOD("readword") || METHOD("readchar")) {

@@ -417,6 +417,23 @@ static bool user_file_io(dg_runtime_t *d, const char *name, unsigned argc,
     *out = lv_num(0);
     return true;
   }
+  if (dg_eq_full(name, "readtoken")) {
+    if (!f->opened || f->position >= file->size) {
+      *out = lv_text(r, "", false);
+      return true;
+    }
+    const char *skip_s = argc > 1 ? lv_cstr(r, a[1]) : "";
+    const char *break_s = argc > 2 ? lv_cstr(r, a[2]) : "";
+    while (f->position < file->size && *skip_s && strchr(skip_s, (char)file->data[f->position]))
+      f->position++;
+    unsigned begin = f->position;
+    while (f->position < file->size && (!*break_s || !strchr(break_s, (char)file->data[f->position])))
+      f->position++;
+    if (f->position < file->size && *skip_s == '\0')
+      f->position++;
+    *out = lv_bytes(r, (const char *)(file->data + begin), f->position - begin);
+    return true;
+  }
   if (dg_eq_full(name, "readfile") || dg_eq_full(name, "readline") ||
       dg_eq_full(name, "readword") || dg_eq_full(name, "readchar")) {
     unsigned begin = f->position, end = begin;
