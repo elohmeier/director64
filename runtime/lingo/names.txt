@@ -118,6 +118,7 @@ color
 colordepth
 colorqd
 commanddown
+comments
 constrainh
 constraint
 constrainv
@@ -162,6 +163,7 @@ displayopen
 displaysave
 dispose
 distanceto
+dither
 do
 dojobsetup
 dontpassevent
@@ -212,6 +214,7 @@ flipv
 float
 floatp
 floatprecision
+floodfill
 flushinputevents
 font
 fontlist
@@ -300,6 +303,7 @@ height
 hilite
 hilite_chunk
 hmstoframes
+html
 hyperlinks
 idlehandlerperiod
 idleloadmode
@@ -420,6 +424,7 @@ originv
 pageheight
 palette
 paletteindex
+paletteref
 pan
 param
 paramcount

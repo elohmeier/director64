@@ -656,6 +656,7 @@ EMSCRIPTEN_KEEPALIVE int d64_boot(unsigned random_seed) {
     platform.sound_position = sound_position;
     platform.text_position = text_position;
   }
+  platform.read_image = read_image;
   if (d10) {
     platform.stream_name = game_stream_name;
     platform.remove_file = remove_file;
@@ -666,7 +667,6 @@ EMSCRIPTEN_KEEPALIVE int d64_boot(unsigned random_seed) {
     platform.data_folder = game_data_folder;
     platform.read_data = read_data;
     platform.capture_stage = capture_stage;
-    platform.read_image = read_image;
     platform.member_resident = member_resident;
     platform.flash_field_hit = flash_field_hit;
   }

@@ -281,9 +281,47 @@ int main(void) {
     call("crop", 2, (lv_t[]){dup_mem, rect(0, 0, 2, 2)});
     call("pasteclipboardinto", 1, (lv_t[]){dup_mem});
     assert(!values.failed && dg_member_image(&director, DG_ID(1, 1, 100))->width == 5);
+    // image.floodFill(x, y, color) fills enclosed region without crossing border.
+    lv_t bucket = make(5, 5, 32);
+    fill(bucket, rect(1, 1, 4, 4), 0x000000);
+    setpixel(bucket, 2, 2, 0xffffff);
+    call("floodfill", 4, (lv_t[]){bucket, lv_num(2), lv_num(2), color(0xfafa00)});
+    assert(!values.failed && pixel(bucket, 2, 2) == 0xfafa00 &&
+           pixel(bucket, 1, 1) == 0x000000 && pixel(bucket, 0, 0) == 0xffffff);
+    call("floodfill", 3, (lv_t[]){bucket, lv_point(&values, 0, 0), color(0x00ff00)});
+    assert(!values.failed && pixel(bucket, 0, 0) == 0x00ff00 && pixel(bucket, 2, 2) == 0xfafa00);
+    // member.depth succeeds on untouched bitmap members, and bitmap member.media copies pixels.
+    lv_t untouched = lv_make(LV_MEMBER, DG_ID(1, 1, 1));
+    assert(!values.failed && lv_integer(&values, lv_get(&values, NULL, "depth", untouched)) == 32);
+    lv_set(&values, NULL, "media", dup_mem, lv_get(&values, NULL, "media", untouched));
+    assert(!values.failed && dg_member_image(&director, DG_ID(1, 1, 100))->width == 4);
   }
   vector_patches();
   dg_images_dispose(&director);
+  // Director 8.0 (d10=false, d85=false) must still expose Imaging Lingo, D7+
+  // markerList proplists, shortDate/shortTime, ticks(), and key().
+  {
+    dg_label_t d8_labels[] = {{.frame = 5, .name = "start"}, {.frame = 40, .name = "hopp"}};
+    dg_movie_t d8_movie = movie;
+    d8_movie.labels = d8_labels;
+    d8_movie.label_count = 2;
+    dg_profile_t d8_prof = dg_profile_make(800, false, false);
+    dg_init_profile(&director, &values, d8_prof, (dg_platform_t){.read_image = read_image},
+                    NULL, NULL, 0, 1);
+    assert(dg_enter(&director, &d8_movie, 1, NULL, 0));
+    lv_t m1 = lv_make(LV_MEMBER, DG_ID(1, 1, 1));
+    lv_t im1 = lv_get(&values, NULL, "image", m1);
+    assert(!values.failed && lv_type(im1) == LV_IMAGE);
+    assert(pixel(im1, 1, 0) == 0x010000);
+    lv_t ml = lv_get(&values, NULL, "markerlist", (lv_t){0});
+    assert(!values.failed && lv_type(ml) == LV_PROPLIST);
+    assert(lv_integer(&values, lv_get(&values, NULL, "ticks", (lv_t){0})) ==
+           lv_integer(&values, call("ticks", 0, NULL)));
+    assert(lv_type(call("key", 0, NULL)) == LV_STRING);
+    assert(strlen(lv_cstr(&values, lv_get(&values, NULL, "shortdate", (lv_t){0}))) > 0);
+    assert(strlen(lv_cstr(&values, lv_get(&values, NULL, "shorttime", (lv_t){0}))) > 0);
+    dg_images_dispose(&director);
+  }
   puts("imaging: independent surfaces, mutations, alpha, copies, bounds and lifetime passed");
   return 0;
 }

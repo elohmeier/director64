@@ -100,9 +100,10 @@ static __attribute__((noinline)) lv_t marker_list(lv_runtime_t *r, dg_runtime_t 
     error(d, "marker list capacity", "exceeded");
     return (lv_t){0};
   }
-  if (dg_p_d85(&d->profile)) {
+  if (dg_p_d7_up(&d->profile)) {
     // A property list from frame to name, as Director 7 and later answer it:
-    // Löwenzahn 8's sailing reads getProp(the markerList, marker(0)).
+    // Löwenzahn 8's sailing reads getProp(the markerList, marker(0)) and
+    // Mucklas HUSET reads getOne(the markerList, "hopp").
     // Twice the slots (Optik's laptop has 149 markers), static as the
     // label array is kept off the stack for the same reason.
     static lv_t pairs[512];
@@ -171,6 +172,9 @@ lv_t dg_get_value(lv_runtime_t *r, const char *name, lv_t owner) {
   }
   if (d10) {
     lv_t d10_result={0};if(d10_get(d,name,owner,&d10_result))return d10_result;
+  } else if (dg_p_d8(&d->profile)) {
+    lv_t img_result = {0};
+    if (dg_imaging_get(d, name, owner, &img_result)) return img_result;
   }
   if (lv_type(owner) == LV_VOID) {
     if (ln == LN_IDLEHANDLERPERIOD)
@@ -291,6 +295,19 @@ lv_t dg_get_value(lv_runtime_t *r, const char *name, lv_t owner) {
         return lv_num(1);
       if (ln == LN_ABBRDATE)
         return lv_text(r, "Sun, Oct 11, 2026", false);
+      if (ln == LN_DATE || ln == LN_SHORTDATE)
+        return lv_text(r, "11.10.2026", false);
+      if (ln == LN_LONGTIME || ln == LN_SHORTTIME || ln == LN_TIME) {
+        unsigned seconds = d->ticks / 60u;
+        char text[16];
+        if (ln == LN_LONGTIME)
+          snprintf(text, sizeof(text), "%u:%02u:%02u", 10 + seconds / 3600u % 12u,
+                   seconds / 60u % 60u, seconds % 60u);
+        else
+          snprintf(text, sizeof(text), "%u:%02u", 10 + seconds / 3600u % 12u,
+                   seconds / 60u % 60u);
+        return lv_text(r, text, false);
+      }
       if (ln == LN_FRAMELABEL) {
         // The label *of this frame*, empty where it has none -- not the last
         // label at or before it, which is what marker(0) answers. Willy's login
@@ -558,6 +575,21 @@ lv_t dg_get_value(lv_runtime_t *r, const char *name, lv_t owner) {
       return lv_symbol(r, (m && m->vector_shape && !m->vector_shape->filled) ? "none" : "solid");
     if (modern && ln == LN_DEFAULTRECT)
       return lv_rect(r, 0, 0, m ? m->width : 0, m ? m->height : 0);
+    if (modern && (ln == LN_PALETTEREF || ln == LN_PALETTE))
+      return lv_symbol(r, "systemwin");
+    if (modern && ln == LN_DITHER)
+      return lv_num(0);
+    if (modern && ln == LN_COMMENTS)
+      return lv_text(r, "", false);
+    if (modern && ln == LN_MEMBER)
+      return owner;
+    if (modern && ln == LN_HTML) {
+      lv_t txt = lv_get(r, NULL, "text", owner);
+      const char *raw = lv_cstr(r, txt);
+      static char html_buf[4096];
+      snprintf(html_buf, sizeof(html_buf), "<html><body>%s</body></html>", raw ? raw : "");
+      return lv_text(r, html_buf, false);
+    }
     if (dg_p_cap_text_box(&d->profile)) {
       lv_t box_value;if(text_box_property(d,ln,(uint32_t)lv_id(owner),&box_value))return box_value;
       if (m && (m->type==3 || m->type==7) && !dg_button_kind(m) &&
@@ -760,6 +792,10 @@ void dg_set_value(lv_runtime_t *r, const char *name, lv_t owner, lv_t value) {
   if (extended && d6_set(d, name, owner, value)) return;
   if (dg_p_d5(&d->profile) && d5_set(d,name,owner,value)) return;
   if (d10 && (swa_set(d,name,owner,value) || d10_set(d,name,owner,value))) return;
+  if (!d10 &&
+      (dg_p_d8(&d->profile) || (modern && lv_type(owner) == LV_MEMBER && ln == LN_REGPOINT)) &&
+      dg_imaging_set(d, name, owner, value))
+    return;
   if (lv_type(owner) == LV_VOID) {
     if (ln == LN_IDLEHANDLERPERIOD) {
       d->idle_handler_period = (int32_t)lv_integer(r, value);
@@ -1217,7 +1253,8 @@ void dg_set_value(lv_runtime_t *r, const char *name, lv_t owner, lv_t value) {
       // Vector vertexList edits are handled by the owned imaging surface.
       if ((ln == LN_CLOSED) || (ln == LN_CURVATURE) ||
           (ln == LN_FLASHRECT) || (ln == LN_ORIGINPOINT) ||
-          (ln == LN_FILLMODE) || (ln == LN_DEFAULTRECT))
+          (ln == LN_FILLMODE) || (ln == LN_DEFAULTRECT) ||
+          (ln == LN_PALETTEREF) || (ln == LN_PALETTE) || (ln == LN_DITHER))
         return;
       // A text member's colour is its foreground; on a converted bitmap or
       // vector member the authored fill and stroke describe artwork the
@@ -1726,6 +1763,16 @@ bool dg_call_value(lv_runtime_t *r, const char *name, unsigned argc,
   if (dg_user_files_call(d, name, argc, a, out, yield)) return true;
   // Window services take precedence over the D6 file-chooser guard.
   if (d10 && (swa_call(d,name,argc,a,out) || d10_call(d,name,argc,a,out))) return true;
+  if (!d10 && dg_p_d8(&d->profile) && dg_imaging_call(d, name, argc, a, out)) return true;
+  if (argc == 0 && (ln == LN_TICKS || ln == LN_MILLISECONDS || ln == LN_KEY)) {
+    if (ln == LN_KEY) {
+      char text[2] = {dg_p_cap_keyboard(&d->profile) ? (char)d->key_character : 0, 0};
+      *out = lv_text(r, text, false);
+    } else {
+      *out = lv_num(ln == LN_TICKS ? (double)d->ticks : (double)(d->clock / 60000u));
+    }
+    return true;
+  }
   if (extended && d6_call(d, name, argc, a, out)) return true;
   if (dg_p_d5(&d->profile) && d5_call(d,name,argc,a,out)) return true;
 #define N(i) lv_integer(r, a[i])

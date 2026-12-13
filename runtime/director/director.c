@@ -786,7 +786,7 @@ void dg_sprite_rect(dg_runtime_t *d, const dg_sprite_t *s, int *left,
   const dg_member_t *m = dg_member(d, s->value.member);
   // Script-created pixels retain their own dimensions and registration.
   dg_member_t resized;
-  if (dg_p_d10(&d->profile)) {
+  if (dg_p_d10(&d->profile) || dg_p_modern(&d->profile)) {
     const dg_pixel_image_t *image = m ? dg_member_image(d, m->id) : NULL;
     if (m && m->type == 1 && image) {
       resized = *m;

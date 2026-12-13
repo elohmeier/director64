@@ -8,8 +8,10 @@ from pathlib import Path
 from director64.validate.scan import (
     audit_builtin_arities,
     audit_conversion,
+    audit_profile_gating,
     audit_program_streams,
     audit_system_properties,
+    audit_system_property_setters,
     audit_typed_members_and_methods,
     detect_film_oscillations,
     detect_pixel_flicker,
@@ -677,3 +679,87 @@ def test_detect_rewind_reversions_catches_placeholder_collapse_and_ignores_disti
         ],
     }
     assert detect_rewind_reversions([before, distinct], "distinct_scene") == []
+
+
+def test_audit_system_setters_member_image_and_profile_gating(tmp_path: Path) -> None:
+    program = tmp_path / "program.json"
+    model = tmp_path / "model.json"
+    model.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "extendedD6": False,
+                "fullEngine": False,
+                "movies": [{"name": "TEST.DXR", "directorVersion": 600}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    program.write_text(
+        json.dumps(
+            {
+                "handlers": [
+                    {
+                        "movie": "TEST.DXR",
+                        "member": 2,
+                        "name": "exitFrame",
+                        "body": [
+                            # Valid setter & member/image ops
+                            {
+                                "line": 1,
+                                "op": "set",
+                                "target": ["the", "timeoutList"],
+                                "value": ["list", []],
+                            },
+                            {
+                                "line": 2,
+                                "op": "call",
+                                "value": [
+                                    "method",
+                                    "floodFill",
+                                    ["get", "image", ["call", "member", [["string", "bg"]]]],
+                                    [["number", 1], ["number", 2], ["number", 0]],
+                                ],
+                            },
+                            # Invalid setter -> flagged
+                            {
+                                "line": 5,
+                                "op": "set",
+                                "target": ["the", "mouseH"],
+                                "value": ["number", 10],
+                            },
+                            # Unknown image method -> flagged
+                            {
+                                "line": 6,
+                                "op": "call",
+                                "value": [
+                                    "method",
+                                    "blurImage",
+                                    ["get", "image", ["call", "member", [["string", "bg"]]]],
+                                    [],
+                                ],
+                            },
+                        ],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    setter_hits = audit_system_property_setters(program)
+    assert [(h.kind, h.details["property"], h.details["line"]) for h in setter_hits] == [
+        ("unknown_system_setter", "mouseh", 5)
+    ]
+
+    typed_hits = audit_typed_members_and_methods(program)
+    got_typed = [
+        (h.details["receiver"], h.details["target"], h.details["line"]) for h in typed_hits
+    ]
+    assert got_typed == [("image", ".blurimage()", 6)]
+
+    # On D6 (ver=600, fullEngine=False), `set the timeoutList` and `.image`/`.floodFill` mismatch!
+    profile_hits = audit_profile_gating(program, model)
+    feats = {(h.details["feature"], h.details["line"]) for h in profile_hits}
+    assert ("set:the:timeoutlist", 1) in feats
+    assert ("get:.image", 2) in feats
+    assert ("method:.floodfill", 2) in feats

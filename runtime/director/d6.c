@@ -316,8 +316,24 @@ bool d6_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value) {
   }
   if (ln == LN_MEDIA) {
     const dg_member_t *source = dg_member(d, (uint32_t)lv_id(value)), *target = dg_member(d, (uint32_t)lv_id(owner));
+    if (source && target && source->type == 1 && (target->type == 1 || target->type == 0)) {
+      dg_image_entry_t *src_im = dg_imaging_read(d, source->id);
+      if (src_im) {
+        dg_image_entry_t *copy = dg_imaging_copy(
+            d, src_im, 0, 0, (int)src_im->image.width, (int)src_im->image.height);
+        if (copy) {
+          copy->image.reg_x = src_im->image.reg_x;
+          copy->image.reg_y = src_im->image.reg_y;
+          dg_image_entry_t *old = dg_imaging_member(d, target->id);
+          if (old) old->member = 0;
+          copy->member = target->id;
+          dg_imaging_changed(d, copy);
+        }
+      }
+      return true;
+    }
     if (!source || !target || (source->type != 3 && source->type != 7) || (target->type != 3 && target->type != 7)) {
-      error(d, "copy member media", "only text casts supported"); return true;
+      error(d, "copy member media", "only text and bitmap casts supported"); return true;
     }
     lv_t text = lv_text(r, source->text, false);
     for (unsigned i = 0; i < d->field_count; i++)

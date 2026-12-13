@@ -502,6 +502,27 @@ int main(void) {
   assert(lv_numeric(call("bafolderexist", 1, (lv_t[]){lv_text(&r, "C:\\", false)})) == 1);
   assert(lv_numeric(call("bafileage", 1, (lv_t[]){lv_text(&r, "C:\\start.ini", false)})) == 0);
   assert(lv_numeric(call("copyfile", 2, (lv_t[]){lv_text(&r, "C:\\start.ini", false), lv_text(&r, "C:\\Lernwort.txt", false)})) == 1);
+  // set the timeoutList = [], set the windowList = [], ticks()/key() under D10,
+  // and member paletteRef/palette/dither/html/comments/member properties.
+  {
+    lv_t t2 = call("timeout", 1, (lv_t[]){lv_text(&r, "t2", false)});
+    call("new", 3, (lv_t[]){t2, lv_num(500), lv_symbol(&r, "tick")});
+    assert(lv_count(&r, lv_get(&r, NULL, "timeoutlist", (lv_t){0})) == 1);
+    lv_set(&r, NULL, "timeoutlist", (lv_t){0}, lv_list(&r, 0, NULL, false));
+    assert(!r.failed && lv_count(&r, lv_get(&r, NULL, "timeoutlist", (lv_t){0})) == 0);
+    lv_set(&r, NULL, "windowlist", (lv_t){0}, lv_list(&r, 0, NULL, false));
+    assert(!r.failed && !d.window_open);
+    assert(lv_type(call("ticks", 0, NULL)) == LV_NUMBER);
+    assert(lv_type(call("key", 0, NULL)) == LV_STRING);
+    lv_set(&r, NULL, "paletteref", tmem, lv_symbol(&r, "systemmac"));
+    lv_set(&r, NULL, "palette", tmem, lv_symbol(&r, "systemwin"));
+    lv_set(&r, NULL, "dither", tmem, lv_num(1));
+    assert(lv_type(lv_get(&r, NULL, "paletteref", tmem)) == LV_SYMBOL);
+    assert(lv_numeric(lv_get(&r, NULL, "dither", tmem)) == 0);
+    assert(lv_type(lv_get(&r, NULL, "comments", tmem)) == LV_STRING);
+    assert(lv_id(lv_get(&r, NULL, "member", tmem)) == lv_id(tmem));
+    assert(strstr(lv_cstr(&r, lv_get(&r, NULL, "html", tmem)), "<html>") != NULL);
+  }
   assert(!r.failed);
  }
  // Emergency in-place collection: when one step outgrows the free

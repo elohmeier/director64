@@ -14,8 +14,8 @@ static void release_runtime(void) {
   if (dg_p_d10(&director.profile)) {
     dg_linked_dispose(&director);
     dg_films_dispose(&director);
-    dg_images_dispose(&director);
   }
+  dg_images_dispose(&director);
   if (dg_p_d5(&director.profile)) {
     free(director.suspended_stage);
     director.suspended_stage = NULL;

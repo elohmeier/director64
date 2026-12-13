@@ -1427,7 +1427,7 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
   if (m && (m->type == 4 || m->type == 6 || m->type == 11 || m->type == 14))
     return;
   if (m && (m->type == 1 || m->type == 2 || m->type == 5 || m->type == 12) && (!m->width || !m->height) &&
-      (!d10 || !dg_member_image(d, m->id)))
+      !dg_member_image(d, m->id))
     return;
   dg_member_t film;
   bool pose = false;
@@ -1614,7 +1614,7 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
     free(plane);
     return;
   }
-  const dg_pixel_image_t *mutable = d10 && m ? dg_member_image(d, m->id) : NULL;
+  const dg_pixel_image_t *mutable = m ? dg_member_image(d, m->id) : NULL;
   if (mutable) {
     unsigned ink = s->value.ink;
     if (ink != 0 && ink != 8 && ink != 9 && ink != 32 && ink != 36 && !arithmetic_ink(ink)) {
@@ -2021,7 +2021,7 @@ static void draw_sprite(wc_t *c, dg_runtime_t *d, unsigned i, const dg_sprite_t 
 static void draw_scene(wc_t *c, dg_runtime_t *d, int ox, int oy, bool retained) {
   const bool d10 = dg_p_d10(&d->profile);
   const bool modern = dg_p_modern(&d->profile);
-  const dg_pixel_image_t *stage = d10 ? dg_stage_image(d) : NULL;
+  const dg_pixel_image_t *stage = dg_stage_image(d);
   if (stage) {
     int dx = ox, dy = oy;
     for (unsigned y = 0; y < c->height; y++)
@@ -2204,7 +2204,7 @@ bool wc_render(wc_t *c, dg_runtime_t *d, int pointer_x, int pointer_y,
     c->clip_r = (int)c->width;
     c->clip_b = (int)c->height;
     bool damage_eligible = !c->cache_disabled && !d->trail_count &&
-        (!d10 || !dg_stage_image(d)) &&
+        !dg_stage_image(d) &&
         !(d5 && d->native_dialog && d->suspended_stage) &&
         !(d10 && d->window_visible && d->window_runtime) &&
         !(d5 && d->ticks < d->alert_until) &&

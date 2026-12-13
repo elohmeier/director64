@@ -569,6 +569,13 @@ bool dg_imaging_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
     *out = lv_num(centered);
     return true;
   }
+  if (lv_type(owner) == LV_MEMBER && (ln == LN_DEPTH || ln == LN_BITDEPTH)) {
+    uint32_t id = (uint32_t)lv_id(owner);
+    dg_image_entry_t *live = dg_imaging_member(d, id);
+    const dg_member_t *m = dg_member(d, id);
+    *out = lv_num((int32_t)(live ? live->image.depth : (m && m->palette_count ? 8u : 32u)));
+    return true;
+  }
   if (lv_type(owner) == LV_MEMBER && (ln == LN_IMAGE || ln == LN_PICTURE)) {
     *out = imaging_value(dg_imaging_read(d, (uint32_t)lv_id(owner))); return true;
   }
@@ -1108,7 +1115,7 @@ bool dg_imaging_call(dg_runtime_t *d, const char *name, unsigned argc,
   bool mask_op = dg_eq(name, "createmask"), matte_op = dg_eq(name, "creatematte");
   if (ln != LN_DUPLICATE && ln != LN_CROP && ln != LN_GETPIXEL && ln != LN_SETPIXEL &&
       ln != LN_FILL && ln != LN_DRAW && ln != LN_COPYPIXELS && ln != LN_SETALPHA &&
-      ln != LN_EXTRACTALPHA && !mask_op && !matte_op) return false;
+      ln != LN_EXTRACTALPHA && ln != LN_FLOODFILL && !mask_op && !matte_op) return false;
   dg_image_entry_t *p = imaging_resolve(d, a[0]);
   if (!p) return true;
   *out = lv_num(1);
@@ -1184,6 +1191,67 @@ bool dg_imaging_call(dg_runtime_t *d, const char *name, unsigned argc,
       p->image.pixels[i] = (p->image.pixels[i] & 0xffffffu) | coverage << 24;
     }
     dg_imaging_changed(d, p); return true;
+  }
+  if (ln == LN_FLOODFILL && (argc == 3 || argc == 4)) {
+    int sx = 0, sy = 0;
+    lv_t color_val = {0};
+    if (argc == 3 && lv_type(a[1]) == LV_LIST && lv_count(r, a[1]) == 2) {
+      sx = lv_integer(r, lv_at(r, a[1], 1));
+      sy = lv_integer(r, lv_at(r, a[1], 2));
+      color_val = a[2];
+    } else if (argc == 4) {
+      sx = lv_integer(r, a[1]);
+      sy = lv_integer(r, a[2]);
+      color_val = a[3];
+    } else {
+      lv_fail(r, "invalid floodFill arguments");
+      return true;
+    }
+    unsigned w = p->image.width, h = p->image.height;
+    if (sx < 0 || sy < 0 || (unsigned)sx >= w || (unsigned)sy >= h) {
+      *out = lv_num(0);
+      return true;
+    }
+    uint32_t fill_px = imaging_quantize(&p->image, imaging_rgb(d, color_val));
+    size_t start = (size_t)sy * w + (unsigned)sx;
+    uint32_t seed = p->image.pixels[start];
+    if (seed == fill_px) {
+      *out = lv_num(1);
+      return true;
+    }
+    size_t count = (size_t)w * h;
+    uint32_t *queue = malloc(count * sizeof(uint32_t));
+    if (!queue) {
+      lv_fail(r, "floodFill queue allocation failed");
+      return true;
+    }
+    size_t head = 0, tail = 0;
+    p->image.pixels[start] = fill_px;
+    queue[tail++] = (uint32_t)start;
+    while (head < tail) {
+      size_t at = queue[head++];
+      unsigned cx = (unsigned)(at % w), cy = (unsigned)(at / w);
+      if (cx > 0 && p->image.pixels[at - 1] == seed) {
+        p->image.pixels[at - 1] = fill_px;
+        queue[tail++] = (uint32_t)(at - 1);
+      }
+      if (cx + 1 < w && p->image.pixels[at + 1] == seed) {
+        p->image.pixels[at + 1] = fill_px;
+        queue[tail++] = (uint32_t)(at + 1);
+      }
+      if (cy > 0 && p->image.pixels[at - w] == seed) {
+        p->image.pixels[at - w] = fill_px;
+        queue[tail++] = (uint32_t)(at - w);
+      }
+      if (cy + 1 < h && p->image.pixels[at + w] == seed) {
+        p->image.pixels[at + w] = fill_px;
+        queue[tail++] = (uint32_t)(at + w);
+      }
+    }
+    free(queue);
+    dg_imaging_changed(d, p);
+    *out = lv_num(1);
+    return true;
   }
   if (ln == LN_FILL || ln == LN_DRAW) return imaging_shape(d, p, ln == LN_FILL, argc, a);
   if (ln == LN_COPYPIXELS) return imaging_pixels(d, p, argc, a);

@@ -1462,6 +1462,24 @@ bool d10_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value) {
     r->roots[DG_BEHAVIOR_ROOT + DG_SPRITES] = value;
     return true;
   }
+  if (lv_type(owner) == LV_VOID && (ln == LN_TIMEOUTLIST)) {
+    for (unsigned i = 0; i < DG_TIMEOUTS; i++) {
+      d->timeouts[i].active = false;
+      r->roots[DG_TIMEOUT_ROOT + i] = (lv_t){0};
+    }
+    return true;
+  }
+  if (lv_type(owner) == LV_VOID && (ln == LN_WINDOWLIST)) {
+    dg_runtime_t *root = d;
+    while (root->window_parent) root = root->window_parent;
+    if (lv_type(value) != LV_LIST || lv_count(r, value) == 0) {
+      root->window_open = root->window_visible = false;
+      root->window_forget = true;
+      root->window_movie_name[0] = 0;
+      root->visual_revision++;
+    }
+    return true;
+  }
   if (lv_type(owner) == LV_MEMBER && (ln == LN_FILENAME)) {
     const dg_member_t *m = dg_member(d, (uint32_t)lv_id(owner));
     if (m && m->type == 6 && !m->source_xtra) {

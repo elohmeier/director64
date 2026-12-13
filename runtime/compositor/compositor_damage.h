@@ -220,7 +220,7 @@ static bool damage_snapshot(wc_t *c, dg_runtime_t *d, const uint16_t *order,
       if (m && (m->type == 4 || m->type == 6 || m->type == 11 || m->type == 14))
         continue;
       if (m && (m->type == 1 || m->type == 2 || m->type == 5 || m->type == 12) &&
-          (!m->width || !m->height) && (!d10 || !dg_member_image(d, m->id)))
+          (!m->width || !m->height) && !dg_member_image(d, m->id))
         continue;
       bool forced_opaque =
           direct || (d10 && dg_film_container_effects(d, m));
