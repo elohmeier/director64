@@ -1906,9 +1906,9 @@ static bool seek_now(dg_runtime_t *d, unsigned frame) {
         // the span plays forward.
         if (d85 && new_span && d->seek_span[i] == d->span_start[i] && s->value.behaviors == v->behaviors)
           new_span = false, span_kept = rewind;
+        if (d85 && (new_span || !v->type || s->value.behaviors != v->behaviors))
+          d->span_start[i] = (new_span && v->type) ? d->seek_span[i] : 0;
         if (s->value.behaviors != v->behaviors || (new_span && v->behavior_count)) {
-          if (d85)
-            d->span_start[i] = (changed[i] & DG_SPAN) ? d->seek_span[i] : 0;
           attach_behaviors(d, i, v->behaviors, v->behavior_count);
           s->value.behaviors = v->behaviors;
           s->value.behavior_count = v->behavior_count;

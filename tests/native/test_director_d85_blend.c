@@ -39,6 +39,7 @@ static const dg_member_t members[]={
  {.id=DG_ID(1,1,3),.number=3,.cast=1,.type=11},
  {.id=DG_ID(1,1,4),.number=4,.cast=1,.type=11},
  {.id=DG_ID(1,1,5),.number=5,.cast=1,.type=11},
+ {.id=DG_ID(1,1,6),.number=6,.cast=1,.type=1,.width=12,.height=12},
 };
 static const dg_behavior_t behavior={DG_ID(1,1,2),""};
 static const dg_behavior_t jump_behavior={DG_ID(1,1,3),""};
@@ -49,12 +50,14 @@ static const dg_delta_t deltas[]={
   .width=8,.height=8,.blend=100,.fore=255,.behaviors=&behavior,.behavior_count=1}},
  {.channel=7,.mask=DG_ALL|DG_SPAN,.value={.member=DG_ID(1,1,1),.type=16,
   .width=8,.height=8,.blend=100,.fore=35}},
+ {.channel=8,.mask=DG_ALL|DG_SPAN,.value={.member=DG_ID(1,1,1),.type=16,
+  .width=8,.height=8,.blend=100,.fore=255}},
  {.channel=7,.mask=DG_ALL,.value={.type=0,.fore=0,.back=0,.blend=100}},
  {.channel=6,.mask=DG_BLEND,.value={.blend=75}},
 };
-static const dg_frame_t frames[]={{0,2},{2,1},{3,1}};
+static const dg_frame_t frames[]={{0,3},{3,1},{4,1}};
 static const dg_movie_t movie={.id=1,.code=&code,.casts=&cast,.cast_count=1,
- .members=members,.member_count=5,.frames=frames,.frame_count=3,.deltas=deltas,.tempo=30};
+ .members=members,.member_count=6,.frames=frames,.frame_count=3,.deltas=deltas,.tempo=30};
 static const dg_delta_t order_deltas[]={
  {.channel=0,.mask=DG_ALL,.value={.script=DG_ID(1,1,3),.behaviors=&jump_behavior,.behavior_count=1}},
  {.channel=0,.mask=DG_ALL,.value={.script=DG_ID(1,1,4),.behaviors=&frame_init_behavior,.behavior_count=1}},
@@ -68,12 +71,19 @@ int main(void){
  dg_init(&director,&values,(dg_platform_t){0},NULL,NULL,0,42);
  assert(dg_enter(&director,&movie,1,NULL,0));
  lv_set(&values,NULL,"blend",lv_make(LV_SPRITE,1),lv_num(30));
+ // Behaviorless sprite span (e.g. Gespenster SCHIESSB.DXR target sprites
+ // 100..245) must also retain scripted member overrides on a rewind within
+ // the same span instead of reverting to the score placeholder ("dumdum").
+ lv_set(&values,NULL,"member",lv_make(LV_SPRITE,3),lv_make(LV_MEMBER,(int32_t)DG_ID(1,1,6)));
  assert(dg_opacity(&director.sprites[1])==30);
+ assert(director.sprites[3].value.member==DG_ID(1,1,6));
  assert(dg_seek(&director,2));
  assert(dg_seek(&director,1));
  assert(dg_opacity(&director.sprites[1])==30); // Same span rewind retains Lingo.
+ assert(director.sprites[3].value.member==DG_ID(1,1,6));
  assert(dg_seek(&director,3));
  assert(dg_opacity(&director.sprites[1])==75); // An authored blend delta releases it.
+ assert(director.sprites[3].value.member==DG_ID(1,1,6));
  // Untouched and cleared D7+ sprite channels default to black foreground (255)
  // and white background (0 / 0xffffff) so puppeted RGBA bitmaps are not tinted white.
  assert(director.sprites[52].value.fore==255 && director.sprites[52].value.back==0);
