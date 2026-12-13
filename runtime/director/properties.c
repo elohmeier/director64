@@ -197,7 +197,9 @@ lv_t dg_get_value(lv_runtime_t *r, const char *name, lv_t owner) {
       if (ln == LN_STAGECOLOR)
         return lv_make(LV_COLOR, (int32_t)d->stage_color);
       if (ln == LN_STAGE) {
-        lv_t rect = lv_rect(r, 0, 0, 640, 480);
+        unsigned sw = d->profile.stage_width ? d->profile.stage_width : 640u;
+        unsigned sh = d->profile.stage_height ? d->profile.stage_height : 480u;
+        lv_t rect = lv_rect(r, 0, 0, (int)sw, (int)sh);
         return lv_list(r, 12,
                        (lv_t[]){lv_text(r, "rect", true), rect,
                                 lv_text(r, "sourcerect", true), rect,
@@ -260,11 +262,14 @@ lv_t dg_get_value(lv_runtime_t *r, const char *name, lv_t owner) {
       if ((ln == LN_STAGELEFT) || (ln == LN_STAGETOP))
         return lv_num(0);
       if (ln == LN_STAGERIGHT)
-        return lv_num(640);
+        return lv_num((int32_t)(d->profile.stage_width ? d->profile.stage_width : 640u));
       if (ln == LN_STAGEBOTTOM)
-        return lv_num(480);
-      if (ln == LN_DESKTOPRECTLIST)
-        return lv_list(r, 1, (lv_t[]){lv_rect(r, 0, 0, 640, 480)}, false);
+        return lv_num((int32_t)(d->profile.stage_height ? d->profile.stage_height : 480u));
+      if (ln == LN_DESKTOPRECTLIST) {
+        unsigned sw = d->profile.stage_width ? d->profile.stage_width : 640u;
+        unsigned sh = d->profile.stage_height ? d->profile.stage_height : 480u;
+        return lv_list(r, 1, (lv_t[]){lv_rect(r, 0, 0, (int)sw, (int)sh)}, false);
+      }
       if (ln == LN_MARKERLIST)
         return marker_list(r, d);
       if (ln == LN_LABELLIST)
@@ -542,7 +547,7 @@ lv_t dg_get_value(lv_runtime_t *r, const char *name, lv_t owner) {
     }
     if (ln == LN_VOLUME)
       return lv_num(d->channel_volume[lv_id(owner) - 1]);
-    if (d85 && ln == LN_PAN)
+    if (d10 && ln == LN_PAN)
       return lv_num(d->channel_pan[lv_id(owner) - 1]);
     if (ln == LN_STATUS)
       return lv_num(d->platform.sound_busy &&
@@ -1041,101 +1046,107 @@ void dg_set_value(lv_runtime_t *r, const char *name, lv_t owner, lv_t value) {
       lv_t instance = behavior_property(d, (unsigned)lv_id(owner), name);
       if (lv_type(instance) == LV_INSTANCE) {lv_set(r, NULL, name, instance, value);return;}
     }
-    int v = lv_integer(r, value);
-    if (ln == LN_LOCH) {
-      set_position(d, s, v, s->value.y);
-      s->auto_mask |= DG_POSITION;
+    if (modern && (ln == LN_ORIGINMODE || ln == LN_ORIGINH || ln == LN_ORIGINV ||
+                   ln == LN_SCALEMODE || ln == LN_TWEENED))
       return;
-    }
-    if (ln == LN_LOCV) {
-      set_position(d, s, s->value.x, v);
-      s->auto_mask |= DG_POSITION;
-      return;
-    }
-    // blendLevel is blend on Director's 0..255 scale.
-    if (d10 && ln == LN_BLENDLEVEL) {
-      ln = LN_BLEND;
-      v = v < 0 ? 0 : v > 255 ? 255 : v;
-      v = (v * 100 + 127) / 255;
-    }
-    if (ln == LN_BLEND) {
-      if (v < 0)
-        v = 0;
-      if (v > 100)
-        v = 100;
-      s->value.blend = v;
-      s->auto_mask |= DG_BLEND;
-      // Recovered scripts use blend 0 to hide, including copy-ink sprites.
-      // Score amount/flags subsequently copy back independently.
-      s->value.thickness |= DG_HAS_BLEND;
-      return;
-    }
-    if (ln == LN_WIDTH) {
-      s->value.width = v;
-      s->stretch = true;
-      s->auto_mask |= DG_WIDTH;
-      return;
-    }
-    if (ln == LN_HEIGHT) {
-      s->value.height = v;
-      s->stretch = true;
-      s->auto_mask |= DG_HEIGHT;
-      return;
-    }
-    if (ln == LN_LINESIZE) {
-      if (v < 0)
-        v = 0;
-      if (v > 14)
-        v = 14;
-      s->value.thickness = (uint8_t)((s->value.thickness & ~15u) | (unsigned)(v + 1));
-      s->auto_mask |= DG_THICKNESS;
-      return;
-    }
-    if (ln == LN_FORECOLOR || (modern && ln == LN_COLOR)) {
-      s->value.fore = v;
-      if (modern) {
-        s->value.fore_rgb = (uint32_t)v & 0xffffff;
-        if (lv_type(value) == LV_COLOR || v > 255)
-          s->value.flags |= 16;
-        else
-          s->value.flags &= ~16;
+    if (ln == LN_LOCH || ln == LN_LOCV || (d10 && ln == LN_BLENDLEVEL) || ln == LN_BLEND ||
+        ln == LN_WIDTH || ln == LN_HEIGHT || ln == LN_LINESIZE || ln == LN_FORECOLOR ||
+        (modern && (ln == LN_COLOR || ln == LN_BACKCOLOR || ln == LN_BGCOLOR)) ||
+        ln == LN_LEFT || ln == LN_RIGHT || ln == LN_TOP || ln == LN_BOTTOM) {
+      int v = lv_integer(r, value);
+      if (ln == LN_LOCH) {
+        set_position(d, s, v, s->value.y);
+        s->auto_mask |= DG_POSITION;
+        return;
       }
-      s->auto_mask |= DG_FORE;
-      return;
-    }
-    if (modern && ((ln == LN_BACKCOLOR) || (ln == LN_BGCOLOR))) {
-      s->value.back = v;
-      s->value.back_rgb = (uint32_t)v & 0xffffff;
-      if (lv_type(value) == LV_COLOR || v > 255)
-        s->value.flags |= 32;
-      else
-        s->value.flags &= ~32;
-      s->auto_mask |= DG_BACK;
-      return;
-    }
-    if (modern && (ln == LN_ORIGINMODE || ln == LN_ORIGINH || ln == LN_ORIGINV))
-      return;
-    int l, t, rr, b;
-    dg_bounds(d, (unsigned)lv_id(owner), &l, &t, &rr, &b);
-    if (ln == LN_LEFT) {
-      set_position(d, s, s->value.x + v - l, s->value.y);
-      s->auto_mask |= DG_POSITION;
-      return;
-    }
-    if (ln == LN_RIGHT) {
-      set_position(d, s, s->value.x + v - rr, s->value.y);
-      s->auto_mask |= DG_POSITION;
-      return;
-    }
-    if (ln == LN_TOP) {
-      set_position(d, s, s->value.x, s->value.y + v - t);
-      s->auto_mask |= DG_POSITION;
-      return;
-    }
-    if (ln == LN_BOTTOM) {
-      set_position(d, s, s->value.x, s->value.y + v - b);
-      s->auto_mask |= DG_POSITION;
-      return;
+      if (ln == LN_LOCV) {
+        set_position(d, s, s->value.x, v);
+        s->auto_mask |= DG_POSITION;
+        return;
+      }
+      // blendLevel is blend on Director's 0..255 scale.
+      if (d10 && ln == LN_BLENDLEVEL) {
+        ln = LN_BLEND;
+        v = v < 0 ? 0 : v > 255 ? 255 : v;
+        v = (v * 100 + 127) / 255;
+      }
+      if (ln == LN_BLEND) {
+        if (v < 0)
+          v = 0;
+        if (v > 100)
+          v = 100;
+        s->value.blend = v;
+        s->auto_mask |= DG_BLEND;
+        // Recovered scripts use blend 0 to hide, including copy-ink sprites.
+        // Score amount/flags subsequently copy back independently.
+        s->value.thickness |= DG_HAS_BLEND;
+        return;
+      }
+      if (ln == LN_WIDTH) {
+        s->value.width = v;
+        s->stretch = true;
+        s->auto_mask |= DG_WIDTH;
+        return;
+      }
+      if (ln == LN_HEIGHT) {
+        s->value.height = v;
+        s->stretch = true;
+        s->auto_mask |= DG_HEIGHT;
+        return;
+      }
+      if (ln == LN_LINESIZE) {
+        if (v < 0)
+          v = 0;
+        if (v > 14)
+          v = 14;
+        s->value.thickness = (uint8_t)((s->value.thickness & ~15u) | (unsigned)(v + 1));
+        s->auto_mask |= DG_THICKNESS;
+        return;
+      }
+      if (ln == LN_FORECOLOR || (modern && ln == LN_COLOR)) {
+        s->value.fore = v;
+        if (modern) {
+          s->value.fore_rgb = (uint32_t)v & 0xffffff;
+          if (lv_type(value) == LV_COLOR || v > 255)
+            s->value.flags |= 16;
+          else
+            s->value.flags &= ~16;
+        }
+        s->auto_mask |= DG_FORE;
+        return;
+      }
+      if (modern && ((ln == LN_BACKCOLOR) || (ln == LN_BGCOLOR))) {
+        s->value.back = v;
+        s->value.back_rgb = (uint32_t)v & 0xffffff;
+        if (lv_type(value) == LV_COLOR || v > 255)
+          s->value.flags |= 32;
+        else
+          s->value.flags &= ~32;
+        s->auto_mask |= DG_BACK;
+        return;
+      }
+      int l, t, rr, b;
+      dg_bounds(d, (unsigned)lv_id(owner), &l, &t, &rr, &b);
+      if (ln == LN_LEFT) {
+        set_position(d, s, s->value.x + v - l, s->value.y);
+        s->auto_mask |= DG_POSITION;
+        return;
+      }
+      if (ln == LN_RIGHT) {
+        set_position(d, s, s->value.x + v - rr, s->value.y);
+        s->auto_mask |= DG_POSITION;
+        return;
+      }
+      if (ln == LN_TOP) {
+        set_position(d, s, s->value.x, s->value.y + v - t);
+        s->auto_mask |= DG_POSITION;
+        return;
+      }
+      if (ln == LN_BOTTOM) {
+        set_position(d, s, s->value.x, s->value.y + v - b);
+        s->auto_mask |= DG_POSITION;
+        return;
+      }
     }
   } else if (modern && lv_type(owner) == LV_SOUND) {
     unsigned sound_max = dg_p_sound_channels(&d->profile);
@@ -1148,7 +1159,7 @@ void dg_set_value(lv_runtime_t *r, const char *name, lv_t owner, lv_t value) {
       return;
     }
     // Löwenzahn 8's hidden-object picture pans its sounds after the sprite.
-    if (d85 && (ln == LN_PAN) && lv_id(owner) >= 1 && (unsigned)lv_id(owner) <= sound_max) {
+    if (d10 && (ln == LN_PAN) && lv_id(owner) >= 1 && (unsigned)lv_id(owner) <= sound_max) {
       int pan = lv_integer(r, value);
       d->channel_pan[lv_id(owner) - 1] = (int8_t)(pan < -100 ? -100 : pan > 100 ? 100 : pan);
       return;
@@ -1234,7 +1245,7 @@ void dg_set_value(lv_runtime_t *r, const char *name, lv_t owner, lv_t value) {
         return;
       }
     }
-    if (ln == LN_PURGEPRIORITY)
+    if (ln == LN_PURGEPRIORITY || ln == LN_PRELOADTIME)
       return; // Explicit preload hint: native cache has its own bounded policy.
     if (d10) {
       // Flash playback settings on a converted member. The conversion flattens
@@ -1319,6 +1330,8 @@ void dg_set_value(lv_runtime_t *r, const char *name, lv_t owner, lv_t value) {
   if (d10 && (lv_type(owner) == LV_STRING || lv_type(owner) == LV_SYMBOL) &&
       ((ln == LN_COLOR) || (ln == LN_FORECOLOR) || (ln == LN_CHARSPACING) || (ln == LN_FONT) ||
        (ln == LN_FONTSIZE) || (ln == LN_FONTSTYLE) || (ln == LN_BGCOLOR)))
+    return;
+  if (d10 && d10_flash_set(d, name, owner, value))
     return;
   // The write twin of VOID_PROPERTY_READ: Löwenzahn 8's mountain game
   // hides sprites from a newGame that reaches them before their beginSprite
@@ -2545,12 +2558,37 @@ bool dg_call_value(lv_runtime_t *r, const char *name, unsigned argc,
   }
   if (ln == LN_PUPPETTRANSITION)
     return puppet_transition(d, argc, a);
-  if (ln == LN_GETHOURS || ln == LN_GETMINUTES || ln == LN_GETSECONDS) {
+  if ((ln == LN_PAUSE || ln == LN_CONTINUE) && argc == 0) {
+    d->source_paused = (ln == LN_PAUSE);
+    return true;
+  }
+  if (modern && (ln == LN_HANDLERS) && argc == 1 &&
+      (lv_type(a[0]) == LV_INSTANCE || lv_type(a[0]) == LV_SCRIPT)) {
+    lv_t script = lv_type(a[0]) == LV_SCRIPT ? a[0] : lv_get(r, NULL, "script", a[0]);
+    lv_t names[128];
+    unsigned count = 0;
+    const dg_movie_t *movie =
+        lv_type(script) == LV_SCRIPT ? dg_loaded(d, DG_ID_FILE(lv_id(script))) : NULL;
+    unsigned cast = DG_ID_CAST(lv_id(script));
+    if (movie && cast && cast <= movie->cast_count) {
+      const char *cast_name = movie->casts[cast - 1].name;
+      unsigned member = (uint32_t)lv_id(script) & 65535;
+      for (unsigned i = 0; i < movie->code->count && count < 128; i++) {
+        const lv_handler_t *h = &movie->code->handlers[i];
+        if (h->member == member && eq(h->cast, cast_name))
+          names[count++] = lv_symbol(r, h->name);
+      }
+    }
+    *out = lv_list(r, count, names, false);
+    return true;
+  }
+  if (ln == LN_GETHOURS || ln == LN_GETMINUTES || ln == LN_GETSECONDS || ln == LN_GETYEAR) {
     ARITY(0);
     time_t now = time(NULL);
     struct tm local = *localtime(&now);
     *out = lv_num(ln == LN_GETHOURS     ? local.tm_hour
                   : ln == LN_GETMINUTES ? local.tm_min
+                  : ln == LN_GETYEAR    ? local.tm_year + 1900
                                         : local.tm_sec);
     return true;
   }

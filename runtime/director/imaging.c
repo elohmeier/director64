@@ -1115,7 +1115,8 @@ bool dg_imaging_call(dg_runtime_t *d, const char *name, unsigned argc,
   bool mask_op = dg_eq(name, "createmask"), matte_op = dg_eq(name, "creatematte");
   if (ln != LN_DUPLICATE && ln != LN_CROP && ln != LN_GETPIXEL && ln != LN_SETPIXEL &&
       ln != LN_FILL && ln != LN_DRAW && ln != LN_COPYPIXELS && ln != LN_SETALPHA &&
-      ln != LN_EXTRACTALPHA && ln != LN_FLOODFILL && !mask_op && !matte_op) return false;
+      ln != LN_EXTRACTALPHA && ln != LN_FLOODFILL && ln != LN_TRIMWHITESPACE &&
+      !mask_op && !matte_op) return false;
   dg_image_entry_t *p = imaging_resolve(d, a[0]);
   if (!p) return true;
   *out = lv_num(1);
@@ -1251,6 +1252,33 @@ bool dg_imaging_call(dg_runtime_t *d, const char *name, unsigned argc,
     free(queue);
     dg_imaging_changed(d, p);
     *out = lv_num(1);
+    return true;
+  }
+  if (ln == LN_TRIMWHITESPACE && argc == 1) {
+    unsigned w = p->image.width, h = p->image.height;
+    unsigned min_x = w, min_y = h, max_x = 0, max_y = 0;
+    bool found = false;
+    for (unsigned y = 0; y < h; y++) {
+      const uint32_t *row = p->image.pixels + (size_t)y * w;
+      for (unsigned x = 0; x < w; x++) {
+        if ((row[x] & 0xffffffu) != 0xffffffu) {
+          if (!found) {
+            min_x = max_x = x;
+            min_y = max_y = y;
+            found = true;
+          } else {
+            if (x < min_x) min_x = x;
+            if (x > max_x) max_x = x;
+            if (y < min_y) min_y = y;
+            if (y > max_y) max_y = y;
+          }
+        }
+      }
+    }
+    dg_image_entry_t *trimmed =
+        found ? dg_imaging_copy(d, p, (int)min_x, (int)min_y, (int)max_x + 1, (int)max_y + 1)
+              : dg_imaging_copy(d, p, 0, 0, 0, 0);
+    *out = imaging_value(trimmed);
     return true;
   }
   if (ln == LN_FILL || ln == LN_DRAW) return imaging_shape(d, p, ln == LN_FILL, argc, a);

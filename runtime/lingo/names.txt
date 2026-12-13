@@ -78,6 +78,7 @@ beep
 bgcolor
 bitand
 bitdepth
+bitmap
 bitnot
 bitor
 bitxor
@@ -283,6 +284,7 @@ getsection
 gettextformat
 getvariable
 getversion
+getyear
 globals
 glucall
 glugeterrorstring
@@ -300,6 +302,7 @@ halt
 handler
 handlers
 height
+hexstring
 hilite
 hilite_chunk
 hmstoframes
@@ -356,6 +359,7 @@ loc
 loch
 loctocharpos
 locv
+locvtolinepos
 locz
 log
 longdate
@@ -385,9 +389,11 @@ mouseh
 mouseline
 mouseloc
 mousemember
+mouseoverbutton
 mouseup
 mouseupscript
 mousev
+move
 moveablesprite
 movetofront
 movie
@@ -459,8 +465,10 @@ preloadeventabort
 preloadmember
 preloadmovie
 preloadnetthing
+preloadtime
 previous
 print
+printfrom
 printomatic
 printpreview
 puppet
@@ -500,6 +508,7 @@ rightmousedown
 rightmouseup
 rollover
 rotation
+rtf
 rtkregistermac
 rtkregisterx16
 rtkregisterx32
@@ -548,6 +557,7 @@ settextlinespacing
 settextsize
 settextstyle
 setvariable
+shape
 shiftdown
 shortdate
 shorttime
@@ -622,6 +632,8 @@ title
 titlevisible
 top
 trails
+trimwhitespace
+tweened
 type
 undecompiled_bytecode
 union
@@ -632,6 +644,7 @@ usealpha
 usefastquads
 value
 vector
+vectorshape
 vertexlist
 videoheight
 videopause

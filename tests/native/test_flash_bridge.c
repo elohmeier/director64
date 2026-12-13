@@ -110,6 +110,9 @@ int main(void) {
   assert(lv_numeric(lv_get(&r, NULL, "truth", sprite)) == 1);
   dg_avm1_set(vm, object, "empty", dg_avm1_null());
   assert(lv_get(&r, NULL, "empty", sprite) == 0);
+  // Dot-property write on a Flash sprite forwards to the AVM1 root object (d10_flash_set).
+  lv_set(&r, NULL, "hs_array", sprite, text("alice,99"));
+  assert(!r.failed && !strcmp(lv_cstr(&r, lv_get(&r, NULL, "hs_array", sprite)), "alice,99"));
   lv_t input[] = {sprite, text("answer"), lv_num(42)};
   call("setVariable", 3, input);
   lv_t get[] = {sprite, text("answer")};

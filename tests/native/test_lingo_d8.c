@@ -414,6 +414,8 @@ int main(void) {
   lv_t hex = lv_text(&runtime, "0033fF", false);
   lv_t color = call("rgb", 1, &hex);
   assert(lv_type(color) == LV_COLOR && lv_id(color) == 0x0033ff);
+  text_is(lv_call_method(&runtime, &runtime.frames[0], "hexstring", color, 0, NULL), "#0033FF");
+  text_is(lv_call_method(&runtime, &runtime.frames[0], "hexstring", lv_make(LV_COLOR, 0x1a2b3c), 0, NULL), "#1A2B3C");
 
   reset();
   lv_t props = lv_literal(&runtime, "[#actor: 12, #other: 20]");

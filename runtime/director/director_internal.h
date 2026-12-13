@@ -195,6 +195,7 @@ int d10_window_member(dg_runtime_t *d, const char *cast_name,
                       lv_t value, uint32_t *id);
 bool d10_timeouts(dg_runtime_t *d);
 bool d10_flash_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out);
+bool d10_flash_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value);
 bool d10_flash_property_get(lv_runtime_t *r, lv_t object,
                             const char *name, lv_t *out);
 void d10_flash_property_changed(lv_runtime_t *r, lv_t object, const char *name);

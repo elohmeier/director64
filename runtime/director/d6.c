@@ -25,13 +25,15 @@ static inline dg_runtime_t *sound_host(dg_runtime_t *d) {
 // archive bytes never contain overlay pointers or executable Director code.
 static unsigned d6_u16(const unsigned char *p) { return (unsigned)p[0] << 8 | p[1]; }
 static void d6_put16(unsigned char *p, unsigned n) { p[0] = n >> 8; p[1] = n; }
+static const dg_vector_shape_t d6_default_vector_shape = {
+    .stroke_width = 1.0, .stroke = 0, .fill = 0, .filled = true, .closed = true,
+};
 static dg_member_t *d6_new_member(dg_runtime_t *d, unsigned file, unsigned cast,
                                  unsigned number, unsigned type) {
   const dg_movie_t *movie = dg_loaded(d, file);
-  unsigned slot = 0;
-  while (slot < d->dynamic_count && d->dynamic_members[slot].member.type) slot++;
-  bool bitmap = dg_p_d85(&d->profile) && type == 1;
-  if (!movie || (type != 3 && type != 7 && !bitmap) || slot == 32) {
+  bool d10_types = dg_p_d10(&d->profile) &&
+                   (type == 1 || type == 6 || type == 8 || type == 15);
+  if (!movie || (type != 3 && type != 7 && !d10_types)) {
     error(d, "dynamic text cast capacity/type", "unsupported"); return NULL;
   }
   if (!number) {
@@ -40,19 +42,44 @@ static dg_member_t *d6_new_member(dg_runtime_t *d, unsigned file, unsigned cast,
         number = movie->members[i].number;
     for (unsigned i = 0; i < d->dynamic_count; i++) {
       const dg_member_t *m = &d->dynamic_members[i].member;
-      if (DG_ID_FILE(m->id) == file && m->cast == cast && number < m->number) number = m->number;
+      if (m->type && DG_ID_FILE(m->id) == file && m->cast == cast && number < m->number)
+        number = m->number;
     }
     number++;
   }
-  if (number > 65535 || dg_member(d, DG_ID(file, cast, number))) {
+  if (number > 65535) {
     error(d, "dynamic member number", "invalid"); return NULL;
   }
-  unsigned index = slot;
-  if (slot == d->dynamic_count) d->dynamic_count++;
-  d->dynamic_members[index].name[0] = 0;
-  dg_member_t *m = &d->dynamic_members[index].member;
-  *m = (dg_member_t){.id=DG_ID(file, cast, number), .number=number,
-    .cast=cast, .type=type, .name=d->dynamic_members[index].name, .text="", .asset=""};
+  uint32_t target_id = DG_ID(file, cast, number);
+  unsigned slot = 32;
+  for (unsigned i = 0; i < d->dynamic_count; i++) {
+    if (d->dynamic_members[i].member.type && d->dynamic_members[i].member.id == target_id) {
+      if (dg_p_d10(&d->profile))
+        dg_cast_images_erase(d, target_id);
+      d6_erase_field(d, target_id);
+      slot = i;
+      break;
+    }
+  }
+  if (slot == 32 && dg_member(d, target_id)) {
+    error(d, "dynamic member number", "invalid"); return NULL;
+  }
+  if (slot == 32) {
+    slot = 0;
+    while (slot < d->dynamic_count && d->dynamic_members[slot].member.type) slot++;
+    if (slot == 32) {
+      error(d, "dynamic text cast capacity/type", "unsupported"); return NULL;
+    }
+    if (slot == d->dynamic_count) d->dynamic_count++;
+  }
+  d->dynamic_members[slot].name[0] = 0;
+  dg_member_t *m = &d->dynamic_members[slot].member;
+  *m = (dg_member_t){.id=target_id, .number=number,
+    .cast=cast, .type=type, .name=d->dynamic_members[slot].name, .text="", .asset=""};
+  if (type == 15) {
+    m->source_xtra = 2;
+    m->vector_shape = &d6_default_vector_shape;
+  }
   return m;
 }
 // Mutable field indices are internal, so removal can compact every parallel
@@ -356,7 +383,7 @@ bool d6_save_cast(dg_runtime_t *d, const dg_cast_t *cast) {
   unsigned char *data = malloc(capacity);
   if (!data) return false;
   memcpy(data, "D6TF\1\0", 6);
-  if (dg_p_d85(&d->profile) && dg_cast_images_count(d,cast)) data[4]=2;
+  if (dg_p_d10(&d->profile) && dg_cast_images_count(d,cast)) data[4]=2;
   unsigned at = 8, count = 0;
   for (unsigned i = 0; i < d->field_count; i++) {
     const dg_member_t *m = dg_member(d, d->field_members[i]);
@@ -370,7 +397,7 @@ bool d6_save_cast(dg_runtime_t *d, const dg_cast_t *cast) {
     memcpy(data + at, text, length); at += length; count++;
   }
   d6_put16(data + 6, count);
-  if (dg_p_d85(&d->profile) && !dg_cast_images_write(d,cast,data,capacity,&at)) { free(data); return false; }
+  if (dg_p_d10(&d->profile) && !dg_cast_images_write(d,cast,data,capacity,&at)) { free(data); return false; }
   const char *store_name = movie->code->name;
   if (dg_p_d10_family(&d->profile)) {
     const char *store = d10_cast_store(d, cast->file);
@@ -388,7 +415,7 @@ void d6_restore_cast_file(dg_runtime_t *d, const dg_cast_t *cast,
     if (!data) { error(d,"cast restore memory","allocation"); return; }
     if (!d->platform.read_file(d->context, filename, (char *)data, capacity+1u, &length)) {free(data);return;}
     unsigned at = 8, count = length >= 8 ? d6_u16(data + 6) : 0;
-    bool images = dg_p_d85(&d->profile) && length >= 8 && !memcmp(data,"D6TF\2\0",6);
+    bool images = dg_p_d10(&d->profile) && length >= 8 && !memcmp(data,"D6TF\2\0",6);
     bool valid = length >= 8 && length <= capacity && (images||!memcmp(data,"D6TF\1\0",6)) && count <= DG_FIELDS;
     unsigned numbers[DG_FIELDS], names[DG_FIELDS], name_sizes[DG_FIELDS];
     unsigned new_members = 0, new_fields = 0;
@@ -485,25 +512,58 @@ bool d6_call(dg_runtime_t *d, const char *name, unsigned argc, const lv_t *a, lv
     *out = lv_num(ln == LN_MOUSEH ? d->mouse_x : d->mouse_y);
     return true;
   }
-  if ((ln == LN_NEW) && argc==2 && lv_type(a[1])==LV_CASTLIB) {
-    unsigned type=eq(lv_cstr(r,a[0]),"field")?7:eq(lv_cstr(r,a[0]),"text")?3:0;
-    if (dg_p_d85(&d->profile)) {
-      // A font member stands in as a text member: Löwenzahn 6's paint box
+  if ((ln == LN_NEW) &&
+      ((argc == 1 && lv_type(a[0]) == LV_SYMBOL) ||
+       (argc == 2 && (lv_type(a[1]) == LV_CASTLIB || lv_type(a[1]) == LV_MEMBER)))) {
+    const char *kind = lv_cstr(r, a[0]);
+    unsigned type = eq(kind, "field") ? 7 : eq(kind, "text") ? 3 : 0;
+    if (dg_p_d10(&d->profile)) {
+      // A font member stands in as a text member: Loewenzahn 5/6+ paint box
       // makes one only to ask its fontList, then erases it.
-      if (eq(lv_cstr(r,a[0]),"font")) type=3;
-      // A bitmap holds a stage snapshot (Birthday freezes the room behind its
-      // popups): its image comes from an image assignment (d10.inc).
-      if (eq(lv_cstr(r,a[0]),"bitmap")) type=1;
+      if (eq(kind, "font")) type = 3;
+      // A bitmap holds a stage snapshot or dynamic texture; its image comes
+      // from an image assignment (imaging.c).
+      if (eq(kind, "bitmap")) type = 1;
+      if (eq(kind, "sound")) type = 6;
+      if (eq(kind, "shape")) type = 8;
+      if (eq(kind, "vectorshape")) type = 15;
     }
-    const dg_cast_t *cast = NULL;
-    if (dg_p_d10_family(&d->profile)) {
-      cast = d10_castlib(d, lv_id(a[1]));
-    } else if (lv_id(a[1]) >= 1 && (unsigned)lv_id(a[1]) <= d->movie->cast_count) {
-      cast = &d->movie->casts[lv_id(a[1]) - 1];
+    unsigned file = 0, cast_num = 0, req_number = 0;
+    if (argc == 2 && lv_type(a[1]) == LV_MEMBER) {
+      uint32_t mid = (uint32_t)lv_id(a[1]);
+      file = DG_ID_FILE(mid);
+      cast_num = DG_ID_CAST(mid);
+      req_number = mid & 65535u;
+      if (!dg_loaded(d, file)) { error(d, "new cast library", "invalid"); return true; }
+      const dg_member_t *existing = dg_member(d, mid);
+      if (existing) {
+        bool is_dyn = false;
+        for (unsigned i = 0; i < d->dynamic_count; i++)
+          if (d->dynamic_members[i].member.type && d->dynamic_members[i].member.id == mid)
+            is_dyn = true;
+        if (!is_dyn) {
+          if (existing->type == type) {
+            *out = a[1];
+            return true;
+          }
+          // Static member occupies that slot; allocate in the same cast.
+          req_number = 0;
+        }
+      }
+    } else {
+      const dg_cast_t *cast = NULL;
+      int32_t lib_id = argc == 2 ? lv_id(a[1]) : 1;
+      if (dg_p_d10_family(&d->profile)) {
+        cast = d10_castlib(d, lib_id);
+      } else if (lib_id >= 1 && (unsigned)lib_id <= d->movie->cast_count) {
+        cast = &d->movie->casts[lib_id - 1];
+      }
+      if (!cast) { error(d, "new cast library", "invalid"); return true; }
+      file = cast->file;
+      cast_num = cast->cast;
     }
-    if (!cast) { error(d,"new cast library","invalid"); return true; }
-    dg_member_t *m=d6_new_member(d,cast->file,cast->cast,0,type);
-    if(m)*out=lv_make(LV_MEMBER, (int32_t)m->id);
+    dg_member_t *m = d6_new_member(d, file, cast_num, req_number, type);
+    if (m) *out = lv_make(LV_MEMBER, (int32_t)m->id);
     return true;
   }
   if ((ln == LN_SAVE) && argc==1 && lv_type(a[0])==LV_CASTLIB) {
@@ -520,14 +580,14 @@ bool d6_call(dg_runtime_t *d, const char *name, unsigned argc, const lv_t *a, lv
   }
   // The system's installed fonts: none beyond the converted ones, so a
   // script picking a system font takes its own fallback.
-  if (dg_p_d85(&d->profile) && (ln == LN_FONTLIST) && argc == 1 && lv_type(a[0]) == LV_MEMBER) {
+  if (dg_p_d10(&d->profile) && (ln == LN_FONTLIST) && argc == 1 && lv_type(a[0]) == LV_MEMBER) {
     *out = lv_list(r, 0, NULL, false);
     return true;
   }
   if ((ln == LN_ERASE) && argc == 1 && lv_type(a[0]) == LV_MEMBER) {
     for (unsigned i = 0; i < d->dynamic_count; i++)
       if (d->dynamic_members[i].member.id == (uint32_t)lv_id(a[0])) {
-        if (dg_p_d85(&d->profile))
+        if (dg_p_d10(&d->profile))
           dg_cast_images_erase(d,(uint32_t)lv_id(a[0]));
         d6_erase_field(d, (uint32_t)lv_id(a[0]));
         d->dynamic_members[i].member = (dg_member_t){0};
@@ -536,7 +596,7 @@ bool d6_call(dg_runtime_t *d, const char *name, unsigned argc, const lv_t *a, lv
       }
     // Sweeping erase loops cover freed member numbers; an absent member
     // erases to nothing exactly as the original.
-    if (dg_p_d10_family(&d->profile) && !dg_member(d, (uint32_t)lv_id(a[0]))) {
+    if (dg_p_d10(&d->profile) && !dg_member(d, (uint32_t)lv_id(a[0]))) {
       *out = lv_num(1); return true;
     }
     error(d, "erase cast member", "only native saved text members are mutable");return true;

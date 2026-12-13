@@ -186,10 +186,13 @@ def _resolve_virtual_stream(
     if not path:
         return None
     if stream_paths:
-        if path.startswith("@"):
+        is_relative = path.startswith("@") or (
+            ":" not in path and not path.startswith(("/", "\\"))
+        )
+        if is_relative:
             parts = list(movie_dir)
-            rest = path[1:]
-            if rest.startswith((":", "/", "\\")):
+            rest = path[1:] if path.startswith("@") else path
+            if path.startswith("@") and rest.startswith((":", "/", "\\")):
                 rest = rest[1:]
             # Consecutive ':' walk up one parent directory each (Director `@::...`).
             while rest.startswith(":"):
@@ -247,9 +250,15 @@ def audit_program_streams(
             parts = parts[len(root_parts) :]
         if parts or name not in movie_dirs:
             movie_dirs[name] = parts
+        stem = Path(name).stem.upper()
+        if stem and (parts or stem not in movie_dirs):
+            movie_dirs[stem] = parts
         if parts:
             movie_dirs[f"{'__'.join(parts).upper()}__{name}"] = parts
             movie_dirs[f"{parts[-1].upper()}__{name}"] = parts
+            if stem:
+                movie_dirs[f"{'__'.join(parts).upper()}__{stem}"] = parts
+                movie_dirs[f"{parts[-1].upper()}__{stem}"] = parts
 
     if model_path and model_path.is_file():
         model = json.loads(model_path.read_text(encoding="utf-8"))
@@ -259,9 +268,13 @@ def audit_program_streams(
                 str(mv.get("sourceName") or mv.get("path") or mv.get("file") or ""),
             )
     if plan_path is None:
-        candidate_plan = program_path.parent / "conversion" / "analysis" / "dumps" / "plan.json"
-        if candidate_plan.is_file():
-            plan_path = candidate_plan
+        for candidate_plan in (
+            program_path.parent / "conversion" / "analysis" / "dumps" / "plan.json",
+            program_path.parent / "analysis" / "dumps" / "plan.json",
+        ):
+            if candidate_plan.is_file():
+                plan_path = candidate_plan
+                break
     if plan_path and plan_path.is_file():
         plan = json.loads(plan_path.read_text(encoding="utf-8"))
         for entry in plan.get("dumps", ()):
@@ -292,9 +305,11 @@ def audit_program_streams(
         ):
             candidates = _eval_stream_expr(val[2][1])
             if candidates:
-                mdir = movie_dirs.get(movie.upper())
-                if mdir is None:
-                    mdir = movie.split("__")[:-1] if "__" in movie else []
+                mdir = (
+                    movie_dirs.get(movie.upper())
+                    or movie_dirs.get(Path(movie).stem.upper())
+                    or (movie.split("__")[:-1] if "__" in movie else [])
+                )
                 missing: list[str] = []
                 for raw in candidates:
                     resolved = _resolve_virtual_stream(raw, mdir, stream_paths=stream_paths)
@@ -705,7 +720,8 @@ SUPPORTED_THE_SETTERS: frozenset[str] = frozenset(
 AUTHORING_ONLY_THE_SETTERS: frozenset[str] = frozenset({"framelabel"})
 
 SUPPORTED_TYPED_PROPS: dict[str, frozenset[str]] = {
-    "castlib": frozenset({"filename", "name", "number", "numberofmembers", "selection"}),
+    "castlib": frozenset({"filename", "name", "number", "numberofmembers"}),
+    "color": frozenset({"blue", "green", "paletteindex", "red"}),
     "image": frozenset(
         {
             "alphadepth",
@@ -765,6 +781,7 @@ SUPPORTED_TYPED_PROPS: dict[str, frozenset[str]] = {
             "hyperlinks",
             "image",
             "kerning",
+            "linecount",
             "lineheight",
             "linked",
             "loaded",
@@ -785,20 +802,26 @@ SUPPORTED_TYPED_PROPS: dict[str, frozenset[str]] = {
             "percentplayed",
             "picture",
             "playbackmode",
+            "preloadtime",
+            "purgepriority",
             "quality",
             "rect",
             "regpoint",
             "rtf",
             "scalemode",
             "script",
-            "scripttext",
             "scrolltop",
             "selection",
             "size",
+            "state",
             "static",
             "strokecolor",
             "strokewidth",
             "text",
+            "textfont",
+            "textheight",
+            "textsize",
+            "textstyle",
             "type",
             "usealpha",
             "vertexlist",
@@ -808,8 +831,71 @@ SUPPORTED_TYPED_PROPS: dict[str, frozenset[str]] = {
             "wordwrap",
         }
     ),
+    "script": frozenset({"name", "number", "scripttype"}),
     "sound": frozenset(
         {"currenttime", "elapsedtime", "endtime", "member", "pan", "status", "volume"}
+    ),
+    "sprite": frozenset(
+        {
+            "backcolor",
+            "bgcolor",
+            "blend",
+            "blendlevel",
+            "bottom",
+            "castlibnum",
+            "castnum",
+            "color",
+            "constraint",
+            "currenttime",
+            "cursor",
+            "editable",
+            "editabletext",
+            "endframe",
+            "fliph",
+            "flipv",
+            "forecolor",
+            "framerate",
+            "height",
+            "ink",
+            "left",
+            "linesize",
+            "loc",
+            "loch",
+            "locv",
+            "locz",
+            "mediabusy",
+            "member",
+            "membernum",
+            "mouseoverbutton",
+            "moveablesprite",
+            "movierate",
+            "movietime",
+            "originh",
+            "originmode",
+            "originv",
+            "pausedatstart",
+            "playbackmode",
+            "puppet",
+            "quad",
+            "rect",
+            "right",
+            "rollover",
+            "rotation",
+            "scalemode",
+            "scriptinstancelist",
+            "skew",
+            "startframe",
+            "starttime",
+            "stoptime",
+            "stretch",
+            "top",
+            "trails",
+            "tweened",
+            "type",
+            "visible",
+            "volume",
+            "width",
+        }
     ),
     "stage": frozenset({"bgcolor", "drawrect", "image", "picture", "rect", "sourcerect"}),
     "timeout": frozenset({"name", "period", "persistent", "target", "time"}),
@@ -827,12 +913,168 @@ SUPPORTED_TYPED_PROPS: dict[str, frozenset[str]] = {
             "windowtype",
         }
     ),
-    "xtra": frozenset({"name"}),
+    "xtra": frozenset({"ampvalue", "name", "resolution"}),
+}
+
+AUTHORING_ONLY_TYPED_PROPS: dict[str, frozenset[str]] = {
+    "castlib": frozenset({"selection"}),
+    "member": frozenset({"scripttext"}),
+    "sprite": frozenset({"scriptlist"}),
+}
+
+SUPPORTED_TYPED_SETTERS: dict[str, frozenset[str]] = {
+    "castlib": frozenset({"filename"}),
+    "image": frozenset({"usealpha"}),
+    "member": frozenset(
+        {
+            "alignment",
+            "antialias",
+            "antialiasthreshold",
+            "backcolor",
+            "bgcolor",
+            "border",
+            "bottomspacing",
+            "boxdropshadow",
+            "boxtype",
+            "centerregpoint",
+            "charspacing",
+            "clickmode",
+            "closed",
+            "color",
+            "curvature",
+            "defaultrect",
+            "dither",
+            "dropshadow",
+            "editable",
+            "eventpassmode",
+            "filename",
+            "fillcolor",
+            "fillmode",
+            "fixedlinespace",
+            "fixedrate",
+            "flashrect",
+            "font",
+            "fontsize",
+            "fontstyle",
+            "forecolor",
+            "hilite",
+            "image",
+            "kerning",
+            "lineheight",
+            "loop",
+            "margin",
+            "media",
+            "name",
+            "obeyscorerotation",
+            "originpoint",
+            "palette",
+            "paletteref",
+            "pattern",
+            "pausedatstart",
+            "picture",
+            "playbackmode",
+            "preloadtime",
+            "purgepriority",
+            "quality",
+            "rect",
+            "regpoint",
+            "rtf",
+            "scalemode",
+            "scrolltop",
+            "selection",
+            "static",
+            "strokecolor",
+            "strokewidth",
+            "text",
+            "textfont",
+            "textsize",
+            "textstyle",
+            "usealpha",
+            "vertexlist",
+            "volume",
+            "wordwrap",
+        }
+    ),
+    "sound": frozenset({"pan", "volume"}),
+    "sprite": frozenset(
+        {
+            "ancestor",
+            "backcolor",
+            "bgcolor",
+            "blend",
+            "blendlevel",
+            "bottom",
+            "castnum",
+            "color",
+            "constraint",
+            "cursor",
+            "editable",
+            "editabletext",
+            "fixedrate",
+            "fliph",
+            "flipv",
+            "forecolor",
+            "height",
+            "ink",
+            "left",
+            "linesize",
+            "loc",
+            "loch",
+            "locv",
+            "locz",
+            "member",
+            "membernum",
+            "moveablesprite",
+            "movierate",
+            "movietime",
+            "originh",
+            "originmode",
+            "originv",
+            "playbackmode",
+            "puppet",
+            "quad",
+            "rect",
+            "right",
+            "rotation",
+            "scalemode",
+            "scriptinstancelist",
+            "skew",
+            "starttime",
+            "stoptime",
+            "stretch",
+            "top",
+            "trails",
+            "tweened",
+            "type",
+            "visible",
+            "volume",
+            "width",
+        }
+    ),
+    "stage": frozenset({"bgcolor", "drawrect", "rect"}),
+    "timeout": frozenset({"period", "persistent", "target", "time"}),
+    "window": frozenset(
+        {
+            "drawrect",
+            "filename",
+            "modal",
+            "name",
+            "rect",
+            "title",
+            "titlevisible",
+            "visible",
+            "windowtype",
+        }
+    ),
+    "xtra": frozenset({"resolution"}),
 }
 
 SUPPORTED_TYPED_METHODS: dict[str, dict[str, frozenset[int]]] = {
     "castlib": {
         "save": frozenset({0, 1}),
+    },
+    "color": {
+        "hexstring": frozenset({0}),
     },
     "image": {
         "copypixels": frozenset({3, 4}),
@@ -847,15 +1089,20 @@ SUPPORTED_TYPED_METHODS: dict[str, dict[str, frozenset[int]]] = {
         "getpixel": frozenset({1, 2, 3}),
         "setalpha": frozenset({1}),
         "setpixel": frozenset({2, 3}),
+        "trimwhitespace": frozenset({0}),
     },
     "member": {
         "addvertex": frozenset({2, 3, 4}),
+        "charpostoloc": frozenset({1}),
         "copytoclipboard": frozenset({0}),
         "crop": frozenset({1}),
         "duplicate": frozenset({0, 1}),
         "erase": frozenset({0}),
         "fontlist": frozenset({0}),
+        "lineheight": frozenset({1}),
         "linepostolocv": frozenset({1}),
+        "loctocharpos": frozenset({1}),
+        "locvtolinepos": frozenset({1}),
         "pasteclipboardinto": frozenset({0}),
         "preload": frozenset({0, 1}),
         "unload": frozenset({0}),
@@ -940,7 +1187,31 @@ IMAGING_METHODS: frozenset[str] = frozenset(
         "getpixel",
         "setalpha",
         "setpixel",
+        "trimwhitespace",
     }
+)
+
+D85_ONLY_THE_GET: frozenset[str] = frozenset({"systemdate"})
+D85_ONLY_MEMBER_GET: frozenset[str] = frozenset({"hyperlinks"})
+D85_ONLY_CALLS: frozenset[str] = frozenset({"ampregister", "ampsetcurve", "vlist_register"})
+D10_ONLY_CALLS: frozenset[str] = frozenset(
+    {
+        "fontlist",
+        "linepostolocv",
+        "locvtolinepos",
+        "mapstagetomember",
+        "move",
+        "printfrom",
+        "setmouse",
+        "sleep",
+        "timeout",
+    }
+)
+MEMBER_NEW_TYPES: frozenset[str] = frozenset(
+    {"bitmap", "field", "font", "shape", "sound", "text", "vectorshape"}
+)
+D10_MEMBER_NEW_TYPES: frozenset[str] = frozenset(
+    {"bitmap", "font", "shape", "sound", "vectorshape"}
 )
 
 
@@ -1065,8 +1336,10 @@ def _typed_receiver(expr: object) -> str | None:
         return None
     if expr[0] in ("call", "reference") and len(expr) >= 2 and isinstance(expr[1], str):
         name = expr[1].lower()
-        if name == "field":
+        if name in ("field", "cast"):
             return "member"
+        if name in ("rgb", "paletteindex"):
+            return "color"
         if name in SUPPORTED_TYPED_PROPS:
             return name
     if (
@@ -1076,6 +1349,13 @@ def _typed_receiver(expr: object) -> str | None:
         and expr[1].lower() in ("image", "picture")
     ):
         return "image"
+    if (
+        expr[0] == "get"
+        and len(expr) == 3
+        and isinstance(expr[1], str)
+        and expr[1].lower() == "script"
+    ):
+        return "script"
     if (
         expr[0] == "the"
         and len(expr) == 2
@@ -1087,10 +1367,12 @@ def _typed_receiver(expr: object) -> str | None:
 
 
 def audit_typed_members_and_methods(program_path: Path) -> list[GlitchFinding]:
-    """Statically verify typed property accesses and method calls/arities in program.json."""
+    """Statically verify typed property reads/writes, legacy `the p of kind`, and methods."""
     if not program_path.is_file():
         return []
     program = json.loads(program_path.read_text(encoding="utf-8"))
+    handlers = program.get("handlers", ())
+    defined_props = {str(p).lower() for h in handlers for p in (h.get("properties") or ())}
     findings: list[GlitchFinding] = []
     seen: set[tuple[str, int, str, str]] = set()
 
@@ -1125,23 +1407,93 @@ def audit_typed_members_and_methods(program_path: Path) -> list[GlitchFinding]:
             )
         )
 
-    def walk(node: object, movie: str, handler_name: str, member: int, cur_line: int) -> None:
+    def check_prop(
+        movie: str,
+        member: int,
+        handler_name: str,
+        line: int,
+        recv: str,
+        prop: str,
+        *,
+        is_set: bool,
+    ) -> None:
+        if prop in AUTHORING_ONLY_TYPED_PROPS.get(recv, frozenset()):
+            return
+        # Behavior properties accessed via `sprite(n).myProp` resolve through the
+        # sprite's scriptInstanceList at runtime.
+        if recv == "sprite" and prop in defined_props:
+            return
+        if is_set:
+            allowed_set = SUPPORTED_TYPED_SETTERS.get(recv)
+            if allowed_set is not None and prop not in allowed_set:
+                record(
+                    movie,
+                    member,
+                    handler_name,
+                    line,
+                    recv,
+                    f"set:.{prop}",
+                    f"unsupported setter {recv}.{prop} = ... at line {line}",
+                )
+        else:
+            allowed_get = SUPPORTED_TYPED_PROPS.get(recv)
+            if allowed_get is not None and prop not in allowed_get:
+                record(
+                    movie,
+                    member,
+                    handler_name,
+                    line,
+                    recv,
+                    f".{prop}",
+                    f"unsupported {recv}.{prop} property at line {line}",
+                )
+
+    def walk(
+        node: object,
+        movie: str,
+        handler_name: str,
+        member: int,
+        cur_line: int,
+        *,
+        is_set_target: bool = False,
+        flash_avm: bool = False,
+    ) -> None:
         if isinstance(node, list):
             if len(node) == 3 and node[0] == "get" and isinstance(node[1], str):
                 recv = _typed_receiver(node[2])
-                if recv is not None:
-                    prop = node[1].lower()
-                    if prop not in SUPPORTED_TYPED_PROPS[recv]:
-                        record(
-                            movie,
-                            member,
-                            handler_name,
-                            cur_line,
-                            recv,
-                            f".{prop}",
-                            f"unsupported {recv}.{prop} property at line {cur_line}",
-                        )
-            elif (
+                if recv is not None and not (is_set_target and recv == "sprite" and flash_avm):
+                    check_prop(
+                        movie,
+                        member,
+                        handler_name,
+                        cur_line,
+                        recv,
+                        node[1].lower(),
+                        is_set=is_set_target,
+                    )
+                walk(node[2], movie, handler_name, member, cur_line, flash_avm=flash_avm)
+                return
+            if (
+                len(node) == 4
+                and node[0] == "property"
+                and isinstance(node[1], str)
+                and isinstance(node[2], str)
+            ):
+                kind = node[2].lower()
+                recv = "member" if kind in ("field", "cast") else kind
+                if recv in SUPPORTED_TYPED_PROPS:
+                    check_prop(
+                        movie,
+                        member,
+                        handler_name,
+                        cur_line,
+                        recv,
+                        node[1].lower(),
+                        is_set=is_set_target,
+                    )
+                walk(node[3], movie, handler_name, member, cur_line, flash_avm=flash_avm)
+                return
+            if (
                 len(node) == 4
                 and node[0] == "method"
                 and isinstance(node[1], str)
@@ -1178,6 +1530,175 @@ def audit_typed_members_and_methods(program_path: Path) -> list[GlitchFinding]:
                         )
             for item in node:
                 if isinstance(item, (dict, list)):
+                    walk(item, movie, handler_name, member, cur_line, flash_avm=flash_avm)
+            return
+        if isinstance(node, dict):
+            ln = int(node.get("line", cur_line)) if isinstance(node.get("line"), int) else cur_line
+            if node.get("op") == "set":
+                walk(
+                    node.get("target"),
+                    movie,
+                    handler_name,
+                    member,
+                    ln,
+                    is_set_target=True,
+                    flash_avm=flash_avm,
+                )
+                walk(node.get("value"), movie, handler_name, member, ln, flash_avm=flash_avm)
+                return
+            for v in node.values():
+                if isinstance(v, (dict, list)):
+                    walk(v, movie, handler_name, member, ln, flash_avm=flash_avm)
+
+    def _handler_uses_flash_avm(body: object) -> bool:
+        if isinstance(body, list):
+            if (
+                len(body) == 4
+                and body[0] == "method"
+                and isinstance(body[1], str)
+                and body[1].lower() in ("newobject", "setvariable", "getvariable")
+            ):
+                return True
+            return any(_handler_uses_flash_avm(item) for item in body)
+        if isinstance(body, dict):
+            return any(_handler_uses_flash_avm(v) for v in body.values())
+        return False
+
+    def _has_pass(body: object) -> bool:
+        if isinstance(body, list):
+            if (
+                len(body) == 3
+                and body[0] == "call"
+                and isinstance(body[1], str)
+                and body[1].lower() == "pass"
+            ):
+                return True
+            return any(_has_pass(item) for item in body)
+        if isinstance(body, dict):
+            return any(_has_pass(v) for v in body.values())
+        return False
+
+    seen_movie_lifecycle: set[tuple[str, str]] = set()
+    for handler in handlers:
+        movie = str(handler.get("movie", ""))
+        hname = str(handler.get("name", ""))
+        hlow = hname.lower()
+        stype = str(handler.get("script_type", "")).lower()
+        body = handler.get("body")
+        if stype == "moviescript" and hlow in ("startmovie", "stopmovie", "preparemovie"):
+            key = (movie, hlow)
+            if key in seen_movie_lifecycle:
+                continue
+            if not _has_pass(body):
+                seen_movie_lifecycle.add(key)
+        flash_avm_handler = _handler_uses_flash_avm(body)
+        walk(
+            body,
+            movie,
+            hname,
+            int(handler.get("member", 0)),
+            0,
+            flash_avm=flash_avm_handler,
+        )
+    return findings
+
+
+def audit_member_constructors(
+    program_path: Path, model_path: Path | None = None
+) -> list[GlitchFinding]:
+    """Statically verify `new(#memberType [, castLib|member])` calls and profile support."""
+    if not program_path.is_file():
+        return []
+    version = 850
+    extended = True
+    full_engine = False
+    if model_path and model_path.is_file():
+        model = json.loads(model_path.read_text(encoding="utf-8"))
+        movies = model.get("movies") or ()
+        version = int(movies[0].get("directorVersion") or 600) if movies else 600
+        extended = bool(model.get("extendedD6", False))
+        full_engine = bool(model.get("fullEngine", False)) or any(
+            bool(mv.get("fullEngine", False)) for mv in movies
+        )
+    d10 = version >= 850 or full_engine
+    program = json.loads(program_path.read_text(encoding="utf-8"))
+    findings: list[GlitchFinding] = []
+    seen: set[tuple[str, int, str]] = set()
+
+    def record(
+        movie: str, member: int, handler_name: str, line: int, sym: str, summary: str
+    ) -> None:
+        key = (movie, line, sym)
+        if key in seen:
+            return
+        seen.add(key)
+        findings.append(
+            GlitchFinding(
+                kind="member_constructor",
+                severity="error",
+                movie=movie,
+                frame=0,
+                context=f"static:{movie}:{member}:{handler_name}",
+                summary=summary,
+                details={
+                    "member": member,
+                    "handler": handler_name,
+                    "line": line,
+                    "member_type": sym,
+                    "director_version": version,
+                    "extended_d6": extended,
+                    "full_engine": full_engine,
+                },
+            )
+        )
+
+    def walk(node: object, movie: str, handler_name: str, member: int, cur_line: int) -> None:
+        if isinstance(node, list):
+            if (
+                len(node) == 3
+                and node[0] == "call"
+                and isinstance(node[1], str)
+                and node[1].lower() == "new"
+                and isinstance(node[2], list)
+                and node[2]
+                and isinstance(node[2][0], list)
+                and len(node[2][0]) == 2
+                and node[2][0][0] == "symbol"
+                and isinstance(node[2][0][1], str)
+            ):
+                sym = node[2][0][1].lower()
+                if sym in MEMBER_NEW_TYPES:
+                    argc = len(node[2])
+                    if argc not in (1, 2):
+                        record(
+                            movie,
+                            member,
+                            handler_name,
+                            cur_line,
+                            sym,
+                            f"new(#{sym}) called with {argc} arg(s) at line {cur_line} "
+                            "(runtime allows 1 or 2)",
+                        )
+                    elif sym in D10_MEMBER_NEW_TYPES and not d10:
+                        record(
+                            movie,
+                            member,
+                            handler_name,
+                            cur_line,
+                            sym,
+                            f"new(#{sym}) requires D10/full_engine (profile ver={version})",
+                        )
+                    elif not extended and not d10:
+                        record(
+                            movie,
+                            member,
+                            handler_name,
+                            cur_line,
+                            sym,
+                            f"new(#{sym}) requires extended_d6 or D10 (profile ver={version})",
+                        )
+            for item in node:
+                if isinstance(item, (dict, list)):
                     walk(item, movie, handler_name, member, cur_line)
             return
         if isinstance(node, dict):
@@ -1211,11 +1732,12 @@ def audit_profile_gating(
         bool(mv.get("fullEngine", False)) for mv in movies
     )
     d10 = version >= 850 or full_engine
+    d85 = version == 850
     d8 = version == 800
     d5 = version == 500
-    if d10:
-        return []
     program = json.loads(program_path.read_text(encoding="utf-8"))
+    handlers = program.get("handlers", ())
+    defined = {str(h.get("name", "")).lower() for h in handlers}
     findings: list[GlitchFinding] = []
     seen: set[tuple[str, int, str]] = set()
 
@@ -1249,7 +1771,7 @@ def audit_profile_gating(
     def walk(node: object, movie: str, handler_name: str, member: int, cur_line: int) -> None:
         if isinstance(node, dict):
             ln = int(node.get("line", cur_line)) if isinstance(node.get("line"), int) else cur_line
-            if node.get("op") == "set":
+            if node.get("op") == "set" and not d10:
                 tgt = node.get("target")
                 if isinstance(tgt, list) and len(tgt) == 2 and tgt[0] == "the" and isinstance(
                     tgt[1], str
@@ -1285,7 +1807,18 @@ def audit_profile_gating(
             tag = node[0]
             if tag == "the" and len(node) == 2 and isinstance(node[1], str):
                 prop = node[1].lower()
-                if prop in D10_ONLY_THE_GET and not (d5 and prop in ("actorlist", "rollover")):
+                if not d85 and prop in D85_ONLY_THE_GET:
+                    record(
+                        movie,
+                        member,
+                        handler_name,
+                        cur_line,
+                        f"get:the:{prop}",
+                        f"`the {prop}` requires D8.5 profile (profile ver={version})",
+                    )
+                elif not d10 and prop in D10_ONLY_THE_GET and not (
+                    d5 and prop in ("actorlist", "rollover")
+                ):
                     record(
                         movie,
                         member,
@@ -1294,43 +1827,87 @@ def audit_profile_gating(
                         f"get:the:{prop}",
                         f"`the {prop}` requires D10/full_engine (profile ver={version})",
                     )
-            elif (
-                tag == "get"
-                and len(node) == 3
-                and isinstance(node[1], str)
-                and node[1].lower() in ("image", "usealpha", "vertexlist", "centerregpoint")
-                and not d8
-            ):
+            elif tag == "get" and len(node) == 3 and isinstance(node[1], str):
                 prop = node[1].lower()
-                record(
-                    movie,
-                    member,
-                    handler_name,
-                    cur_line,
-                    f"get:.{prop}",
-                    f"`.{prop}` imaging requires D8+/full_engine (profile ver={version})",
-                )
-            elif (
-                tag == "method"
-                and len(node) == 4
-                and isinstance(node[1], str)
-                and node[1].lower() in IMAGING_METHODS
-                and not d8
-            ):
+                if not d85 and prop in D85_ONLY_MEMBER_GET and _typed_receiver(node[2]) == "member":
+                    record(
+                        movie,
+                        member,
+                        handler_name,
+                        cur_line,
+                        f"get:member.{prop}",
+                        f"`member.{prop}` requires D8.5 profile (profile ver={version})",
+                    )
+                elif not d10 and not d8 and prop in (
+                    "image",
+                    "usealpha",
+                    "vertexlist",
+                    "centerregpoint",
+                ):
+                    record(
+                        movie,
+                        member,
+                        handler_name,
+                        cur_line,
+                        f"get:.{prop}",
+                        f"`.{prop}` imaging requires D8+/full_engine (profile ver={version})",
+                    )
+            elif tag == "call" and len(node) == 3 and isinstance(node[1], str):
+                fn = node[1].lower()
+                if fn not in defined:
+                    if not d85 and fn in D85_ONLY_CALLS:
+                        record(
+                            movie,
+                            member,
+                            handler_name,
+                            cur_line,
+                            f"call:{fn}",
+                            f"`{fn}()` requires D8.5 profile (profile ver={version})",
+                        )
+                    elif not d10 and fn in D10_ONLY_CALLS:
+                        record(
+                            movie,
+                            member,
+                            handler_name,
+                            cur_line,
+                            f"call:{fn}",
+                            f"`{fn}()` requires D10/full_engine (profile ver={version})",
+                        )
+            elif tag == "method" and len(node) == 4 and isinstance(node[1], str):
                 meth = node[1].lower()
-                record(
-                    movie,
-                    member,
-                    handler_name,
-                    cur_line,
-                    f"method:.{meth}",
-                    f"`.{meth}()` imaging requires D8+/full_engine (profile ver={version})",
-                )
+                if meth not in defined:
+                    if not d85 and meth in D85_ONLY_CALLS:
+                        record(
+                            movie,
+                            member,
+                            handler_name,
+                            cur_line,
+                            f"method:.{meth}",
+                            f"`.{meth}()` requires D8.5 profile (profile ver={version})",
+                        )
+                    elif not d10 and not d8 and meth in IMAGING_METHODS:
+                        record(
+                            movie,
+                            member,
+                            handler_name,
+                            cur_line,
+                            f"method:.{meth}",
+                            f"`.{meth}()` imaging requires D8+/full_engine (profile ver={version})",
+                        )
+                    elif not d10 and meth in D10_ONLY_CALLS:
+                        record(
+                            movie,
+                            member,
+                            handler_name,
+                            cur_line,
+                            f"method:.{meth}",
+                            f"`.{meth}()` requires D10/full_engine (profile ver={version})",
+                        )
             for item in node:
                 if isinstance(item, (dict, list)):
                     walk(item, movie, handler_name, member, cur_line)
 
-    for handler in program.get("handlers", ()):
+    for handler in handlers:
         walk(
             handler.get("body"),
             str(handler.get("movie", "")),
@@ -1849,6 +2426,52 @@ def detect_revisit_leaks(
     return findings
 
 
+NATIVE_TRACE_ANOMALY_PREFIXES: tuple[str, ...] = (
+    "LABEL_UNKNOWN ",
+    "BEHAVIOR_MEMBER_ABSENT ",
+    "FRAME_CLAMPED ",
+    "XTRA_UNAVAILABLE ",
+    "MEMBER_RENAME_PENDING",
+    "CURSOR_MEMBER_EMPTY",
+    "CURSOR_MEMBER_NOT_BITMAP",
+    "TEXT_TARGET_DISAPPEARED",
+    "FLASH_FORMAT_RANGE_PENDING",
+    "SCORE_PALETTE_UNAVAILABLE ",
+)
+
+
+def detect_native_traces(
+    stderr_text: str,
+    context: str,
+    *,
+    movie: str = "",
+    frame: int = 0,
+) -> list[GlitchFinding]:
+    """Parse probe stderr NATIVE_TRACE lines for actionable runtime anomalies."""
+    counts: Counter[str] = Counter()
+    for line in stderr_text.splitlines():
+        if not line.startswith("NATIVE_TRACE "):
+            continue
+        msg = line[len("NATIVE_TRACE ") :].strip()
+        if any(msg.startswith(prefix) for prefix in NATIVE_TRACE_ANOMALY_PREFIXES):
+            counts[msg] += 1
+    out: list[GlitchFinding] = []
+    for msg, count in counts.most_common():
+        token = msg.split(" ", 1)[0]
+        out.append(
+            GlitchFinding(
+                kind="runtime_trace_anomaly",
+                severity="warning",
+                movie=movie,
+                frame=frame,
+                context=context,
+                summary=f"{count}x NATIVE_TRACE {msg}",
+                details={"token": token, "message": msg, "count": count},
+            )
+        )
+    return out
+
+
 class ProbeSession:
     """Thin RPC wrapper around platforms/web/node/probe.mjs with alert & capture tracking."""
 
@@ -2063,6 +2686,14 @@ class ProbeSession:
             )
         return out
 
+    def native_trace_findings(self, context: str = "runtime") -> list[GlitchFinding]:
+        return detect_native_traces(
+            self._read_stderr(),
+            context,
+            movie=str(self.last_state.get("movie", "")),
+            frame=int(self.last_state.get("frame", 0)),
+        )
+
     def close(self) -> None:
         try:
             if self.proc.stdin and not self.proc.stdin.closed:
@@ -2253,6 +2884,7 @@ def scan_game(
     findings.extend(audit_system_properties(program_path))
     findings.extend(audit_system_property_setters(program_path))
     findings.extend(audit_typed_members_and_methods(program_path))
+    findings.extend(audit_member_constructors(program_path, model_path))
     findings.extend(audit_profile_gating(program_path, model_path))
     total_movies = 0
     if model_path.is_file():
@@ -2321,6 +2953,7 @@ def scan_game(
                         )
                 findings.extend(session.runtime_failures)
                 findings.extend(session.script_error_findings())
+                findings.extend(session.native_trace_findings(rname))
             except RuntimeError as exc:
                 st = session.last_state
                 findings.append(
@@ -2496,6 +3129,7 @@ def scan_game(
                         )
                         findings.extend(session.runtime_failures)
                         findings.extend(session.script_error_findings())
+                        findings.extend(session.native_trace_findings(f"explore/{room_movie}"))
                     except RuntimeError as exc:
                         st = session.last_state
                         findings.append(

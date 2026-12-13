@@ -8,12 +8,14 @@ from pathlib import Path
 from director64.validate.scan import (
     audit_builtin_arities,
     audit_conversion,
+    audit_member_constructors,
     audit_profile_gating,
     audit_program_streams,
     audit_system_properties,
     audit_system_property_setters,
     audit_typed_members_and_methods,
     detect_film_oscillations,
+    detect_native_traces,
     detect_pixel_flicker,
     detect_revisit_leaks,
     detect_rewind_reversions,
@@ -763,3 +765,334 @@ def test_audit_system_setters_member_image_and_profile_gating(tmp_path: Path) ->
     assert ("set:the:timeoutlist", 1) in feats
     assert ("get:.image", 2) in feats
     assert ("method:.floodfill", 2) in feats
+
+
+def test_audit_typed_setters_legacy_properties_and_sprite_rules(tmp_path: Path) -> None:
+    program = tmp_path / "program.json"
+    program.write_text(
+        json.dumps(
+            {
+                "handlers": [
+                    {
+                        "movie": "M.DXR",
+                        "member": 1,
+                        "name": "startMovie",
+                        "script_type": "MovieScript",
+                        "properties": ["pCustomProp"],
+                        "body": [
+                            # Valid typed setters, legacy properties, color/image/member methods.
+                            {
+                                "line": 1,
+                                "op": "set",
+                                "target": ["get", "name", ["call", "window", [["string", "w"]]]],
+                                "value": ["string", "popup"],
+                            },
+                            {
+                                "line": 2,
+                                "op": "set",
+                                "target": ["property", "rtf", "member", ["number", 1]],
+                                "value": ["string", "hi"],
+                            },
+                            {
+                                "line": 3,
+                                "op": "set",
+                                "target": [
+                                    "get",
+                                    "pCustomProp",
+                                    ["call", "sprite", [["number", 5]]],
+                                ],
+                                "value": ["number", 1],
+                            },
+                            {
+                                "line": 4,
+                                "op": "set",
+                                "target": ["variable", "hx"],
+                                "value": [
+                                    "method",
+                                    "hexString",
+                                    ["call", "rgb", [["number", 1], ["number", 2], ["number", 3]]],
+                                    [],
+                                ],
+                            },
+                            {
+                                "line": 5,
+                                "op": "set",
+                                "target": ["variable", "tr"],
+                                "value": [
+                                    "method",
+                                    "trimWhiteSpace",
+                                    ["get", "image", ["call", "member", [["number", 1]]]],
+                                    [],
+                                ],
+                            },
+                            {
+                                "line": 6,
+                                "op": "set",
+                                "target": ["variable", "ln"],
+                                "value": [
+                                    "method",
+                                    "locVToLinePos",
+                                    ["call", "member", [["number", 1]]],
+                                    [["number", 10]],
+                                ],
+                            },
+                            # Invalid typed setter, legacy property, unknown sprite property.
+                            {
+                                "line": 20,
+                                "op": "set",
+                                "target": ["get", "bogus", ["call", "window", [["string", "w"]]]],
+                                "value": ["number", 1],
+                            },
+                            {
+                                "line": 21,
+                                "op": "set",
+                                "target": ["property", "bogusProp", "member", ["number", 1]],
+                                "value": ["number", 1],
+                            },
+                            {
+                                "line": 22,
+                                "op": "set",
+                                "target": ["variable", "bad"],
+                                "value": [
+                                    "get",
+                                    "notASpriteProp",
+                                    ["call", "sprite", [["number", 1]]],
+                                ],
+                            },
+                        ],
+                    },
+                    # Shadowed MovieScript startMovie without pass in earlier handler -> skipped
+                    {
+                        "movie": "M.DXR",
+                        "member": 2,
+                        "name": "startMovie",
+                        "script_type": "MovieScript",
+                        "body": [
+                            {
+                                "line": 30,
+                                "op": "set",
+                                "target": [
+                                    "get",
+                                    "visibility",
+                                    ["call", "sprite", [["number", 18]]],
+                                ],
+                                "value": ["number", 0],
+                            }
+                        ],
+                    },
+                    # Handler using Flash AVM1 bridge allows sprite.<avmProp> = ...
+                    {
+                        "movie": "M.DXR",
+                        "member": 3,
+                        "name": "loadHighscore",
+                        "script_type": "MovieScript",
+                        "body": [
+                            {
+                                "line": 40,
+                                "op": "call",
+                                "value": [
+                                    "method",
+                                    "newObject",
+                                    ["call", "sprite", [["number", 2]]],
+                                    [["string", "Array"]],
+                                ],
+                            },
+                            {
+                                "line": 41,
+                                "op": "set",
+                                "target": ["get", "hs_array", ["call", "sprite", [["number", 2]]]],
+                                "value": ["variable", "arr"],
+                            },
+                        ],
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    hits = audit_typed_members_and_methods(program)
+    got = [(h.details["receiver"], h.details["target"], h.details["line"]) for h in hits]
+    assert got == [
+        ("window", "set:.bogus", 20),
+        ("member", "set:.bogusprop", 21),
+        ("sprite", ".notaspriteprop", 22),
+    ]
+
+
+def test_audit_member_constructors_and_d85_profile_gating(tmp_path: Path) -> None:
+    program = tmp_path / "program.json"
+    model_d6 = tmp_path / "model_d6.json"
+    model_d10 = tmp_path / "model_d10.json"
+    model_d6.write_text(
+        json.dumps(
+            {
+                "extendedD6": False,
+                "fullEngine": False,
+                "movies": [{"name": "A.DXR", "directorVersion": 600}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    model_d10.write_text(
+        json.dumps(
+            {
+                "extendedD6": True,
+                "fullEngine": False,
+                "movies": [{"name": "A.DXR", "directorVersion": 1000}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    program.write_text(
+        json.dumps(
+            {
+                "handlers": [
+                    {
+                        "movie": "A.DXR",
+                        "member": 1,
+                        "name": "build",
+                        "body": [
+                            {
+                                "line": 1,
+                                "op": "call",
+                                "value": ["call", "new", [["symbol", "bitmap"]]],
+                            },
+                            {
+                                "line": 2,
+                                "op": "call",
+                                "value": [
+                                    "call",
+                                    "new",
+                                    [["symbol", "bitmap"], ["number", 1], ["number", 2]],
+                                ],
+                            },
+                            {
+                                "line": 3,
+                                "op": "set",
+                                "target": ["variable", "sd"],
+                                "value": ["the", "systemDate"],
+                            },
+                            {
+                                "line": 4,
+                                "op": "set",
+                                "target": ["variable", "hl"],
+                                "value": ["get", "hyperlinks", ["call", "member", [["number", 1]]]],
+                            },
+                            {
+                                "line": 5,
+                                "op": "call",
+                                "value": ["call", "vList_register", [["string", "k"]]],
+                            },
+                            {
+                                "line": 6,
+                                "op": "call",
+                                "value": ["call", "printFrom", [["number", 1]]],
+                            },
+                        ],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    # On D6, 1-arg new(#bitmap) lacks D10 and 3-arg new(#bitmap, 1, 2) has bad arity.
+    d6_ctor = audit_member_constructors(program, model_d6)
+    assert [(h.details["member_type"], h.details["line"]) for h in d6_ctor] == [
+        ("bitmap", 1),
+        ("bitmap", 2),
+    ]
+    # On D10, 1-arg new(#bitmap) is valid; only 3-arg new(#bitmap, 1, 2) fails.
+    d10_ctor = audit_member_constructors(program, model_d10)
+    assert [(h.details["member_type"], h.details["line"]) for h in d10_ctor] == [("bitmap", 2)]
+
+    # On D10 (ver=1000, not D8.5), D8.5-only features must be flagged while D10 printFrom passes.
+    d10_gate = audit_profile_gating(program, model_d10)
+    d10_feats = {(h.details["feature"], h.details["line"]) for h in d10_gate}
+    assert ("get:the:systemdate", 3) in d10_feats
+    assert ("get:member.hyperlinks", 4) in d10_feats
+    assert ("call:vlist_register", 5) in d10_feats
+    assert ("call:printfrom", 6) not in d10_feats
+
+    # On D6, D10-only printFrom is also flagged.
+    d6_gate = audit_profile_gating(program, model_d6)
+    assert ("call:printfrom", 6) in {(h.details["feature"], h.details["line"]) for h in d6_gate}
+
+
+def test_audit_program_streams_relative_paths_and_dcr_stem_matching(tmp_path: Path) -> None:
+    analysis = tmp_path / "analysis" / "dumps"
+    analysis.mkdir(parents=True)
+    (analysis / "plan.json").write_text(
+        json.dumps({"dumps": [{"input": "DATA/SUB/GAME.DCR"}]}),
+        encoding="utf-8",
+    )
+    program = tmp_path / "program.json"
+    streams = tmp_path / "streams.json"
+    model = tmp_path / "model.json"
+    model.write_text(json.dumps({"movies": [{"name": "GAME.DXR"}]}), encoding="utf-8")
+    streams.write_text(
+        json.dumps({"sub/audio/ok": [0, 10], "global/sfx": [10, 10]}), encoding="utf-8"
+    )
+    program.write_text(
+        json.dumps(
+            {
+                "handlers": [
+                    {
+                        "movie": "GAME.DXR",
+                        "member": 1,
+                        "name": "play",
+                        "body": [
+                            {
+                                "line": 1,
+                                "op": "call",
+                                "value": [
+                                    "call",
+                                    "sound_playfile",
+                                    [["number", 1], ["string", "audio/ok.wav"]],
+                                ],
+                            },
+                            {
+                                "line": 2,
+                                "op": "call",
+                                "value": [
+                                    "call",
+                                    "sound_playfile",
+                                    [["number", 1], ["string", "/global\\sfx.swa"]],
+                                ],
+                            },
+                            {
+                                "line": 3,
+                                "op": "call",
+                                "value": [
+                                    "call",
+                                    "sound_playfile",
+                                    [["number", 1], ["string", "audio/missing.wav"]],
+                                ],
+                            },
+                        ],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    hits = audit_program_streams(program, streams, model, media_root="DATA", stream_paths=True)
+    assert len(hits) == 1
+    assert hits[0].details["missing"] == ["sub/audio/missing"]
+
+
+def test_detect_native_traces_filters_actionable_anomalies() -> None:
+    stderr = "\n".join(
+        [
+            "unrelated log line",
+            "NATIVE_TRACE PRINT_FROM 1 1",
+            "NATIVE_TRACE LABEL_UNKNOWN foo",
+            "NATIVE_TRACE LABEL_UNKNOWN foo",
+            "NATIVE_TRACE BEHAVIOR_MEMBER_ABSENT 42",
+        ]
+    )
+    hits = detect_native_traces(stderr, "route:intro", movie="MAIN.DXR", frame=10)
+    got = [(h.kind, h.details["token"], h.details["count"]) for h in hits]
+    assert got == [
+        ("runtime_trace_anomaly", "LABEL_UNKNOWN", 2),
+        ("runtime_trace_anomaly", "BEHAVIOR_MEMBER_ABSENT", 1),
+    ]

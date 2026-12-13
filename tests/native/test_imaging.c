@@ -295,9 +295,58 @@ int main(void) {
     assert(!values.failed && lv_integer(&values, lv_get(&values, NULL, "depth", untouched)) == 32);
     lv_set(&values, NULL, "media", dup_mem, lv_get(&values, NULL, "media", untouched));
     assert(!values.failed && dg_member_image(&director, DG_ID(1, 1, 100))->width == 4);
+    // image.trimWhiteSpace() crops outer all-white rows/cols and returns 0x0 for all-white.
+    lv_t bordered = make(6, 5, 32);
+    fill(bordered, rect(0, 0, 6, 5), 0xffffff);
+    setpixel(bordered, 2, 1, 0x112233);
+    setpixel(bordered, 4, 3, 0x445566);
+    lv_t trimmed = call("trimwhitespace", 1, (lv_t[]){bordered});
+    assert(!values.failed && lv_type(trimmed) == LV_IMAGE);
+    assert(lv_integer(&values, lv_get(&values, NULL, "width", trimmed)) == 3);
+    assert(lv_integer(&values, lv_get(&values, NULL, "height", trimmed)) == 3);
+    assert(pixel(trimmed, 0, 0) == 0x112233 && pixel(trimmed, 2, 2) == 0x445566);
+    lv_t blank = make(4, 4, 32);
+    fill(blank, rect(0, 0, 4, 4), 0xffffff);
+    lv_t empty_trim = call("trimwhitespace", 1, (lv_t[]){blank});
+    assert(!values.failed && lv_type(empty_trim) == LV_IMAGE);
+    assert(lv_integer(&values, lv_get(&values, NULL, "width", empty_trim)) == 0);
+    assert(lv_integer(&values, lv_get(&values, NULL, "height", empty_trim)) == 0);
+    // 1-arg new(#bitmap), 2-arg new(#bitmap, member), and 1-arg new(#vectorShape).
+    lv_t dyn_bmp = call("new", 1, (lv_t[]){lv_symbol(&values, "bitmap")});
+    assert(!values.failed && lv_type(dyn_bmp) == LV_MEMBER);
+    lv_t slot_target = lv_make(LV_MEMBER, DG_ID(1, 1, 120));
+    lv_t slot_bmp = call("new", 2, (lv_t[]){lv_symbol(&values, "bitmap"), slot_target});
+    assert(!values.failed && lv_type(slot_bmp) == LV_MEMBER && lv_id(slot_bmp) == lv_id(slot_target));
+    lv_t dyn_vec = call("new", 1, (lv_t[]){lv_symbol(&values, "vectorshape")});
+    assert(!values.failed && lv_type(dyn_vec) == LV_MEMBER);
+    lv_t tri = lv_list(&values, 3, (lv_t[]){vertex(0, 0), vertex(4, 0), vertex(0, 4)}, false);
+    lv_set(&values, NULL, "vertexlist", dyn_vec, tri);
+    assert(!values.failed && lv_count(&values, lv_get(&values, NULL, "vertexlist", dyn_vec)) == 3);
+    // move(srcMember, dstMember) clones bitmap and erases dynamic source.
+    lv_set(&values, NULL, "image", dyn_bmp, trimmed);
+    lv_t move_dst = lv_make(LV_MEMBER, DG_ID(1, 1, 125));
+    call("move", 2, (lv_t[]){dyn_bmp, move_dst});
+    assert(!values.failed && dg_member_image(&director, DG_ID(1, 1, 125))->width == 3);
   }
   vector_patches();
   dg_images_dispose(&director);
+  // D8.0 with full_engine=true (dg_p_d10 && !dg_p_d85, e.g. loewenzahn-5) must
+  // support new(#bitmap), new(#font), fontList(), and bitmap erase without dg_p_d85.
+  {
+    dg_profile_t d8_full = dg_profile_make(800, true, true);
+    dg_init_profile(&director, &values, d8_full, (dg_platform_t){.read_image = read_image},
+                    NULL, NULL, 0, 1);
+    assert(dg_enter(&director, &movie, 1, NULL, 0));
+    lv_t bmp = call("new", 1, (lv_t[]){lv_symbol(&values, "bitmap")});
+    assert(!values.failed && lv_type(bmp) == LV_MEMBER);
+    lv_t fnt = call("new", 2, (lv_t[]){lv_symbol(&values, "font"), lv_make(LV_CASTLIB, 1)});
+    assert(!values.failed && lv_type(fnt) == LV_MEMBER);
+    lv_t fl = call("fontlist", 1, (lv_t[]){fnt});
+    assert(!values.failed && lv_type(fl) == LV_LIST);
+    call("erase", 1, (lv_t[]){bmp});
+    assert(!values.failed);
+    dg_images_dispose(&director);
+  }
   // Director 8.0 (d10=false, d85=false) must still expose Imaging Lingo, D7+
   // markerList proplists, shortDate/shortTime, ticks(), and key().
   {

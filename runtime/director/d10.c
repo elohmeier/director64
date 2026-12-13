@@ -296,7 +296,7 @@ static void d10_cast_store_bind(dg_runtime_t *d, const dg_cast_t *lib,
     for (unsigned i = 0; i < d->dynamic_count; i++) {
       dg_member_t *m = &d->dynamic_members[i].member;
       if (m->type && DG_ID_FILE(m->id) == lib->file) {
-        if (dg_p_d85(&d->profile))
+        if (dg_p_d10(&d->profile))
           dg_cast_images_erase(d,m->id);
         d6_erase_field(d, m->id);
         *m = (dg_member_t){0};
@@ -490,6 +490,19 @@ static const dg_film_layer_t *d10_flash_layer(const dg_member_t *m,
     if (frame->layers[i].name && eq(frame->layers[i].name, name))
       return &frame->layers[i];
   return NULL;
+}
+bool d10_flash_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value) {
+  if (lv_type(owner) != LV_SPRITE || lv_id(owner) < 1 || lv_id(owner) >= DG_SPRITES)
+    return false;
+  unsigned sprite = (unsigned)lv_id(owner);
+  const dg_member_t *m = dg_member(d, d->sprites[sprite].value.member);
+  if (m && m->source_xtra == 1 && m->flash_clip_count) {
+    lv_t object = 0;
+    dg_avm1_t *vm = dg_d10_avm_receiver(d, owner, &object);
+    if (vm)
+      return dg_d10_avm_property_set(d->values, object, name, value);
+  }
+  return false;
 }
 bool d10_flash_get(dg_runtime_t *d, const char *name, lv_t owner,
                           lv_t *out) {
@@ -964,6 +977,15 @@ bool d10_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
   if (linked_get(d, name, owner, out)) return true;
   unsigned ln = lv_name_id(d->values, name);
   lv_runtime_t *r = d->values;
+  if (lv_type(owner) == LV_SPRITE && ln == LN_MOUSEOVERBUTTON) {
+    *out = lv_num(0);
+    return true;
+  }
+  if ((lv_type(owner) == LV_MEMBER || lv_type(owner) == LV_FIELD) && ln == LN_RTF) {
+    const dg_member_t *m = dg_member(d, (uint32_t)lv_id(owner));
+    *out = lv_text(r, m ? d6_text(d, m) : "", false);
+    return true;
+  }
   if (lv_type(owner) == LV_SPRITE && ((ln == LN_MEDIABUSY) || (ln == LN_MOVIERATE) ||
                                       (ln == LN_CURRENTTIME) || (ln == LN_MOVIETIME) || (ln == LN_STARTTIME) ||
                                       (ln == LN_STOPTIME) || (ln == LN_VOLUME))) {
@@ -1189,14 +1211,16 @@ bool d10_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
       *out = lv_num(dg_mouse_hit(d, d->mouse_x, d->mouse_y));
       return true;
     }
-    // The authored stage is 800x600; the platform prescales at its render
-    // boundary. Scripts must observe the authored geometry.
-    if (ln == LN_STAGERIGHT) { *out = lv_num(800); return true; }
-    if (ln == LN_STAGEBOTTOM) { *out = lv_num(600); return true; }
+    // Use the profile's authored stage geometry (640x480 or 800x600);
+    // the platform prescales at its render boundary.
+    unsigned sw = d->profile.stage_width ? d->profile.stage_width : 800u;
+    unsigned sh = d->profile.stage_height ? d->profile.stage_height : 600u;
+    if (ln == LN_STAGERIGHT) { *out = lv_num((int32_t)sw); return true; }
+    if (ln == LN_STAGEBOTTOM) { *out = lv_num((int32_t)sh); return true; }
     if (ln == LN_STAGE) {
       // The stage's image is image 0: assigned to a member, it becomes the
       // platform's snapshot of what the stage shows (d10_set).
-      lv_t rect = lv_rect(r, 0, 0, 800, 600);
+      lv_t rect = lv_rect(r, 0, 0, (int)sw, (int)sh);
       *out = lv_list(r, 12,
                      (lv_t[]){lv_text(r, "rect", true), rect,
                               lv_text(r, "sourcerect", true), rect,
@@ -1208,7 +1232,7 @@ bool d10_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
       return true;
     }
     if (ln == LN_DESKTOPRECTLIST) {
-      *out = lv_list(r, 1, (lv_t[]){lv_rect(r, 0, 0, 800, 600)}, false);
+      *out = lv_list(r, 1, (lv_t[]){lv_rect(r, 0, 0, (int)sw, (int)sh)}, false);
       return true;
     }
     if (ln == LN_TIMEOUTLIST) {
@@ -1618,25 +1642,24 @@ bool d10_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value) {
     return true;
   }
   if (dg_imaging_set(d, name, owner, value)) return true;
-  // Removing an alert hook restores the default diagnostic path. This is
-  // also used by D8's common movie cleanup, before any hook was installed.
-  if (lv_type(owner) == LV_VOID && ln == LN_ALERTHOOK &&
-      lv_type(value) == LV_NUMBER && lv_numeric(value) == 0) return true;
-  if (dg_p_d85(&d->profile)) {
-    // the alertHook names a script that would answer alerts; the port's
-    // alerts are traced, never shown.
-    if (lv_type(owner) == LV_VOID && (ln == LN_ALERTHOOK)) return true;
-    // Native button state is handled by set_value before this legacy fallback.
-    if (lv_type(owner) == LV_MEMBER && (ln == LN_HILITE)) return true;
-    // A text member's insertion point: entry runs through the platform's
-    // own text box, so the selection is accepted as it stands.
-    if (lv_type(owner) == LV_MEMBER && (ln == LN_SELECTION)) return true;
-    // sprite.editable overrides the member's own setting.
-    if (lv_type(owner) == LV_SPRITE && (ln == LN_EDITABLE) && lv_id(owner) >= 0 &&
-        lv_id(owner) < DG_SPRITES) {
-      d->sprite_editable[lv_id(owner)] = lv_integer(r, value) ? 1 : -1;
-      return true;
-    }
+  // Assigning member.rtf updates the member's text content (Lernerfolg F1 help).
+  if ((lv_type(owner) == LV_MEMBER || lv_type(owner) == LV_FIELD) && ln == LN_RTF) {
+    dg_set_value(r, "text", owner, value);
+    return true;
+  }
+  // the alertHook names a script that would answer alerts; the port's
+  // alerts are traced, never shown.
+  if (lv_type(owner) == LV_VOID && (ln == LN_ALERTHOOK)) return true;
+  // Native button state is handled by set_value before this legacy fallback.
+  if (lv_type(owner) == LV_MEMBER && (ln == LN_HILITE)) return true;
+  // A text member's insertion point: entry runs through the platform's
+  // own text box, so the selection is accepted as it stands.
+  if (lv_type(owner) == LV_MEMBER && (ln == LN_SELECTION)) return true;
+  // sprite.editable overrides the member's own setting (D8/D8.5/D10).
+  if (lv_type(owner) == LV_SPRITE && (ln == LN_EDITABLE) && lv_id(owner) >= 0 &&
+      lv_id(owner) < DG_SPRITES) {
+    d->sprite_editable[lv_id(owner)] = lv_integer(r, value) ? 1 : -1;
+    return true;
   }
   // Public QuickTime sprite controls use ticks, including clip bounds.
   if (lv_type(owner) == LV_SPRITE && ((ln == LN_MOVIERATE) || (ln == LN_MOVIETIME) ||
@@ -1699,7 +1722,7 @@ bool d10_set(dg_runtime_t *d, const char *name, lv_t owner, lv_t value) {
     return true;
   }
   if ((ln == LN_TITLE) || (ln == LN_TITLEVISIBLE) || (ln == LN_WINDOWTYPE) ||
-      (ln == LN_MODAL))
+      (ln == LN_MODAL) || (ln == LN_NAME))
     return true;
   return false;
 }
@@ -1877,10 +1900,12 @@ bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
   if ((ln == LN_MENU) && argc == 1) { *out = (lv_t){0}; return true; }
   // A drive holding a file: the target has none to search.
   if ((ln == LN_BAFINDDRIVE) && argc == 2) { *out = lv_text(r, "", false); return true; }
-  // Screen geometry for the system tests: the 800x600 true-colour stage.
+  // Screen geometry for the system tests: the profile's authored stage.
   if ((ln == LN_BASCREENINFO) && argc == 1) {
     const char *what = lv_cstr(r, a[0]);
-    *out = lv_num(d10_ends_ci(what, "width") ? 800 : d10_ends_ci(what, "height") ? 600
+    unsigned sw = d->profile.stage_width ? d->profile.stage_width : 800u;
+    unsigned sh = d->profile.stage_height ? d->profile.stage_height : 600u;
+    *out = lv_num(d10_ends_ci(what, "width") ? (int32_t)sw : d10_ends_ci(what, "height") ? (int32_t)sh
                   : d10_ends_ci(what, "depth") ? 32 : 0);
     return true;
   }
@@ -2835,14 +2860,62 @@ bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
       *out = lv_num((int32_t)((target_line - 1) * pitch));
       return true;
     }
+    // member.locVToLinePos(y): 1-based line number at vertical pixel offset y
+    // (Findus Birthday getTextWidth).
+    if ((ln == LN_LOCVTOLINEPOS) && argc == 2 &&
+        (lv_type(a[0]) == LV_MEMBER || lv_type(a[0]) == LV_FIELD)) {
+      long y_px = lv_integer(r, a[1]);
+      if (y_px <= 0) {
+        *out = lv_num(1);
+        return true;
+      }
+      int pitch = (int)lv_integer(r, lv_get(r, NULL, "lineHeight", a[0]));
+      if (pitch <= 0) pitch = 14;
+      *out = lv_num((int32_t)(y_px / pitch) + 1);
+      return true;
+    }
+    // member.lineHeight(lineNum): line height in pixels for a field/text line
+    // (Findus Birthday getTextWidth).
+    if ((ln == LN_LINEHEIGHT) && argc == 2 &&
+        (lv_type(a[0]) == LV_MEMBER || lv_type(a[0]) == LV_FIELD)) {
+      *out = lv_get(r, NULL, "lineHeight", a[0]);
+      return true;
+    }
     // locToCharPos(member, point): the character at a point of the member's
     // own box, 1-based (0 where there is none).
-    if ((ln == LN_LOCTOCHARPOS) && argc == 2 && lv_type(a[0]) == LV_MEMBER && lv_type(a[1]) == LV_LIST) {
+    if ((ln == LN_LOCTOCHARPOS) && argc == 2 &&
+        (lv_type(a[0]) == LV_MEMBER || lv_type(a[0]) == LV_FIELD) && lv_type(a[1]) == LV_LIST) {
       int index = d->platform.text_char_at
                       ? d->platform.text_char_at(d->context, (uint32_t)lv_id(a[0]), 0,
                                                  lv_integer(r, lv_at(r, a[1], 1)), lv_integer(r, lv_at(r, a[1], 2)))
                       : -1;
       *out = lv_num(index + 1);
+      return true;
+    }
+    // printFrom(fromFrame [, toFrame [, reduction]]): trace print request.
+    if ((ln == LN_PRINTFROM) && argc >= 1 && argc <= 3) {
+      if (d->platform.trace) d->platform.trace(d->context, "PRINT_FROM");
+      return true;
+    }
+    // move(srcMember, dstMember): duplicate member content into dstMember
+    // (Loewenzahn 6/7/Advent Paintbox checkForGoodies).
+    if ((ln == LN_MOVE) && argc == 2 &&
+        (lv_type(a[0]) == LV_MEMBER || lv_type(a[0]) == LV_FIELD) &&
+        (lv_type(a[1]) == LV_MEMBER || lv_type(a[1]) == LV_FIELD)) {
+      lv_t dup_args[2] = {a[0], a[1]};
+      if (dg_imaging_call(d, "duplicate", 2, dup_args, out)) {
+        for (unsigned i = 0; i < d->dynamic_count; i++) {
+          if (d->dynamic_members[i].member.type &&
+              d->dynamic_members[i].member.id == (uint32_t)lv_id(a[0])) {
+            dg_cast_images_erase(d, (uint32_t)lv_id(a[0]));
+            d6_erase_field(d, (uint32_t)lv_id(a[0]));
+            d->dynamic_members[i].member = (dg_member_t){0};
+            d->dynamic_members[i].name[0] = 0;
+            break;
+          }
+        }
+        return true;
+      }
       return true;
     }
     // chunkForeColor(member, kind, first, last): the palette colour of a text

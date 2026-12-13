@@ -522,6 +522,44 @@ int main(void) {
     assert(lv_type(lv_get(&r, NULL, "comments", tmem)) == LV_STRING);
     assert(lv_id(lv_get(&r, NULL, "member", tmem)) == lv_id(tmem));
     assert(strstr(lv_cstr(&r, lv_get(&r, NULL, "html", tmem)), "<html>") != NULL);
+    // member.rtf getter/setter, member.preloadTime, locVToLinePos, lineHeight, printFrom.
+    lv_t entry = lv_make(LV_MEMBER, 0x22000c);
+    lv_set(&r, NULL, "rtf", entry, lv_text(&r, "{\\rtf1 Hello\\par World}", false));
+    assert(!r.failed && strstr(lv_cstr(&r, lv_get(&r, NULL, "rtf", entry)), "Hello") != NULL);
+    lv_set(&r, NULL, "preloadtime", entry, lv_num(5));
+    assert(!r.failed);
+    assert(lv_integer(&r, call("locvtolinepos", 2, (lv_t[]){entry, lv_num(20)})) >= 1);
+    assert(lv_integer(&r, call("lineheight", 2, (lv_t[]){entry, lv_num(1)})) > 0);
+    call("printfrom", 2, (lv_t[]){lv_num(1), lv_num(1)});
+    assert(!r.failed);
+    // window.name setter, sprite.scaleMode/tweened/mouseOverButton, sound.pan under D10.
+    lv_t w2 = lv_make(LV_WINDOW, 1);
+    lv_set(&r, NULL, "name", w2, lv_text(&r, "popup", false));
+    assert(!r.failed);
+    lv_t sp1000 = lv_make(LV_SPRITE, 1000);
+    lv_set(&r, NULL, "scalemode", sp1000, lv_symbol(&r, "autoSize"));
+    lv_set(&r, NULL, "tweened", sp1000, lv_num(1));
+    assert(lv_numeric(lv_get(&r, NULL, "mouseoverbutton", sp1000)) == 0);
+    lv_set(&r, NULL, "pan", lv_make(LV_SOUND, 1), lv_num(-25));
+    assert(!r.failed);
+    // getYear(), pause()/continue() toggling pauseState, and script.handlers() on D10.
+    assert(lv_integer(&r, call("getyear", 0, NULL)) >= 2000);
+    call("pause", 0, NULL);
+    assert(!r.failed && lv_numeric(lv_get(&r, NULL, "pausestate", (lv_t){0})) == 1);
+    call("continue", 0, NULL);
+    assert(!r.failed && lv_numeric(lv_get(&r, NULL, "pausestate", (lv_t){0})) == 0);
+    lv_t hlist = call("handlers", 1, (lv_t[]){lv_make(LV_SCRIPT, 0x210001)});
+    assert(!r.failed && lv_type(hlist) == LV_LIST && lv_count(&r, hlist) >= 1);
+    // 640x480 stage under full_engine=true (willy-werkel-cars) reports 640x480 stageRight/Bottom.
+    unsigned saved_w = d.profile.stage_width, saved_h = d.profile.stage_height;
+    d.profile.stage_width = 640;
+    d.profile.stage_height = 480;
+    assert(lv_integer(&r, lv_get(&r, NULL, "stageright", (lv_t){0})) == 640);
+    assert(lv_integer(&r, lv_get(&r, NULL, "stagebottom", (lv_t){0})) == 480);
+    assert(lv_integer(&r, call("bascreeninfo", 1, (lv_t[]){lv_text(&r, "width", false)})) == 640);
+    assert(lv_integer(&r, call("bascreeninfo", 1, (lv_t[]){lv_text(&r, "height", false)})) == 480);
+    d.profile.stage_width = saved_w;
+    d.profile.stage_height = saved_h;
   }
   assert(!r.failed);
  }

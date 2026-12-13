@@ -2583,6 +2583,13 @@ static bool builtin(lv_runtime_t *r, const char *name, unsigned argc,
     *result = lv_chunk(r, "char", args[0], args[1], args[2]);
     return true;
   }
+  if (ln == LN_HEXSTRING && argc == 1 && lv_type(args[0]) == LV_COLOR) {
+    uint32_t rgb = (uint32_t)lv_id(args[0]) & 0xffffffu;
+    char hex[10];
+    snprintf(hex, sizeof(hex), "#%06X", (unsigned)rgb);
+    *result = lv_text(r, hex, false);
+    return true;
+  }
   if (ln == LN_OFFSET) {
     if (argc == 3) {
       if (lv_type(args[0]) != LV_LIST || lv_count(r, args[0]) != 4) {
@@ -2891,8 +2898,19 @@ static lv_flow_t invoke(lv_runtime_t *r, lv_frame_t *f, const char *name,
       return expression ? lv_invoke_method_expr(r, f, name, args[0], argc - 1, args + 1) :
                           lv_invoke_method(r, f, name, args[0], argc - 1, args + 1);
   }
+  bool is_member_new = false;
+  if (ln == LN_NEW && (argc == 1 || argc == 2) && lv_type(args[0]) == LV_SYMBOL) {
+    const char *kind = lv_cstr(r, args[0]);
+    if (equal_text(kind, "bitmap") || equal_text(kind, "field") || equal_text(kind, "text") ||
+        equal_text(kind, "font") || equal_text(kind, "sound") || equal_text(kind, "vectorshape") ||
+        equal_text(kind, "shape")) {
+      is_member_new = argc == 1 || lv_type(args[1]) == LV_CASTLIB ||
+                      lv_type(args[1]) == LV_MEMBER;
+    }
+  }
   if ((argc == 1 && lv_type(args[0]) == LV_CASTLIB && (ln == LN_SAVE)) ||
-      (argc == 2 && lv_type(args[1]) == LV_CASTLIB && (ln == LN_NEW))) {
+      (argc == 2 && lv_type(args[1]) == LV_CASTLIB && (ln == LN_NEW)) ||
+      is_member_new) {
     lv_t result = {0}; bool yield = false;
     if (!builtin(r, name, argc, args, &result, &yield)) lv_fail(r, "missing mutable cast service");
     r->result = result;

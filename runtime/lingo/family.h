@@ -54,8 +54,8 @@ static inline dg_profile_t dg_profile_make(uint16_t version, bool extended_d6, b
       .extended_d6 = extended_d6,
       .full_engine = full_engine,
       .d85 = d85,
-      .stage_width = 640,
-      .stage_height = 480,
+      .stage_width = version >= 850 ? 800u : 640u,
+      .stage_height = version >= 850 ? 600u : 480u,
       .save_slot_bytes = 65536u,
   };
 }
