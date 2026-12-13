@@ -6,8 +6,13 @@
 
 #![allow(non_camel_case_types)]
 
+pub mod c_abi;
 pub mod c_alloc;
+pub mod c_helpers;
 pub mod compositor;
 pub mod director;
 pub mod interaction;
+pub mod package;
 pub mod packed_asset;
+pub mod printing;
+pub mod session_input;
