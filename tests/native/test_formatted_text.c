@@ -19,16 +19,32 @@ static const dg_text_style_t styles[]={
 static const dg_text_format_t formats[]={
  {.offset=0,.rgb=0xff0000,.font=1,.size=12,.face=1,.align=1,.ascent=11,.line_height=14},
  {.offset=2,.rgb=0x0000ff,.font=2,.size=24,.face=2,.align=1,.ascent=21,.line_height=28}};
+static const dg_text_format_t unembedded_formats[]={
+ {.offset=0,.rgb=0x0000ff,.font=0,.size=24,.face=1,.align=1,.ascent=26,.line_height=33},
+ {.offset=2,.rgb=0xff0000,.font=0,.size=24,.face=1,.align=1,.ascent=26,.line_height=33}};
 static const dg_member_t members[]={
  {.id=DG_ID(1,1,1),.number=1,.cast=1,.type=3,.width=64,.height=40,.name="Mixed",.text="ABCD",
   .text_style=&styles[0],.text_formats=formats,.text_format_count=2},
  {.id=DG_ID(1,1,2),.number=2,.cast=1,.type=3,.name="Other font",.text_style=&styles[1]},
  {.id=DG_ID(1,1,3),.number=3,.cast=1,.type=3,.width=64,.height=40,.name="Unembedded",.text="Comic",
-  .text_style=&styles[2]}};
+  .text_style=&styles[2]},
+ {.id=DG_ID(1,1,4),.number=4,.cast=1,.type=3,.width=64,.height=40,.name="UnembeddedRich",.text="Hi\rLo",
+  .text_style=&styles[2],.text_formats=unembedded_formats,.text_format_count=2}};
 static const dg_frame_t frames[]={{0,0}};
 static const dg_movie_t movie={.id=1,.code=&code,.tempo=30,.casts=casts,.cast_count=1,
- .members=members,.member_count=3,.frames=frames,.frame_count=1,.stage_color=0xffffff,.palette=palette};
+ .members=members,.member_count=4,.frames=frames,.frame_count=1,.stage_color=0xffffff,.palette=palette};
+static const dg_member_t nofont_members[]={
+ {.id=DG_ID(1,1,1),.number=1,.cast=1,.type=3,.width=64,.height=40,.name="OnlyUnembedded",.text="Hi",
+  .text_style=&styles[2],.text_formats=unembedded_formats,.text_format_count=2}};
+static const dg_movie_t nofont_movie={.id=1,.code=&code,.tempo=30,.casts=casts,.cast_count=1,
+ .members=nofont_members,.member_count=1,.frames=frames,.frame_count=1,.stage_color=0xffffff,.palette=palette};
+static bool checking_unembedded;
 static void check_formats(const dg_text_format_t *f,unsigned n) {
+ for(unsigned i=0;i<n;i++)assert(f[i].font!=0);
+ if(checking_unembedded) {
+  assert(n==2&&f[0].font==2&&f[1].font==2&&f[0].size==24&&f[1].size==24);
+  return;
+ }
  assert(n==2&&f[0].offset==0&&f[1].offset==2&&f[0].rgb==0xff0000&&f[1].rgb==0x0000ff);
  assert(f[0].font==(expected_font?expected_font:1)&&f[1].font==2);
  assert(f[0].size==(expected_size?expected_size:12)&&f[1].size==(expected_size?expected_size:24));
@@ -36,7 +52,7 @@ static void check_formats(const dg_text_format_t *f,unsigned n) {
  assert(f[0].align==(expected_align<99?expected_align:1)&&f[1].align==(expected_align<99?expected_align:1));
 }
 static bool rich_text(void *ctx,const char *text,int width,int height,const dg_text_format_t *f,unsigned n,uint32_t *pixels) {
- (void)ctx;assert(!strcmp(text,"ABCD"));check_formats(f,n);rich_calls++;
+ (void)ctx;assert(checking_unembedded||!strcmp(text,"ABCD"));check_formats(f,n);rich_calls++;
  for(int y=0;y<height;y++)for(int x=0;x<width;x++)pixels[y*width+x]=x<width/2?0x800000ffu:0xffff0000u;
  return true;
 }
@@ -75,6 +91,24 @@ int main(void) {
  lv_set(&values,NULL,"text",member,lv_text(&values,"new",false));draw();assert(normal_calls>0);
  // Unembedded system fonts (font_id == 0) must never pass invalid font 0 to the host.
  director.sprites[1].value.member=members[2].id;
- normal_calls=0;draw();assert(!values.failed);
+ normal_calls=0;draw();assert(!values.failed&&normal_calls==1);
+ // Formatted runs with font == 0 resolve to an embedded movie font when available.
+ checking_unembedded=true;rich_calls=0;
+ director.sprites[1].value.member=members[3].id;
+ draw();assert(!values.failed&&rich_calls==1);
+ // Live per-line formatting mutations on an unembedded member also resolve font == 0.
+ lv_t unembedded=lv_make(LV_MEMBER,members[3].id);
+ lv_set(&values,NULL,"text",unembedded,lv_text(&values,"First\rSecond",false));
+ lv_t range=lv_list(&values,6,(lv_t[]){lv_symbol(&values,"_textRange"),unembedded,
+   lv_symbol(&values,"kind"),lv_symbol(&values,"line"),lv_symbol(&values,"first"),lv_num(1)},true);
+ lv_set(&values,NULL,"color",range,lv_make(LV_COLOR,0x00ff00u));
+ rich_calls=0;draw();assert(!values.failed&&rich_calls==1);
+ // When no embedded font exists in the movie at all, fall back cleanly to builtin text.
+ wc_release(&compositor);checking_unembedded=false;rich_calls=0;normal_calls=0;
+ wc_init(&compositor,(wc_host_t){.text=normal_text,.layout=normal_layout,.rich_text=rich_text,.rich_layout=rich_layout},1024);
+ dg_init(&director,&values,(dg_platform_t){.text_position=position},NULL,NULL,0,1);
+ assert(dg_enter(&director,&nofont_movie,1,NULL,0));
+ director.sprites[1]=(dg_sprite_t){.value={.member=nofont_members[0].id,.type=16,.width=64,.height=40,.blend=100},.visible=true};
+ draw();assert(!values.failed&&rich_calls==0&&normal_calls==1);
  wc_release(&compositor);puts("rich text: source styles, RGBA/alpha, cache, geometry and whole-field edits passed");
 }

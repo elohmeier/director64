@@ -1036,7 +1036,7 @@ static void draw_flash_overlays(wc_t *c, dg_runtime_t *d, unsigned channel,
     int t = at + (int)(fy * sy) + 2;
     int r = al + (int)((fx + fw - field->margin_right) * sx) - 2;
     int b = at + (int)((fy + fh) * sy);
-    if(!wc_draw_text(c, wrapped, &style, color & 0xffffffu, opacity * 255 / 100, l, t, r, b,
+    if(!wc_draw_text(c, wrapped, style.font ? &style : NULL, color & 0xffffffu, opacity * 255 / 100, l, t, r, b,
               NULL, 0, 0)) lv_fail(d->values,"Flash text rasterization failed: font, allocation or dimensions");
   }
 }

@@ -332,9 +332,9 @@ const wc_text_style_t *wc_member_text_style(dg_runtime_t *d, const dg_member_t *
     }
     if (!authored->font && !d->values->failed) {
       // Unembedded system fonts (e.g. Comic Sans MS in Loewenzahn Advent) carry
-      // font_id 0; resolve them to the movie's recovered Arial/embedded face on
-      // D8.5 rather than passing invalid font id 0 to the host rasterizer.
-      const dg_text_style_t *fb = dg_p_d85(&d->profile) ? fallback_font_style(d, authored->size) : NULL;
+      // font_id 0; resolve them to the movie's recovered Arial/embedded face
+      // rather than passing invalid font id 0 to the host rasterizer.
+      const dg_text_style_t *fb = fallback_font_style(d, authored->size);
       if (fb && fb->font_id) {
         authored->font = fb->font_id;
         if (st && st->font_name && d->platform.trace) {
@@ -395,9 +395,10 @@ static const dg_text_format_t *member_text_formats_base(dg_runtime_t *d,const dg
 const dg_text_format_t *wc_member_text_formats(dg_runtime_t *d,const dg_member_t *m,
                           const char *text,const wc_text_style_t *base,unsigned *count) {
   const dg_text_format_t *formats=member_text_formats_base(d,m,text,base,count);
+  unsigned flags=0;
   if (dg_p_cap_text_box(&d->profile)) {
     dg_text_box_settings_t box;
-    unsigned flags=m->text_box_present?DG_TEXT_CLASSIC_FIELD:0;
+    flags=m->text_box_present?DG_TEXT_CLASSIC_FIELD:0;
     if(dg_text_box_settings(d,m->id,&box) && !box.wrap)flags|=DG_TEXT_NO_WRAP;
     if(flags && !formats && base && base->font) {
       static dg_text_format_t single;
@@ -416,13 +417,23 @@ const dg_text_format_t *wc_member_text_formats(dg_runtime_t *d,const dg_member_t
         .line_height=(int16_t)base->line_height,.rgb=rgb};
       formats=&single;*count=1;
     }
-    if(flags && formats && *count<=4096) {
-      static dg_text_format_t adjusted[4096];memcpy(adjusted,formats,*count*sizeof(*adjusted));
-      for(unsigned i=0;i<*count;i++)adjusted[i].layout_flags|=(uint16_t)flags;
-      return adjusted;
+  }
+  if(!formats || !*count || *count>4096)return formats;
+  bool need_font=false;
+  for(unsigned i=0;i<*count;i++)
+    if(!formats[i].font){need_font=true;break;}
+  if(!flags && !need_font)return formats;
+  static dg_text_format_t adjusted[4096];
+  memcpy(adjusted,formats,*count*sizeof(*adjusted));
+  for(unsigned i=0;i<*count;i++) {
+    if(flags)adjusted[i].layout_flags|=(uint16_t)flags;
+    if(!adjusted[i].font) {
+      const dg_text_style_t *fb=fallback_font_style(d,adjusted[i].size?adjusted[i].size:12);
+      if(!fb || !fb->font_id){*count=0;return NULL;}
+      adjusted[i].font=fb->font_id;
     }
   }
-  return formats;
+  return adjusted;
 }
 static int member_layout(wc_t *c,dg_runtime_t *d,const dg_member_t *m,const char *text,
                          int width,int height,const wc_text_style_t *style) {
