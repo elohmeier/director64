@@ -56,7 +56,8 @@ files retain their existing layout.
 The version code is the minutes since 2026, so every build installs as an
 update and the TV launcher refreshes its cached icon and banner. With
 ImageMagick present, the build draws the icon and Google TV banner from
-`games/<slug>/cover.*` (local box art, never committed) or from the title
+`games/<slug>/cover.*` (falling back to the front cover under
+`media/<slug>/artwork/`, both local and never committed) or from the title
 alone.
 
 Games can set `title = "Short title"` in their `game.toml`'s `[android]` table for the

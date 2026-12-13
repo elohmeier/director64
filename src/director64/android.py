@@ -167,10 +167,56 @@ def makefile(game: GameSpec, output: Path, abis: list[str], *, validation: bool 
     return path
 
 
+_COVER_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
+_ARTWORK_SKIP_TOKENS = (
+    "back",
+    "disc",
+    "cd",
+    "spine",
+    "inside",
+    "poster",
+    "gameplay",
+    "ring",
+    "full",
+    "schachteltheater",
+)
+
+
+def _artwork_rank(path: Path) -> tuple[int, int, str]:
+    stem = path.stem.lower()
+    ext = path.suffix.lower()
+    ext_rank = 0 if ext in {".png", ".jpg", ".jpeg", ".webp"} else 1
+    if "cover" in stem:
+        tier = 0
+    elif "jewelcase_front" in stem or "case_front" in stem:
+        tier = 1
+    elif "front" in stem:
+        tier = 2
+    else:
+        tier = 3
+    return (tier, ext_rank, path.name.lower())
+
+
 def cover(game: GameSpec) -> Path | None:
-    """The game's box art, games/<slug>/cover.*: local, never committed."""
-    found = sorted(game.directory.glob("cover.*"))
-    return found[0] if found else None
+    """The game's box art: local games/<slug>/cover.*, falling back to the front
+    cover image under media/<slug>/artwork/ (both local, never committed)."""
+    found = sorted(p for p in game.directory.glob("cover.*") if p.is_file())
+    if found:
+        return found[0]
+    art_dir = game.root / "media" / game.slug / "artwork"
+    if not art_dir.is_dir():
+        return None
+    images = [
+        p for p in art_dir.iterdir()
+        if p.is_file() and p.suffix.lower() in _COVER_EXTENSIONS
+    ]
+    candidates = [
+        p for p in images
+        if not any(token in p.stem.lower() for token in _ARTWORK_SKIP_TOKENS)
+    ]
+    if not candidates:
+        return None
+    return min(candidates, key=_artwork_rank)
 
 
 def artwork(game: GameSpec, res: Path) -> None:
@@ -181,10 +227,11 @@ def artwork(game: GameSpec, res: Path) -> None:
     if not magick:
         return
     font = str(game.root / runtime_build.FONT)
+    art = cover(game)
     title = [
         "(",
         "-size",
-        "262x240" if cover(game) else "560x220",
+        "262x240" if art else "560x220",
         "-background",
         "none",
         "-fill",
@@ -198,10 +245,9 @@ def artwork(game: GameSpec, res: Path) -> None:
     ]
     banner = res / "drawable-xhdpi/banner.png"
     banner.parent.mkdir(parents=True, exist_ok=True)
-    art = cover(game)
+    icon = res / "drawable-xhdpi/icon.png"
+    icon.parent.mkdir(parents=True, exist_ok=True)
     if art:
-        icon = res / "drawable-xhdpi/icon.png"
-        icon.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(
             [
                 magick,
@@ -214,6 +260,8 @@ def artwork(game: GameSpec, res: Path) -> None:
                 "center",
                 "-extent",
                 "192x192",
+                "-depth",
+                "8",
                 "-strip",
                 str(icon),
             ],
@@ -253,6 +301,35 @@ def artwork(game: GameSpec, res: Path) -> None:
             "-composite",
         ]
     else:
+        subprocess.run(
+            [
+                magick,
+                "-size",
+                "192x192",
+                "gradient:#1b2735-#090a0f",
+                "(",
+                "-size",
+                "144x128",
+                "-background",
+                "none",
+                "-fill",
+                "white",
+                "-font",
+                font,
+                "-gravity",
+                "center",
+                f"caption:{launcher_title(game)}",
+                ")",
+                "-gravity",
+                "center",
+                "-composite",
+                "-depth",
+                "8",
+                "-strip",
+                str(icon),
+            ],
+            check=True,
+        )
         layout = [
             "-size",
             "640x360",
@@ -279,6 +356,8 @@ def artwork(game: GameSpec, res: Path) -> None:
             "-annotate",
             "+28+22" if art else "+0+28",
             "Director64",
+            "-depth",
+            "8",
             "-strip",
             str(banner),
         ],
@@ -328,6 +407,8 @@ def apk_input_digest(game: GameSpec, abis: list[str], *, validation: bool = Fals
     for directory in ("runtime", "platforms/android", "docker/android"):
         paths.update(p for p in (root / directory).rglob("*") if p.is_file())
     paths.update(game.directory.glob("cover.*"))
+    if (art := cover(game)) is not None:
+        paths.add(art)
     paths.update(game.directory.rglob("*.h"))
     paths.update(root / name for name in (
         "src/director64/android.py", "src/director64/android_packs.py",

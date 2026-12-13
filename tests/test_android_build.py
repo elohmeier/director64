@@ -136,3 +136,81 @@ def test_apk_receipt_tracks_selected_image_without_changing_edition(tmp_path, mo
     with pytest.raises(ValueError, match="stale build receipt"):
         android.verify_apk(game)
     assert game.source["sha256"] == edition
+
+
+def test_cover_prefers_game_dir_and_falls_back_to_media_artwork(tmp_path):
+    game = GameSpec(
+        tmp_path, "fixture", {"title": "Fixture", "port": {"director_version": 850}},
+        {"id": "src", "file": "disc.iso", "sha256": "0" * 64, "bytes": 1, "kind": "iso9660"},
+    )
+    assert android.cover(game) is None
+
+    art_dir = tmp_path / "media" / "fixture" / "artwork"
+    art_dir.mkdir(parents=True)
+    (art_dir / "00_booklet.pdf").write_bytes(b"%PDF")
+    (art_dir / "02_back.jpg").write_bytes(b"back")
+    (art_dir / "03_disc.jpg").write_bytes(b"disc")
+    assert android.cover(game) is None
+
+    box_front = art_dir / "01_box_front.jpg"
+    box_front.write_bytes(b"box")
+    assert android.cover(game) == box_front
+
+    jewel_front = art_dir / "03_jewelcase_front.jpg"
+    jewel_front.write_bytes(b"jewel")
+    assert android.cover(game) == jewel_front
+
+    cover_png = art_dir / "01_cover.png"
+    cover_png.write_bytes(b"cover")
+    assert android.cover(game) == cover_png
+
+    game.directory.mkdir(parents=True)
+    override = game.directory / "cover.jpg"
+    override.write_bytes(b"override")
+    assert android.cover(game) == override
+
+
+def test_apk_input_digest_tracks_media_artwork_cover(tmp_path, monkeypatch):
+    game, _, _ = repair_game(tmp_path)
+    for name in (
+        "src/director64/android.py", "src/director64/android_packs.py",
+        "src/director64/project.py",
+        "src/director64/runtime_build.py", runtime_build.FONT,
+        "tools/director/validate-package.c",
+    ):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("fixture")
+    monkeypatch.setattr(runtime_build, "profile_entry", lambda game: {"source": game.source})
+    monkeypatch.setattr(android, "source_digest", lambda root: "converter")
+
+    abis = ["armeabi-v7a"]
+    without_cover = android.apk_input_digest(game, abis)
+    art = tmp_path / "media" / game.slug / "artwork" / "01_cover.png"
+    art.parent.mkdir(parents=True)
+    art.write_bytes(b"cover-v1")
+    with_cover = android.apk_input_digest(game, abis)
+    assert with_cover != without_cover
+    art.write_bytes(b"cover-v2")
+    assert android.apk_input_digest(game, abis) != with_cover
+
+
+def test_artwork_generates_icon_even_without_cover(tmp_path, monkeypatch):
+    game = GameSpec(
+        tmp_path, "fixture", {"title": "Fixture Title", "port": {"director_version": 850}},
+        {"id": "src", "file": "disc.iso", "sha256": "0" * 64, "bytes": 1, "kind": "iso9660"},
+    )
+    calls = []
+    monkeypatch.setattr(android.shutil, "which", lambda name: "/usr/bin/magick")
+
+    def fake_run(cmd, check=False):
+        calls.append(cmd)
+        out = cmd[-1]
+        tmp_path.joinpath(out).write_bytes(b"PNG")
+
+    monkeypatch.setattr(android.subprocess, "run", fake_run)
+    res = tmp_path / "res"
+    android.artwork(game, res)
+    outputs = [cmd[-1] for cmd in calls]
+    assert str(res / "drawable-xhdpi/icon.png") in outputs
+    assert str(res / "drawable-xhdpi/banner.png") in outputs
