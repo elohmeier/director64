@@ -1994,6 +1994,19 @@ bool dg_call_value(lv_runtime_t *r, const char *name, unsigned argc,
     d->timer = d->ticks;
     return true;
   }
+  if (((ln == LN_CONSTRAINH) || (ln == LN_CONSTRAINV)) && argc == 2) {
+    // D2+ builtins clamp coordinates to the channel's live, inclusive bounds.
+    int channel = N(0), value = N(1);
+    *out = lv_num(0);
+    if (channel > 0 && (unsigned)channel < dg_p_sprite_limit(&d->profile)) {
+      int left, top, right, bottom;
+      dg_bounds(d, (unsigned)channel, &left, &top, &right, &bottom);
+      int low = (ln == LN_CONSTRAINH) ? left : top;
+      int high = (ln == LN_CONSTRAINH) ? right : bottom;
+      *out = lv_num(value < low ? low : value > high ? high : value);
+    }
+    return true;
+  }
   if (ln == LN_UPDATESTAGE) {
     ARITY(0);
     // Director 6 updates the stage synchronously; it does not wait a timer

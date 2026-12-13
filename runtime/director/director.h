@@ -666,7 +666,7 @@ typedef struct dg_runtime {
   int8_t sprite_editable[DG_SPRITES]; // 0 inherits the member, +/-1 overrides it.
   unsigned sel_start, sel_end, text_sprite, text_key, text_key_code, text_index;
   char text_replacement[21];
-  bool text_pending, text_reset, pass_event, cleanup_active, ending_sprites, movie_ready, quit_requested;
+  bool text_pending, text_reset, pass_event, cleanup_active, ending_sprites, beginning_sprites, movie_ready, quit_requested;
   unsigned input_stage, input_channel;
   uint32_t idle_tick, hover_tick;
   bool idle_started, idle_handled;

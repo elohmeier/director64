@@ -2488,7 +2488,7 @@ bool dg_enter(dg_runtime_t *d, const dg_movie_t *movie, unsigned frame,
   d->values->current = movie->code;
   if (extended) {
     d->behavior_channel = d->behavior_cursor = 0;
-    d->cleanup_active = d->ending_sprites = d->movie_ready = d->quit_requested = false;
+    d->cleanup_active = d->ending_sprites = d->beginning_sprites = d->movie_ready = d->quit_requested = false;
     // Cue state holds a member out of the score being left behind.
     memset(d->cue_state, 0, sizeof(d->cue_state));
   }
@@ -2677,7 +2677,9 @@ void dg_dispatch_begin_sprite(dg_runtime_t *d, unsigned channel) {
   d->begin_pending[channel] = false;
   lv_t list = r->roots[DG_BEHAVIOR_ROOT + channel];
   unsigned previous = d->current_event_sprite;
+  bool prev_begin = d->beginning_sprites;
   d->current_event_sprite = channel;
+  d->beginning_sprites = true;
   for (unsigned n = 1; n <= lv_count(r, list) && !r->failed; n++) {
     lv_t instance = lv_at(r, list, n);
     lv_t script = lv_get(r, NULL, "script", instance);
@@ -2687,6 +2689,7 @@ void dg_dispatch_begin_sprite(dg_runtime_t *d, unsigned channel) {
       lv_dispatch_method(r, r->depth ? &r->frames[r->depth - 1] : NULL,
                          "beginsprite", instance, 0, NULL);
   }
+  d->beginning_sprites = prev_begin;
   d->current_event_sprite = previous;
 }
 static void dispatch_frame_begin_sprite(dg_runtime_t *d) {
@@ -2698,7 +2701,9 @@ static void dispatch_frame_begin_sprite(dg_runtime_t *d) {
     return;
   d->frame_script_begin_pending = false;
   unsigned previous = d->current_event_sprite;
+  bool prev_begin = d->beginning_sprites;
   d->current_event_sprite = 0;
+  d->beginning_sprites = true;
   for (unsigned n = 1; n <= lv_count(r, list) && !r->failed; n++) {
     lv_t instance = lv_at(r, list, n);
     lv_t script = lv_get(r, NULL, "script", instance);
@@ -2708,6 +2713,7 @@ static void dispatch_frame_begin_sprite(dg_runtime_t *d) {
       lv_dispatch_method(r, r->depth ? &r->frames[r->depth - 1] : NULL,
                          "beginsprite", instance, 0, NULL);
   }
+  d->beginning_sprites = prev_begin;
   d->current_event_sprite = previous;
 }
 

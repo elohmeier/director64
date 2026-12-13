@@ -15,6 +15,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -212,18 +213,23 @@ class ParitySession:
         self.height = height
         env = dict(os.environ)
         env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+        # Spool stderr to an unlinked temp file instead of an undrained PIPE so
+        # verbose native traces can never fill the 64 KiB pipe buffer and deadlock.
+        self._stderr = tempfile.TemporaryFile(  # noqa: SIM115
+            mode="w+t", encoding="utf-8", errors="replace"
+        )
         self.proc = subprocess.Popen(
             [str(binary), str(site_dir), "1"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=self._stderr,
             text=True,
             env=env,
         )
         assert self.proc.stdin is not None and self.proc.stdout is not None
         boot = _state_line(self.proc.stdout)
         if not boot:
-            err = self.proc.stderr.read() if self.proc.stderr else ""
+            err = self._read_stderr()
             raise RuntimeError(f"gles-parity failed to boot:\n{err[-800:]}")
         self.last_state: dict = json.loads(boot)
         stage = self.last_state.get("stage")
@@ -231,13 +237,18 @@ class ParitySession:
             self.width = int(stage[0])
             self.height = int(stage[1])
 
+    def _read_stderr(self) -> str:
+        self._stderr.flush()
+        self._stderr.seek(0)
+        return self._stderr.read()
+
     def cmd(self, line: str) -> dict:
         assert self.proc.stdin is not None and self.proc.stdout is not None
         self.proc.stdin.write(line + "\n")
         self.proc.stdin.flush()
         resp = _state_line(self.proc.stdout)
         if not resp:
-            err = self.proc.stderr.read() if self.proc.stderr else ""
+            err = self._read_stderr()
             raise RuntimeError(f"gles-parity exited on {line!r}:\n{err[-800:]}")
         data = json.loads(resp)
         if "movie" in data and "frame" in data and "gpu_rendered" not in data:
@@ -360,6 +371,7 @@ class ParitySession:
             except Exception:
                 self.proc.kill()
                 self.proc.wait(timeout=3)
+        self._stderr.close()
 
 
 def _matches_expect(state: dict, expect: dict) -> bool:

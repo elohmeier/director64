@@ -7,7 +7,12 @@ static lv_runtime_t r;
 static unsigned begins, ended, stopped, clicks, keys, idles;
 static const lv_t member = lv_make(LV_MEMBER, 0x210004);
 static lv_flow_t begin(lv_runtime_t *v, lv_frame_t *f) {
-  begins++; lv_set(v,f,"enteredheld",f->locals[0],lv_num(0));return LV_RETURN;
+  begins++;
+  // Director disables updateStage and go during beginSprite; neither may
+  // yield inside the synchronous beginSprite fan-out or hijack navigation.
+  lv_call(v,f,"updatestage",0,NULL);
+  lv_call(v,f,"go",1,(lv_t[]){lv_num(2)});
+  lv_set(v,f,"enteredheld",f->locals[0],lv_num(0));return LV_RETURN;
 }
 static lv_flow_t end(lv_runtime_t *v, lv_frame_t *f) {
   assert(d.frame==1 && !dg_transition_ready(&d));
@@ -98,6 +103,15 @@ static void edit_contract(void) {
  assert(lv_type(lv_get(&r,NULL,"dragging",lv_make(LV_SPRITE, 1)))==LV_VOID);
  lv_set(&r,NULL,"dragging",lv_make(LV_SPRITE, 1),lv_num(1));
  assert(lv_numeric(lv_get(&r,NULL,"dragging",lv_make(LV_SPRITE, 1)))==1);
+ // sprite.constraint and constrainH/V clamp sprite positions to the constraining rect.
+ lv_set(&r,NULL,"constraint",lv_make(LV_SPRITE, 1),lv_num(3));
+ assert(lv_integer(&r,lv_get(&r,NULL,"constraint",lv_make(LV_SPRITE, 1)))==3);
+ lv_set(&r,NULL,"loch",lv_make(LV_SPRITE, 1),lv_num(999));
+ assert(lv_integer(&r,lv_get(&r,NULL,"loch",lv_make(LV_SPRITE, 1)))==200);
+ assert(lv_integer(&r,lv_call(&r,&caller,"constrainh",2,(lv_t[]){lv_num(3),lv_num(50)}))==100);
+ assert(lv_integer(&r,lv_call(&r,&caller,"constrainv",2,(lv_t[]){lv_num(3),lv_num(99)}))==24);
+ lv_set(&r,NULL,"constraint",lv_make(LV_SPRITE, 1),lv_num(0));
+ lv_set(&r,NULL,"loch",lv_make(LV_SPRITE, 1),lv_num(0));
  lv_call(&r,&caller,"puppettransition",4,(lv_t[]){lv_num(1),lv_num(2),lv_num(5),lv_num(0)});
  assert(d.transition_type==1 && d.transition_serial==1);
  // A queued text edit may outlive an animated popup's sprite.
@@ -123,6 +137,13 @@ static void hover_contract(void) {
  tick(10,10,true);tick(10,10,false);assert(clicks==1);
 }
 static void lifecycle_contract(void) {
+ dg_init(&d,&r,(dg_platform_t){0},NULL,NULL,0,1);
+ begins=ended=stopped=clicks=keys=idles=0;
+ // A pending transition must survive beginSprite's ignored updateStage/go.
+ d.transition_pending=true;d.transition_type=1;d.transition_duration=15;
+ assert(dg_enter(&d,&movie,1,NULL,0));
+ assert(dg_tick(&d,50,50,false,1000));
+ assert(!r.failed && begins==1 && d.frame==1 && d.transition_active);
  boot();assert(begins==1);assert(dg_seek(&d,2));
  assert(d.frame==1); // Old score stays readable while outgoing handlers yield.
  for(unsigned i=0;i<8 && d.frame!=2;i++){lv_collect(&r);tick(50,50,false);}

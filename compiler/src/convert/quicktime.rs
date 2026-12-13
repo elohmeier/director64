@@ -326,14 +326,11 @@ fn ima4(data: &[u8], channels: usize) -> R<Vec<i16>> {
         for (c, plane) in planes.iter_mut().enumerate() {
             let p = &block[c * 34..c * 34 + 34];
             let header = i16::from_be_bytes([p[0], p[1]]) as i32;
-            let (predictor, step_index) = (header & !0x7f, header & 0x7f);
+            let (predictor, step_index) = (header & !0x7f, (header & 0x7f).min(88));
             let (sp, si) = &mut state[c];
             if *si != step_index || (predictor - *sp).abs() > 0x7f {
                 *si = step_index;
                 *sp = predictor;
-            }
-            if *si > 88 {
-                return Err(format!("ima4 step index {si}"));
             }
             for m in 0..32 {
                 for (k, nibble) in [p[2 + m] & 15, p[2 + m] >> 4].into_iter().enumerate() {
@@ -521,11 +518,19 @@ pub fn aiff_cues(bytes: &[u8]) -> R<Vec<serde_json::Value>> {
 fn atoms_le(b: &[u8]) -> R<Vec<([u8; 4], usize, usize)>> {
     let mut out = Vec::new();
     let mut at = 12;
+    let (mut has_comm, mut has_ssnd) = (false, false);
     while at + 8 <= b.len() {
         let kind: [u8; 4] = b[at..at + 4].try_into().unwrap();
+        // Mac SoundEdit 16 occasionally appends uninitialized slack bytes after
+        // a complete COMM+SSND form (e.g. Löwenzahn 2 LEX/WETTER8, LEX/WURM4).
+        if has_comm && has_ssnd && !kind.iter().all(|c| (0x20..=0x7e).contains(c)) {
+            break;
+        }
         let size = be32(b, at + 4)? as usize;
         let end = (at + 8).checked_add(size).filter(|e| *e <= b.len())
             .ok_or("truncated AIFF chunk")?;
+        if &kind == b"COMM" { has_comm = true; }
+        if &kind == b"SSND" { has_ssnd = true; }
         out.push((kind, at + 8, end));
         at = at + 8 + size + (size & 1);
     }

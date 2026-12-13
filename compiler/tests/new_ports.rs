@@ -273,6 +273,10 @@ fn aifc_ima4_and_aiff_marker_positions_keep_source_timing() {
         aiff_cues(&bytes).unwrap()[0],
         json!({"milliseconds":1000,"name":"X"})
     );
+    // Trailing non-IFF slack after complete COMM+SSND is ignored.
+    let mut with_slack = bytes.clone();
+    with_slack.extend_from_slice(&[0x00, b'L', b'?', b'<', 0x00, 0x01, 0x48, 0x78, 0xff, 0xff]);
+    assert_eq!(aiff_wav(&with_slack).unwrap(), wav);
     let mut truncated = bytes;
     truncated.truncate(truncated.len() - 2);
     assert!(aiff_wav(&truncated).is_err());

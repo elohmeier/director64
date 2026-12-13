@@ -161,6 +161,19 @@ fn mp3_milliseconds(bytes: &[u8]) -> R<u32> {
     Ok((samples * 1000 / rate as u64) as u32)
 }
 
+fn has_audio_magic(path: &std::path::Path) -> bool {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut head = [0u8; 12];
+    let Ok(n) = std::io::Read::read(&mut file, &mut head) else {
+        return false;
+    };
+    n >= 12
+        && ((&head[..4] == b"FORM" && matches!(&head[8..12], b"AIFF" | b"AIFC"))
+            || (&head[..4] == b"RIFF" && &head[8..12] == b"WAVE"))
+}
+
 /// Pack disc audio folders (`FOLDER=DIR` specs) into one streams blob and return
 /// its `{name: [offset, length, milliseconds]}` index.
 pub fn pack_streams(
@@ -179,12 +192,15 @@ pub fn pack_streams(
             .filter(|e| e.path().is_file())
             // Scene folders can contain movies and Sound Forge peak caches
             // beside their audio. Only sound files enter the stream namespace;
-            // the decoder still validates by magic.
+            // extensionless audio files (e.g. Löwenzahn 2 AIFF-C streams) are
+            // recognized by magic, and the decoder validates every file.
             .filter(|e| {
-                e.path().extension().and_then(|s| s.to_str()).is_some_and(|s| {
-                    ["aif", "aiff", "wav", "mp3", "swa"]
-                        .contains(&s.to_ascii_lowercase().as_str())
-                })
+                let path = e.path();
+                match path.extension().and_then(|s| s.to_str()) {
+                    Some(ext) => ["aif", "aiff", "wav", "mp3", "swa"]
+                        .contains(&ext.to_ascii_lowercase().as_str()),
+                    None => has_audio_magic(&path),
+                }
             })
             .collect();
         names.sort_by_key(|e| e.file_name());
@@ -210,22 +226,20 @@ pub fn pack_streams(
                 .rsplit_once('.')
                 .map_or(name.as_str(), |(s, _)| s)
                 .to_lowercase();
-            if prefer_wav && !name.to_ascii_lowercase().ends_with(".wav") && wavs.contains(&stem) {
+            let ext = entry
+                .path()
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if prefer_wav && ext != "wav" && wavs.contains(&stem) {
                 continue;
             }
             if prefer_lossless
-                && ((wavs.contains(&stem) && !name.to_ascii_lowercase().ends_with(".wav"))
+                && ((wavs.contains(&stem) && ext != "wav")
                     || (!wavs.contains(&stem)
                         && aifs.contains(&stem)
-                        && !["aif", "aiff"].contains(
-                            &entry
-                                .path()
-                                .extension()
-                                .unwrap()
-                                .to_string_lossy()
-                                .to_ascii_lowercase()
-                                .as_str(),
-                        )))
+                        && !["aif", "aiff"].contains(&ext.as_str())))
             {
                 continue;
             }
@@ -326,5 +340,24 @@ mod tests {
     #[test]
     fn unknown_containers_are_refused() {
         assert!(browser_stream(b"OggS....").is_err());
+    }
+
+    #[test]
+    fn extensionless_audio_files_are_packed_by_magic() {
+        let dir = std::env::temp_dir().join(format!(
+            "director64-stream-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("FR03"), aiff(16, &[0x12, 0x34, 0xff, 0xfe])).unwrap();
+        std::fs::write(dir.join("NOTES"), b"not an audio file at all").unwrap();
+        let out = dir.join("streams.bin");
+        let spec = format!("DATA/SOUNDS/QUIZ={}", dir.display());
+        let index = pack_streams(&out, &[spec], false, true, None).unwrap();
+        let map = index.as_object().unwrap();
+        assert!(map.contains_key("data/sounds/quiz/fr03"));
+        assert!(!map.contains_key("data/sounds/quiz/notes"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -451,8 +451,11 @@ bool d6_call(dg_runtime_t *d, const char *name, unsigned argc, const lv_t *a, lv
   if ((ln == LN_CHARPOSTOLOC) && argc==2) {
     *out=d6_char_position(d,dg_member(d,(uint32_t)lv_id(a[0])),lv_integer(r,a[1]));return true;
   }
-  // Director suppresses score navigation while outgoing sprite callbacks run.
-  if ((ln == LN_GO) && d->ending_sprites) return true;
+  // Director suppresses score navigation and updateStage during beginSprite
+  // and endSprite callbacks (ScummVM 41ac2b31 _disableGoPlayUpdateStage).
+  if (((ln == LN_GO) || (ln == LN_UPDATESTAGE)) &&
+      (d->ending_sprites || d->beginning_sprites))
+    return true;
   if ((ln == LN_QUIT) && !argc) { d->quit_requested = true; return true; }
   if ((ln == LN_PASS) && !argc) { d->pass_event = true; return true; }
   if ((ln == LN_DONTPASSEVENT) && !argc) {

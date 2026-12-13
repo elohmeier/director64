@@ -229,19 +229,6 @@ bool d5_call(dg_runtime_t *d, const char *name, unsigned argc,
                     const lv_t *a, lv_t *out) {
   unsigned ln = lv_name_id(d->values, name);
   lv_runtime_t *r = d->values;
-  if (((ln == LN_CONSTRAINH) || (ln == LN_CONSTRAINV)) && argc == 2) {
-    // D2+ builtins clamp coordinates to the channel's live, inclusive bounds.
-    int channel = lv_integer(r, a[0]), value = lv_integer(r, a[1]);
-    *out = lv_num(0);
-    if (channel > 0 && channel < DG_SPRITES) {
-      int left, top, right, bottom;
-      dg_bounds(d, (unsigned)channel, &left, &top, &right, &bottom);
-      int low = (ln == LN_CONSTRAINH) ? left : top;
-      int high = (ln == LN_CONSTRAINH) ? right : bottom;
-      *out = lv_num(value < low ? low : value > high ? high : value);
-    }
-    return true;
-  }
   if (((ln == LN_OPENXLIB) || (ln == LN_CLOSEXLIB)) && argc == 1 &&
       (eq(basename_(lv_cstr(r, a[0])), "pmatic.dll") ||
        eq(basename_(lv_cstr(r, a[0])), "pmatic.xobj")))

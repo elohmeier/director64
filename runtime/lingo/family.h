@@ -100,7 +100,7 @@ static inline bool dg_p_modern(const dg_profile_t *p) { return !dg_p_d6_plain(p)
 static inline bool dg_p_cap_text_box(const dg_profile_t *p) { return p->extended_d6 || p->version >= 700; }
 static inline bool dg_p_d7_or_d10(const dg_profile_t *p) { return p->version == 700 || p->version >= 850; }
 static inline bool dg_p_cap_keyboard(const dg_profile_t *p) { return p->version >= 700 || p->full_engine; }
-static inline bool dg_p_cap_constraints(const dg_profile_t *p) { return p->version >= 700; }
+static inline bool dg_p_cap_constraints(const dg_profile_t *p) { return p->extended_d6 || p->version >= 700; }
 static inline bool dg_p_cap_wide(const dg_profile_t *p) { return p->version >= 700 || p->full_engine; }
 static inline bool dg_p_cap_random16(const dg_profile_t *p) { return p->version >= 700; }
 static inline unsigned dg_p_max_tempo(const dg_profile_t *p) {
