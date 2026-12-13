@@ -346,23 +346,29 @@ def test_compare_saves_normalizes_paths_associated_and_untouched():
 def test_wine_snapshot_saves_matches_globs_digits_and_aliases(tmp_path):
     from director64.validate.reference_runner import snapshot_saves
 
-    (tmp_path / "SCORE").mkdir()
-    (tmp_path / "SCORE" / "pfScore.dat").write_bytes(b"score")
-    (tmp_path / "SCORE" / "001.sav").write_bytes(b"slot1")
-    (tmp_path / "SCORE" / "abc.sav").write_bytes(b"not-digits")
-    (tmp_path / "USER.USR").write_bytes(b"usr")
-    (tmp_path / "data.cst").write_bytes(b"cst")
-    (tmp_path / "__associated__" / "SCORE").mkdir(parents=True)
-    (tmp_path / "__associated__" / "SCORE" / "pfScore.dat").write_bytes(b"resfork")
+    orig = tmp_path / "Original"
+    (orig / "SCORE").mkdir(parents=True)
+    (orig / "SCORE" / "pfScore.dat").write_bytes(b"score")
+    (orig / "SCORE" / "001.sav").write_bytes(b"slot1")
+    (orig / "SCORE" / "abc.sav").write_bytes(b"not-digits")
+    (orig / "USER.USR").write_bytes(b"usr")
+    (orig / "data.cst").write_bytes(b"cst")
+    (orig / "__associated__" / "SCORE").mkdir(parents=True)
+    (orig / "__associated__" / "SCORE" / "pfScore.dat").write_bytes(b"resfork")
 
     extra = tmp_path / "ProgramData"
     (extra / "terzio" / "advent").mkdir(parents=True)
     (extra / "terzio" / "advent" / "Adventskalender.usr").write_bytes(b"pref")
+    win = tmp_path / "windows"
+    (win / "system32").mkdir(parents=True)
+    (win / "LOEWE_3.INI").write_bytes(b"ini")
+    (win / "system32" / "LOEWE_3.INI").write_bytes(b"nested-ignored")
 
     found = snapshot_saves(
-        tmp_path,
-        ["pfscore.dat", "###.sav", "*.usr", "data.cxt|data.cst"],
+        orig,
+        ["pfscore.dat", "###.sav", "*.usr", "data.cxt|data.cst", "Loewe_3.ini"],
         extra_roots=[("ProgramData", extra)],
+        shallow_roots=[("windows", win)],
     )
     assert set(found) == {
         "SCORE/pfScore.dat",
@@ -370,4 +376,33 @@ def test_wine_snapshot_saves_matches_globs_digits_and_aliases(tmp_path):
         "USER.USR",
         "data.cst",
         "ProgramData/terzio/advent/Adventskalender.usr",
+        "windows/LOEWE_3.INI",
     }
+
+
+def test_prerequisites_accepts_optional_wizard(tmp_path):
+    import hashlib
+
+    from director64.validate.reference import prerequisites
+
+    exe = tmp_path / "QT32.EXE"
+    exe.write_bytes(b"MZ-fake")
+    digest = hashlib.sha256(b"MZ-fake").hexdigest()
+    parsed = prerequisites(
+        tmp_path,
+        [
+            {
+                "path": "QT32.EXE",
+                "sha256": digest,
+                "arguments": [],
+                "wizard": {"busy_windows": ["Installing Files", "=Setup"]},
+            }
+        ],
+    )
+    assert parsed == [
+        {
+            "path": "QT32.EXE",
+            "arguments": [],
+            "wizard": {"busy_windows": ["Installing Files", "=Setup"], "key": "Return"},
+        }
+    ]

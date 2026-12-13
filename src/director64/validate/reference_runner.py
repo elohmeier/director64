@@ -676,20 +676,25 @@ def snapshot_saves(
     declared_saves: list[str],
     *,
     extra_roots: list[tuple[str, Path]] | None = None,
+    shallow_roots: list[tuple[str, Path]] | None = None,
 ) -> dict[str, str]:
     """Hash declared save files plus DATA/*.TXT under the private Wine install.
 
     Games that store preferences under Windows profile directories (e.g.
-    `ProgramData/terzio/.../*.usr` or `windows/*.ini`) are scanned via `extra_roots`.
+    `ProgramData/terzio/.../*.usr`) are scanned via `extra_roots`, and top-level
+    INI files in `windows/` via `shallow_roots`.
     """
     hashes: dict[str, str] = {}
-    roots: list[tuple[str, Path, bool]] = [("", root, True)]
+    roots: list[tuple[str, Path, bool, bool]] = [("", root, True, True)]
     for prefix, extra in extra_roots or ():
-        roots.append((prefix, extra, False))
-    for prefix, base, include_data_txt in roots:
+        roots.append((prefix, extra, False, True))
+    for prefix, shallow in shallow_roots or ():
+        roots.append((prefix, shallow, False, False))
+    for prefix, base, include_data_txt, recursive in roots:
         if not base.is_dir():
             continue
-        for path in sorted(base.rglob("*")):
+        entries = sorted(base.rglob("*") if recursive else base.iterdir())
+        for path in entries:
             if not path.is_file():
                 continue
             rel = path.relative_to(base).as_posix()
@@ -713,6 +718,10 @@ def _wine_extra_save_roots(drive_c: Path) -> list[tuple[str, Path]]:
         ("ProgramData", drive_c / "ProgramData"),
         ("users", drive_c / "users"),
     ]
+
+
+def _wine_shallow_save_roots(drive_c: Path) -> list[tuple[str, Path]]:
+    return [("windows", drive_c / "windows")]
 
 
 def container_capture(args: argparse.Namespace) -> int:
@@ -794,20 +803,83 @@ def container_capture(args: argparse.Namespace) -> int:
         for item in layout.get("prerequisites", []):
             # A pinned original installer, before any retail launch.
             installer = "C:\\Original\\" + item["path"].replace("/", "\\")
-            completed = subprocess.run(["wine", installer, *item["arguments"]], timeout=300,
-                                       capture_output=True, text=True, check=False)
-            # Self-extracting installers return before their child finishes.
+            installer_cwd = (installed / item["path"]).parent
+            wizard = item.get("wizard")
+            if wizard is not None:
+                busy_windows = set(wizard.get("busy_windows", []))
+                confirm_key = wizard.get("key", "Return")
+                with (session / "prerequisites.log").open("a") as log:
+                    proc = subprocess.Popen(
+                        ["wine", installer, *item["arguments"]],
+                        cwd=installer_cwd,
+                        stdout=log,
+                        stderr=subprocess.STDOUT,
+                    )
+                    last_sig = ""
+                    deadline = time.monotonic() + 180
+                    while proc.poll() is None and time.monotonic() < deadline:
+                        time.sleep(1.2)
+                        if proc.poll() is not None:
+                            break
+                        wids = subprocess.run(
+                            ["xdotool", "search", "--onlyvisible", "--name", "."],
+                            capture_output=True,
+                            text=True,
+                            check=False,
+                        ).stdout.split()
+                        names = []
+                        for wid in wids:
+                            wn = subprocess.run(
+                                ["xdotool", "getwindowname", wid],
+                                capture_output=True,
+                                text=True,
+                                check=False,
+                            ).stdout.strip()
+                            if wn:
+                                names.append(wn)
+                        sig = "|".join(names)
+                        is_busy = any(n in busy_windows for n in names) or f"={sig}" in busy_windows
+                        if sig and sig != last_sig and not is_busy:
+                            subprocess.run(["xdotool", "key", confirm_key], check=False)
+                            last_sig = sig
+                    if proc.poll() is None:
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=10)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                            proc.wait(timeout=5)
+                stdout_text = ""
+                exit_code = proc.returncode
+            else:
+                completed = subprocess.run(
+                    ["wine", installer, *item["arguments"]],
+                    cwd=installer_cwd,
+                    timeout=300,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                stdout_text = completed.stdout + completed.stderr
+                exit_code = completed.returncode
+            # Self-extracting installers return before their child finishes;
+            # interactive wizards may leave a sample/readme window open after exit.
+            if wizard is not None:
+                subprocess.run(["wineserver", "-k"], timeout=15, check=False)
             waited = subprocess.run(["wineserver", "-w"], timeout=300, check=False)
             with (session / "prerequisites.log").open("a") as log:
-                log.write(f"{installer} {item['arguments']}: exit {completed.returncode}, "
-                          f"wineserver {waited.returncode}\n{completed.stdout}{completed.stderr}\n")
+                log.write(f"{installer} {item['arguments']}: exit {exit_code}, "
+                          f"wineserver {waited.returncode}\n{stdout_text}\n")
             result.setdefault("prerequisites", []).append(
-                {**item, "exit_code": completed.returncode})
+                {**item, "exit_code": exit_code})
         declared_saves = list(layout.get("saves", []))
         drive_c = session / "wine" / "drive_c"
         result["save_snapshot_version"] = 2
         result["initial_save_hashes"] = snapshot_saves(
-            installed, declared_saves, extra_roots=_wine_extra_save_roots(drive_c)
+            installed,
+            declared_saves,
+            extra_roots=_wine_extra_save_roots(drive_c),
+            shallow_roots=_wine_shallow_save_roots(drive_c),
         )
         if layout.get("optical_drive"):
             optical = layout["optical_drive"]
@@ -1034,6 +1106,7 @@ def container_capture(args: argparse.Namespace) -> int:
             installed,
             list(layout.get("saves", [])),
             extra_roots=_wine_extra_save_roots(drive_c),
+            shallow_roots=_wine_shallow_save_roots(drive_c),
         )
         result["logs"] = {
             path.name: digest(path)

@@ -7,5 +7,15 @@
   "optical_drive": {
     "letter": "D",
     "raw_image": false
-  }
+  },
+  "prerequisites": [
+    {
+      "path": "SETUP/TREIBER/QTW3/SETUP.EXE",
+      "sha256": "8b40dd7bb91ca280e90f9097697b0f93c4c1b732caeec9bb10e7d3a888a3d876",
+      "arguments": [],
+      "wizard": {
+        "busy_windows": ["LgoBitmapWin", "=Setup"]
+      }
+    }
+  ]
 }

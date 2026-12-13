@@ -7,5 +7,15 @@
     "letter": "D",
     "raw_image": false
   },
-  "memory_report_mib": 256
+  "memory_report_mib": 256,
+  "prerequisites": [
+    {
+      "path": "QUICKTIM/QT32.EXE",
+      "sha256": "2f706a9bb86f3e4a2ca6c3f98d5eecf67680c85e142937b48de588e6e1b09486",
+      "arguments": [],
+      "wizard": {
+        "busy_windows": ["Checking Existing Versions", "Installing Files"]
+      }
+    }
+  ]
 }

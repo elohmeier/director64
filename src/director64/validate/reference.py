@@ -101,13 +101,28 @@ def prerequisites(source: Path, value: list) -> list[dict]:
         raise ValueError("reference prerequisites must be a short list")
     result = []
     for item in value:
-        if (not isinstance(item, dict) or set(item) != {"path", "sha256", "arguments"}
+        extra_keys = set(item) - {"path", "sha256", "arguments", "wizard"}
+        if (not isinstance(item, dict) or extra_keys
+                or not {"path", "sha256", "arguments"} <= set(item)
                 or not isinstance(item["path"], str)
                 or not re.fullmatch(r"[a-f0-9]{64}", str(item["sha256"]))
                 or not isinstance(item["arguments"], list) or len(item["arguments"]) > 8
                 or not all(isinstance(a, str) and re.fullmatch(r"[/A-Za-z0-9=._-]{1,64}", a)
                            for a in item["arguments"])):
             raise ValueError("invalid reference prerequisite")
+        wizard = item.get("wizard")
+        if wizard is not None and (
+            not isinstance(wizard, dict)
+            or set(wizard) - {"busy_windows", "key"}
+            or not isinstance(wizard.get("busy_windows", []), list)
+            or len(wizard.get("busy_windows", [])) > 16
+            or not all(
+                isinstance(w, str) and 1 <= len(w) <= 64
+                for w in wizard.get("busy_windows", [])
+            )
+            or wizard.get("key", "Return") not in {"Return", "space"}
+        ):
+            raise ValueError("invalid reference prerequisite wizard")
         path = source / relative(item["path"])
         if (path.suffix.lower() != ".exe" or not path.is_file()
                 or not path.resolve().is_relative_to(source.resolve())):
@@ -115,8 +130,14 @@ def prerequisites(source: Path, value: list) -> list[dict]:
         with path.open("rb") as handle:
             if hashlib.file_digest(handle, "sha256").hexdigest() != item["sha256"]:
                 raise ValueError(f"reference prerequisite hash differs: {item['path']}")
-        result.append({"path": path.relative_to(source).as_posix(),
-                       "arguments": item["arguments"]})
+        entry = {"path": path.relative_to(source).as_posix(),
+                 "arguments": item["arguments"]}
+        if wizard is not None:
+            entry["wizard"] = {
+                "busy_windows": list(wizard.get("busy_windows", [])),
+                "key": wizard.get("key", "Return"),
+            }
+        result.append(entry)
     return result
 
 

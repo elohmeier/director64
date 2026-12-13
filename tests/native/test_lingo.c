@@ -125,8 +125,8 @@ static void test_symbols(void) {
   assert(lv_type(lv_at(&runtime, list, 5)) == LV_SYMBOL && lv_number(&runtime, lv_at(&runtime, list, 6)) == 3);
   assert(lv_truth(&runtime, lv_binary(&runtime, "=", a, b)));
   assert(!lv_truth(&runtime, lv_binary(&runtime, "=", a, c)));
-  char text[32];
-  assert(lv_format(&runtime, list, text, sizeof text) && !strcmp(text, "[#Alpha:1,\"beta\":2,#gamma:3]"));
+  char text[64];
+  assert(lv_format(&runtime, list, text, sizeof text) && !strcmp(text, "[#Alpha: 1, \"beta\": 2, #gamma: 3]"));
   // The resident table is bounded, and exhaustion is a failure, not aliasing.
   for (unsigned i = 0; i < LV_DYNAMIC_SYMBOLS + 8 && !runtime.failed; i++) {
     char name[16];
@@ -189,20 +189,20 @@ int main(void) {
   b = lv_binary(&runtime, "+", a, lv_num(10));
   char text[100];
   assert(lv_format(&runtime, b, text, sizeof(text)));
-  assert(!strcmp(text, "[11,12,[13,14]]"));
+  assert(!strcmp(text, "[11, 12, [13, 14]]"));
   assert(lv_number(&runtime, lv_at(&runtime, a, 1)) == 1);
   b = lv_binary(&runtime, "-", lv_literal(&runtime, "[5,6,7]"),
                 lv_literal(&runtime, "[1,2]"));
-  assert(lv_format(&runtime, b, text, sizeof(text)) && !strcmp(text, "[4,4]"));
+  assert(lv_format(&runtime, b, text, sizeof(text)) && !strcmp(text, "[4, 4]"));
   // Property-list arithmetic keeps the left operand's keys and maps values;
   // on the right the list contributes only values (junk-pile part counting).
   a = lv_literal(&runtime, "[#p1: 1, #p2: [2,3]]");
   b = lv_binary(&runtime, "+", a, lv_num(1));
   assert(lv_format(&runtime, b, text, sizeof(text)));
-  assert(!strcmp(text, "[#p1:2,#p2:[3,4]]"));
+  assert(!strcmp(text, "[#p1: 2, #p2: [3, 4]]"));
   b = lv_binary(&runtime, "+", lv_num(10), a);
   assert(lv_format(&runtime, b, text, sizeof(text)));
-  assert(!strcmp(text, "[11,[12,13]]"));
+  assert(!strcmp(text, "[11, [12, 13]]"));
   assert(!runtime.failed);
   // inside() with an uninitialized rect returns FALSE instead of raising.
   {

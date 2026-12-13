@@ -3,5 +3,15 @@
   "source_sha256": "a90d31062bfb8514df01bd6a5ffff47e7417e5ebe43006b571a289cfd7149653",
   "launcher": "MEDIA/WIN95.EXE",
   "cwd": "MEDIA",
-  "optical_drive": {"letter": "D", "raw_image": false}
+  "optical_drive": {"letter": "D", "raw_image": false},
+  "prerequisites": [
+    {
+      "path": "QTWIN/QT32.EXE",
+      "sha256": "2f706a9bb86f3e4a2ca6c3f98d5eecf67680c85e142937b48de588e6e1b09486",
+      "arguments": [],
+      "wizard": {
+        "busy_windows": ["Checking Existing Versions", "Installing Files"]
+      }
+    }
+  ]
 }

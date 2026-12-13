@@ -791,10 +791,11 @@ static bool format_value(lv_runtime_t *r, lv_t v, char *out, size_t capacity,
     }
     for (unsigned i = 1; i <= count; i++) {
       if (i > 1) {
-        if (capacity < 3)
+        if (capacity < 4)
           return false;
         *out++ = lv_type(v) == LV_PROPLIST && !(i & 1) ? ':' : ',';
-        capacity--;
+        *out++ = ' ';
+        capacity -= 2;
       }
       lv_t item = lv_at(r, v, i);
       bool quoted = lv_type(item) == LV_STRING;
