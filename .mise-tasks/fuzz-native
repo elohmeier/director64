@@ -1,68 +1,34 @@
 #!/usr/bin/env bash
-#MISE description="Coverage-guided package/image parsing with synthetic seeds and ASan/UBSan"
+#MISE description="Exercise package/image parsing against synthetic corpus with Rust fuzz_runtime"
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 mkdir -p build/validation/native-fuzz/corpus
-cc=${CC:-clang}
-flags=(-std=c17 -O1 -g -fno-omit-frame-pointer
-       -Iruntime/director -Iruntime/flash -Iruntime/lingo -Iruntime/package -Iruntime/compositor -Iruntime/session)
+cargo build --release --manifest-path runtime/Cargo.toml --bin fuzz_runtime
+cargo build --release --manifest-path compiler/Cargo.toml
 python3 - <<'PY'
 from pathlib import Path
 import struct
-root=Path.cwd()
-folder=root/'build/validation/native-fuzz'
-for kind,depth in ((b'FDI1',2),(b'FDI2',4)):
-    data=bytearray(32+4*depth)
-    struct.pack_into('>4sIHH',data,0,kind,len(data),2,2)
-    data[32:]=bytes([255])*4*depth
-    (folder/'corpus'/kind.decode()).write_bytes(b'\0'+data)
-(folder/'seed.c').write_text('#define main contract_main\n#include "'+str(root/'tests/native/test_package.c')+'"\n#undef main\nint main(void){size_t n=build();putchar(1);return fwrite(buffer,1,n,stdout)!=n;}\n')
+root = Path.cwd()
+folder = root / "build/validation/native-fuzz"
+for kind, depth in ((b"FDI1", 2), (b"FDI2", 4)):
+    data = bytearray(32 + 4 * depth)
+    struct.pack_into(">4sIHH", data, 0, kind, len(data), 2, 2)
+    data[32:] = bytes([255]) * 4 * depth
+    (folder / "corpus" / kind.decode()).write_bytes(b"\0" + data)
 PY
-"$cc" "${flags[@]}" -DDIRECTOR64_DIRECTOR_VERSION=6 \
-    build/validation/native-fuzz/seed.c runtime/package/package.c \
-    -o build/validation/native-fuzz/seed
-build/validation/native-fuzz/seed > build/validation/native-fuzz/corpus/package
-# The real writer/loader fixture includes VECT, TRAN and RICH sections. A D6
-# corpus alone cannot reach their modern-profile readers with valid input.
-cargo build --release --manifest-path compiler/Cargo.toml
 uv run --locked pytest -q tests/test_linked_package.py::test_linked_movie_metadata_survives_packaging \
     --basetemp build/validation/native-fuzz/modern-fixture
 python3 - <<'PY'
 from pathlib import Path
-folder=Path('build/validation/native-fuzz')
-packages=list((folder/'modern-fixture').rglob('game.d64p'))
-assert len(packages)==1
-data=bytearray(packages[0].read_bytes())
-data[12:28]=bytes(range(1,17))
-modern=folder/'corpus-modern';modern.mkdir(exist_ok=True)
-(modern/'package').write_bytes(b'\1'+data)
-for name in ('FDI1','FDI2'):
-    (modern/name).write_bytes((folder/'corpus'/name).read_bytes())
+folder = Path("build/validation/native-fuzz")
+packages = list((folder / "modern-fixture").rglob("game.d64p"))
+assert len(packages) == 1
+data = bytearray(packages[0].read_bytes())
+data[12:28] = bytes(range(1, 17))
+modern = folder / "corpus-modern"
+modern.mkdir(exist_ok=True)
+(modern / "package").write_bytes(b"\1" + data)
+for name in ("FDI1", "FDI2"):
+    (modern / name).write_bytes((folder / "corpus" / name).read_bytes())
 PY
-export ASAN_OPTIONS=halt_on_error=1:detect_leaks=1
-export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
-for profile in d6 d85; do
-    options=(-DDIRECTOR64_DIRECTOR_VERSION=6)
-    corpus=build/validation/native-fuzz/corpus
-    if [ "$profile" = d85 ]; then
-        options=(-DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1)
-        corpus=build/validation/native-fuzz/corpus-modern
-    fi
-    binary="build/validation/native-fuzz/fuzz-runtime-$profile"
-    "$cc" "${flags[@]}" "${options[@]}" -fsanitize=fuzzer,address,undefined \
-        tools/validation/fuzz-runtime.c runtime/compositor/compositor.c \
-        runtime/compositor/compositor_images.c runtime/compositor/compositor_text.c \
-        runtime/compositor/compositor_cursor.c \
-        runtime/director/director.c \
-        runtime/director/properties.c \
-        runtime/director/d5.c runtime/director/d6.c runtime/director/d10.c \
-        runtime/director/media.c \
-        runtime/director/text_fields.c runtime/director/film_children.c \
-        runtime/director/linked_windows.c \
-        runtime/director/imaging.c runtime/director/user_files.c runtime/director/shape.c \
-        runtime/flash/avm1.c runtime/flash/avm1_native.c runtime/flash/flash_runtime.c \
-        runtime/flash/flash_bridge.c runtime/lingo/lingo_runtime.c runtime/package/package.c \
-        -lm -o "$binary"
-    "$binary" "$corpus" -max_total_time="${FUZZ_SECONDS:-15}" -timeout=5 -rss_limit_mb=1024 \
-        -max_len=65536 -artifact_prefix="build/validation/native-fuzz/$profile-" "$@"
-done
+runtime/target/release/fuzz_runtime build/validation/native-fuzz/corpus build/validation/native-fuzz/corpus-modern

@@ -12,9 +12,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import re
-import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -24,35 +22,6 @@ from pathlib import Path
 from ..lingo import LingoError, parse_movie
 from ..project import GameSpec, converter, repository
 from .reference_runner import FULL_SCRIPT_MARKER, experiment_lingo, experiment_output
-
-# Runtime C units required to link `tools/reference/oracle_runner.c`.
-RUNTIME_SOURCES = (
-    "runtime/package/package.c",
-    "runtime/director/director.c",
-    "runtime/director/properties.c",
-    "runtime/director/d5.c",
-    "runtime/director/d6.c",
-    "runtime/director/d10.c",
-    "runtime/director/media.c",
-    "runtime/director/text_fields.c",
-    "runtime/director/film_children.c",
-    "runtime/director/linked_windows.c",
-    "runtime/director/imaging.c",
-    "runtime/director/user_files.c",
-    "runtime/flash/avm1.c",
-    "runtime/flash/avm1_native.c",
-    "runtime/flash/flash_runtime.c",
-    "runtime/flash/flash_bridge.c",
-    "runtime/lingo/lingo_runtime.c",
-)
-
-RUNTIME_INCLUDES = (
-    "runtime/director",
-    "runtime/flash",
-    "runtime/lingo",
-    "runtime/interaction",
-    "runtime/package",
-)
 
 
 @dataclass(frozen=True)
@@ -251,53 +220,25 @@ def compare_outputs(expected_text: str, actual_text: str) -> dict:
     }
 
 
-def _oracle_runner_sources_hash(root: Path) -> str:
-    digest = hashlib.sha256()
-    paths = [root / "tools/reference/oracle_runner.c", *(root / s for s in RUNTIME_SOURCES)]
-    for header_dir in RUNTIME_INCLUDES:
-        for hdr in sorted((root / header_dir).glob("*.h")):
-            paths.append(hdr)
-        for inc in sorted((root / header_dir).glob("*.inc")):
-            paths.append(inc)
-    for path in paths:
-        digest.update(path.relative_to(root).as_posix().encode("utf-8"))
-        digest.update(b"\0")
-        digest.update(path.read_bytes())
-        digest.update(b"\0")
-    return digest.hexdigest()[:16]
-
-
 def ensure_oracle_runner(root: Path | None = None) -> Path:
-    """Build (or reuse cached) `oracle_runner` native binary."""
+    """Build (or reuse cached) Rust `oracle_runner` native binary."""
     root = root or repository()
-    cc = os.environ.get("CC") or shutil.which("cc")
-    if not cc:
-        raise ValueError("native C compiler unavailable for oracle runner")
-    tag = _oracle_runner_sources_hash(root)
-    bin_dir = root / "build/validation/oracles/bin"
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    binary = bin_dir / f"oracle_runner-{tag}"
-    if binary.is_file():
-        return binary
-    tmp = bin_dir / f"oracle_runner-{tag}.{os.getpid()}.tmp"
-    cmd = [
-        cc,
-        "-std=c17",
-        "-O2",
-        "-Wall",
-        "-Wextra",
-        "-Werror",
-        "-pedantic",
-        *(f"-I{root / inc}" for inc in RUNTIME_INCLUDES),
-        str(root / "tools/reference/oracle_runner.c"),
-        *(str(root / src) for src in RUNTIME_SOURCES),
-        "-lm",
-        "-o",
-        str(tmp),
-    ]
-    subprocess.run(cmd, cwd=root, check=True)
-    tmp.replace(binary)
-    return binary
+    subprocess.run(
+        [
+            "cargo",
+            "build",
+            "--release",
+            "--locked",
+            "--quiet",
+            "--manifest-path",
+            str(root / "runtime/Cargo.toml"),
+            "--bin",
+            "oracle_runner",
+        ],
+        cwd=root,
+        check=True,
+    )
+    return root / "runtime/target/release/oracle_runner"
 
 
 def probe_source_to_lingo_movie(body: str) -> str:

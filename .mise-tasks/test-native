@@ -70,40 +70,22 @@ for profile in 5 6 6e 7 8 10 85; do
 done
 compile xml_optional_alias_d85 -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 \
     tests/native/test_xml_optional_alias.c
-compile_standalone audio_release tests/native/test_audio_release.c
 compile_standalone packed_asset -Wl,--gc-sections tests/native/test_packed_asset.c "$rust_lib" "${rust_libs[@]}" -lz
 compile_standalone stream_path tests/native/test_stream_path.c
 compile_standalone cursor_resource tests/native/test_cursor_resource.c
-compile_standalone json_text tests/native/test_json_text.c
-compile_standalone android_decode -Itests/native/android_stubs tests/native/test_android_decode.c
-compile_standalone android_input tests/native/test_android_input.c
 for profile in d10 d85; do
     options=(-DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1)
     if [ "$profile" = d85 ]; then options+=(-DDIRECTOR64_D85=1); fi
     compile "android_key_queue_$profile" "${options[@]}" tests/native/test_android_key_queue.c
 done
-for host in video mixer; do
-    compile_standalone "android_$host" -DDIRECTOR64_DIRECTOR_VERSION=5 \
-        -Itests/native/android_stubs -ffunction-sections -fdata-sections -Wl,--gc-sections \
-        -pthread "tests/native/test_android_$host.c"
-done
-compile_standalone android_validation_audio -DDIRECTOR64_DIRECTOR_VERSION=5 \
-    -Itests/native/android_stubs -ffunction-sections -fdata-sections -Wl,--gc-sections \
-    -pthread tests/native/test_android_validation_audio.c
-compile_standalone android_audio_output -DDIRECTOR64_DIRECTOR_VERSION=5 \
-    -Itests/native/android_stubs -ffunction-sections -fdata-sections -Wl,--gc-sections \
-    -pthread tests/native/test_android_audio_output.c
-compile android_gl -DDIRECTOR64_NATIVE_STAGE=1 -DDIRECTOR64_DIRECTOR_VERSION=10 \
-    -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1 \
-    -Itests/native/android_stubs -Iplatforms/android/jni tests/native/test_android_gl.c
 if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists egl glesv2; then
-    "$cc" "${cflags[@]}" "${includes[@]}" -DDIRECTOR64_GL_HEADLESS=1 -Iplatforms/android/jni \
-        -c platforms/android/jni/gl_renderer.c -o build/tests/gl_renderer_headless.o
+    cargo build --release --manifest-path platforms/android/rust/Cargo.toml --features gl-headless --lib
+    android_gl_lib="platforms/android/rust/target/release/libdirector64_android.a"
     for d85 in 0 1; do
         "$cc" "${cflags[@]}" "${includes[@]}" -DDIRECTOR64_NATIVE_STAGE=1 \
             -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85="$d85" \
             -Iplatforms/android/jni tests/native/test_gles_cpu_parity.c \
-            build/tests/gl_renderer_headless.o "$rust_lib" \
+            "$android_gl_lib" \
             -lEGL -lGLESv2 "${rust_libs[@]}" -o "build/tests/gles_cpu_parity_$d85"
         LIBGL_ALWAYS_SOFTWARE=1 "build/tests/gles_cpu_parity_$d85"
     done
@@ -166,7 +148,6 @@ for profile in 5 6 6e 7 8 10 85; do
     compile "cursor_roles_d$profile" "${options[@]}" -DDIRECTOR64_DIRECTOR_VERSION="$version" \
         tests/native/test_cursor_roles.c
 done
-compile_standalone loewenzahn_printing -DDIRECTOR64_DIRECTOR_VERSION=5 -Igames/loewenzahn-1/tests/printing-fixtures games/loewenzahn-1/tests/test_printing.c runtime/session/printing.c build/tests/lingo_runtime.o
 compile director_d8_events -DDIRECTOR64_DIRECTOR_VERSION=8 tests/native/test_director_d8_events.c
 compile director_d8_controls -DDIRECTOR64_DIRECTOR_VERSION=8 tests/native/test_director_d8_controls.c
 compile mucklas_controls -DDIRECTOR64_DIRECTOR_VERSION=8 games/findus-mucklas/tests/test_controls.c

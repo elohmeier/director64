@@ -4,15 +4,14 @@ image, as a static site (docs/web.md).
     director64 web --game SLUG [--serve]   dist/<slug>/<source>/web/
 
 The game is converted as for its Android TV APK (convert.py); the engine
-is the same runtime built with Emscripten, and the page is the player under
-platforms/web/site. Like an APK, the site contains the converted game and must
-not be redistributed.
+is the pure-Rust runtime compiled to `wasm32-unknown-unknown` via Cargo,
+and the page is the player under `platforms/web/site`. Like an APK, the
+site contains the converted game and must not be redistributed.
 """
 
 from __future__ import annotations
 
 import argparse
-import fcntl
 import functools
 import http.server
 import json
@@ -23,10 +22,9 @@ import zlib
 from pathlib import Path
 
 from .convert import convert
-from .project import GameSpec, container_engine
+from .project import GameSpec
 from .runtime_build import (
     FONT,
-    WEBP,
     abi_digest,
     c_string,
     family_defines,
@@ -37,30 +35,28 @@ from .runtime_build import (
     package_validator,
     player,
     profile_entry,
-    profile_header,
-    runtime_flags,
-    runtime_sources,
+    profile_rust,
+    rust_cbytes,
     sha256,
     validate_package,
     web_policy,
-    webp_decoder_sources,
 )
 
 __all__ = [
-    "EMSDK_IMAGE",
     "EXPORTS",
     "FONT",
     "NOTICES",
     "PACKS",
     "SITE_FILES",
-    "WEBP",
+    "WASM_STACK_BYTES",
+    "WASM_TARGET",
     "abi_digest",
     "build",
     "build_runtime",
     "build_site",
     "c_string",
+    "cargo_wasm",
     "compile_command",
-    "emscripten",
     "family_defines",
     "game_defines",
     "git_revision",
@@ -72,24 +68,20 @@ __all__ = [
     "player",
     "probe_path",
     "profile_entry",
-    "profile_header",
+    "profile_rust",
     "runtime_inputs",
+    "rust_cbytes",
     "serve",
     "sha256",
     "site_path",
-    "sources",
     "validate_package",
     "web_policy",
-    "webp_decoder_sources",
     "write_pack",
     "write_probe",
 ]
 
-# Emscripten, pinned: the tag names the release and the digest is what runs.
-EMSDK_IMAGE = (
-    "docker.io/emscripten/emsdk:6.0.10"
-    "@sha256:e077d54e2b8970575ebc4f185ac1de0b95c05f2b266134d4ba27449af7aebf65"
-)
+WASM_TARGET = "wasm32-unknown-unknown"
+WASM_STACK_BYTES = 8 * 1024 * 1024
 EXPORTS = (
     "main",
     "malloc",
@@ -128,10 +120,20 @@ EXPORTS = (
     "d64_text_value",
     "d64_edit_text",
     "d64_key",
+    "d64_key_capacity",
+    "d64_type_key",
+    "d64_key_field",
     "d64_print_request",
-    "d64_user_request_id", "d64_user_request_kind", "d64_user_title", "d64_user_name",
-    "d64_user_filter", "d64_user_data", "d64_user_size", "d64_user_reply",
-    "d64_user_cancel", "d64_user_complete",
+    "d64_user_request_id",
+    "d64_user_request_kind",
+    "d64_user_title",
+    "d64_user_name",
+    "d64_user_filter",
+    "d64_user_data",
+    "d64_user_size",
+    "d64_user_reply",
+    "d64_user_cancel",
+    "d64_user_complete",
     "d64_pad",
     "d64_pointer_warp",
     "d64_pointer_x",
@@ -164,7 +166,8 @@ SITE_FILES = (
     "style.css",
     "print.html",
     "print.css",
-    "user-files.js", "rich-text.js",
+    "user-files.js",
+    "rich-text.js",
     "print-image.html",
     "print-image.css",
 )
@@ -176,85 +179,47 @@ Revision {commit}. Source: https://github.com/elohmeier/director64
 """
 
 
-def sources(game: GameSpec) -> list[str]:
-    return ["platforms/web/web_main.c", *runtime_sources(game)]
-
-
 def compile_command(game: GameSpec, output: Path) -> list[str]:
-    """The profile runtime's emcc command; `output` holds gen/ and receives
-    director64.mjs and director64.wasm."""
-    generated = output.relative_to(game.root).as_posix()
+    """The pure-Rust Cargo command building `director64_web.wasm` for `game`."""
+    del game
+    target_dir = output / "target"
     return [
-        "emcc",
-        *runtime_flags(game, output),
-        *sources(game),
-        "--js-library",
-        "platforms/web/library.js",
-        "-sUSE_ZLIB=1",
-        "-sMODULARIZE=1",
-        "-sEXPORT_ES6=1",
-        "-sEXPORT_NAME=createDirector64",
-        "-sENVIRONMENT=web,node",
-        "-sALLOW_MEMORY_GROWTH=1",
-        f"-sINITIAL_MEMORY={64 + (3 * (player(game).get('save_slot_bytes', 65536) - 65536)
-                                  + 1048575) // 1048576}MB",
-        "-sSTACK_SIZE=8MB",
-        "-sEXPORTED_FUNCTIONS=" + ",".join("_" + name for name in EXPORTS),
-        "-sEXPORTED_RUNTIME_METHODS=ccall,UTF8ToString,HEAPU8,HEAPU32,HEAP32",
-        "-o",
-        f"{generated}/director64.mjs",
+        "cargo",
+        "build",
+        "--release",
+        "--locked",
+        "--target",
+        WASM_TARGET,
+        "--manifest-path",
+        "platforms/web/rust/Cargo.toml",
+        "--target-dir",
+        str(target_dir),
     ]
 
 
-def emscripten(root: Path, engine: str, command: list[str]) -> None:
-    cache = root / "build/tools/emscripten-cache"
-    cache.mkdir(parents=True, exist_ok=True)
-    # Seed the pinned image's ordinary sysroot once, then build its pinned
-    # zlib port. Actual game compilation remains offline. The lock also
-    # covers parallel game builds sharing this cache.
-    with (cache.parent / "emscripten-cache.lock").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        stamp = cache / "director64-ready"
-        if not stamp.is_file() or stamp.read_text() != EMSDK_IMAGE + ":zlib":
-            subprocess.run([
-                engine, "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}",
-                "--volume", f"{cache}:/d64-cache",
-                EMSDK_IMAGE, "sh", "-c",
-                "cp -a /emsdk/upstream/emscripten/cache/. /d64-cache/ && "
-                "EM_CACHE=/d64-cache embuilder build zlib",
-            ], check=True)
-            stamp.write_text(EMSDK_IMAGE + ":zlib")
-    subprocess.run(
-        [
-            engine,
-            "run",
-            "--rm",
-            "--network=none",
-            "--user",
-            f"{os.getuid()}:{os.getgid()}",
-            "--volume",
-            f"{root}:/workdir",
-            "--volume",
-            f"{cache}:/d64-cache",
-            "--workdir",
-            "/workdir",
-            EMSDK_IMAGE,
-            "env",
-            "EM_CACHE=/d64-cache",
-            *command,
-        ],
-        check=True,
-    )
+def cargo_wasm(root: Path, output: Path, profile_path: Path, command: list[str]) -> None:
+    env = dict(os.environ)
+    env["DIRECTOR64_PROFILE_RS"] = str(profile_path.resolve())
+    existing = env.get("RUSTFLAGS", "").strip()
+    stack_flag = f"-C link-arg=-zstack-size={WASM_STACK_BYTES}"
+    env["RUSTFLAGS"] = f"{existing} {stack_flag}".strip() if existing else stack_flag
+    subprocess.run(command, cwd=root, env=env, check=True)
+    wasm_src = output / "target" / WASM_TARGET / "release" / "director64_web.wasm"
+    shutil.copyfile(wasm_src, output / "director64.wasm")
+    shutil.copyfile(root / "platforms/web/director64.mjs", output / "director64.mjs")
 
 
-def build_runtime(game: GameSpec, output: Path, engine: str) -> list[str]:
+def build_runtime(game: GameSpec, output: Path, _engine: str | None = None) -> list[str]:
     identity = runtime_inputs(game)
     receipt = output / "runtime-inputs.sha256"
     receipt.unlink(missing_ok=True)
     (output / "gen").mkdir(parents=True, exist_ok=True)
-    (output / "gen/game_profile.h").write_text(profile_header(game))
+    profile_path = output / "gen/game_profile.rs"
+    profile_text = profile_rust(game)
+    if not profile_path.is_file() or profile_path.read_text() != profile_text:
+        profile_path.write_text(profile_text)
     command = compile_command(game, output)
-    emscripten(game.root, engine, command)
+    cargo_wasm(game.root, output, profile_path, command)
     if runtime_inputs(game) != identity:
         raise ValueError("runtime inputs changed during compilation; rebuild the web player")
     receipt.write_text(identity + "\n")
@@ -262,13 +227,18 @@ def build_runtime(game: GameSpec, output: Path, engine: str) -> list[str]:
 
 
 def runtime_inputs(game: GameSpec) -> str:
-    """Content identity including headers, game switches and Emscripten glue."""
+    """Content identity including Rust runtime, Wasm loader, and game profile."""
     from .convert import tree_digest
 
-    paths = ["runtime", "platforms/web", "src/director64/web.py",
-             "src/director64/runtime_build.py",
-             "third_party/libwebp/src", "third_party/fonts/monogram.ttf",
-             f"games/{game.slug}/game.toml", f"games/{game.slug}/host/source-policy.json"]
+    paths = [
+        "runtime",
+        "platforms/web",
+        "src/director64/web.py",
+        "src/director64/runtime_build.py",
+        "third_party/fonts/monogram.ttf",
+        f"games/{game.slug}/game.toml",
+        f"games/{game.slug}/host/source-policy.json",
+    ]
     return tree_digest(game.root, paths)
 
 
@@ -314,6 +284,11 @@ def write_pack(source: Path, kind: str, assets: Path) -> dict:
     (assets / f"{kind}.bin").write_bytes(blob)
     (assets / f"{kind}.json").write_text(json.dumps(index, separators=(",", ":")) + "\n")
     return {"file": f"assets/{kind}.bin", "index": f"assets/{kind}.json", "bytes": len(blob)}
+
+
+def _rustc_version() -> str:
+    res = subprocess.run(["rustc", "--version"], capture_output=True, text=True, check=False)
+    return (res.stdout or "rustc").strip()
 
 
 def build_site(game: GameSpec, runtime: Path, converted: Path, command: list[str]) -> Path:
@@ -368,9 +343,9 @@ def build_site(game: GameSpec, runtime: Path, converted: Path, command: list[str
             "save_bytes": 2 * player(game).get("save_slot_bytes", 65536),
         },
         "runtime": {
-            "toolchain": EMSDK_IMAGE,
+            "toolchain": f"{_rustc_version()} ({WASM_TARGET})",
             "wasm_sha256": sha256(site / "director64.wasm"),
-            "flags": [a for a in command if a.startswith(("-s", "-O", "-D"))],
+            "flags": command,
             "abi": abi_digest(root).hex(),
             "inputs_sha256": identity,
         },
@@ -415,7 +390,7 @@ def build(game: GameSpec, reconvert: bool = False) -> Path:
     with conversion(game):
         converted = convert(game, game.work / "converted", reconvert)
         runtime = game.work / "web"
-        command = build_runtime(game, runtime, container_engine())
+        command = build_runtime(game, runtime)
         return build_site(game, runtime, converted, command)
 
 

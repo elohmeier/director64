@@ -197,12 +197,19 @@ def test_linked_movie_metadata_survives_packaging(tmp_path):
         "--meta", tmp_path / "meta.json",
     ], check=True, capture_output=True)
     assert package.read_bytes()[4:6] == b"\x0a\0"
+    subprocess.run(
+        ["cargo", "build", "--release", "--locked", "--quiet",
+         "--manifest-path", "runtime/Cargo.toml", "--lib"],
+        cwd=root, check=True,
+    )
     executable = tmp_path / "load"
     subprocess.run([
         "cc", "-std=c17", "-Wall", "-Wextra", "-Werror", "-pedantic",
         "-DDIRECTOR64_DIRECTOR_VERSION=10", "-DDIRECTOR64_D85=1", "-DDIRECTOR64_EXTENDED_D6=1",
         "-Iruntime/director", "-Iruntime/lingo", "-Iruntime/package",
-        "tests/native/test_linked_package.c", "runtime/package/package.c", "-o", executable,
+        "tests/native/test_linked_package.c",
+        "runtime/target/release/libdirector64_runtime.a",
+        "-lpthread", "-ldl", "-lm", "-o", executable,
     ], cwd=root, check=True, capture_output=True)
     subprocess.run([executable, package], check=True, capture_output=True)
     data = package.read_bytes()

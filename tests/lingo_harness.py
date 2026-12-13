@@ -80,27 +80,18 @@ def run_lingo(tmp_path: Path, source: str, body: str, *, version: int = 600,
                f"-DDIRECTOR64_EXTENDED_D6={int(extended)}"]
     if version == 850:
         defines.append("-DDIRECTOR64_D85=1")
+    del director
+    subprocess.run(
+        ["cargo", "build", "--release", "--locked", "--quiet",
+         "--manifest-path", root / "runtime/Cargo.toml", "--lib"],
+        cwd=root, check=True,
+    )
+    rust_lib = root / "runtime/target/release/libdirector64_runtime.a"
     executable = tmp_path / "harness"
     subprocess.run([cc, "-std=c17", "-Wall", "-Wextra", "-Werror", "-pedantic", *defines,
                     *(f"-I{root / d}" for d in ("runtime/director", "runtime/flash",
                                                 "runtime/lingo", "runtime/interaction",
                                                 "runtime/package")),
-                    harness, root / "runtime/package/package.c",
-                    *([root / "runtime/director/director.c",
-                       root / "runtime/director/properties.c",
-                       root / "runtime/director/d5.c",
-                       root / "runtime/director/d6.c",
-                       root / "runtime/director/d10.c",
-                       root / "runtime/director/media.c",
-                       root / "runtime/director/text_fields.c",
-                       root / "runtime/director/film_children.c",
-                       root / "runtime/director/linked_windows.c",
-                       root / "runtime/director/imaging.c",
-                       root / "runtime/director/user_files.c",
-                       root / "runtime/flash/avm1.c",
-                       root / "runtime/flash/avm1_native.c",
-                       root / "runtime/flash/flash_runtime.c",
-                       root / "runtime/flash/flash_bridge.c"] if director else []),
-                    root / "runtime/lingo/lingo_runtime.c", "-lm", "-o", executable],
+                    harness, rust_lib, "-lpthread", "-ldl", "-lm", "-o", executable],
                    check=True)
     subprocess.run([executable, package], check=True)

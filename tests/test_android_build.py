@@ -85,7 +85,6 @@ def test_apk_receipt_tracks_selected_image_without_changing_edition(tmp_path, mo
         "src/director64/android.py", "src/director64/android_packs.py",
         "src/director64/project.py",
         "src/director64/runtime_build.py", runtime_build.FONT,
-        "tools/director/validate-package.c",
     ):
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -176,7 +175,6 @@ def test_apk_input_digest_tracks_media_artwork_cover(tmp_path, monkeypatch):
         "src/director64/android.py", "src/director64/android_packs.py",
         "src/director64/project.py",
         "src/director64/runtime_build.py", runtime_build.FONT,
-        "tools/director/validate-package.c",
     ):
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)

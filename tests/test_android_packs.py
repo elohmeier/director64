@@ -45,12 +45,14 @@ def packs(tmp_path, records):
 
 
 @pytest.fixture(scope="module")
-def pack_tool(tmp_path_factory):
-    tool = tmp_path_factory.mktemp("android-packs") / "pack-tool"
-    subprocess.run(["cc", "-std=c17", "-Wall", "-Wextra", "-Werror", "-pedantic",
-                    "-Itests/native/android_stubs", "tests/native/android_pack_tool.c",
-                    "platforms/android/jni/json.c", "-lz", "-o", tool], check=True)
-    return tool
+def pack_tool():
+    subprocess.run(
+        ["cargo", "build", "--release", "--locked", "--quiet",
+         "--manifest-path", "platforms/android/rust/Cargo.toml",
+         "--bin", "android_pack_tool"],
+        check=True,
+    )
+    return "platforms/android/rust/target/release/android_pack_tool"
 
 
 def test_shared_audio_and_aliases_retain_names_metadata_and_encoded_bytes(tmp_path, pack_tool):

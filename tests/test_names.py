@@ -6,7 +6,6 @@ from director64 import names
 def test_generated_files_are_current():
     table = names.load()
     assert names.HEADER.read_text() == names.render_header(table)
-    assert names.TABLE.read_text() == names.render_table(table)
 
 
 def test_every_runtime_literal_is_in_the_vocabulary():

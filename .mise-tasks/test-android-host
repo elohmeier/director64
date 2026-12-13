@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Check Android keyboard behavior and Java/JNI signatures"
+#MISE description="Check Android keyboard behavior and Java/Rust JNI signatures"
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 for tool in javac java; do
@@ -18,31 +18,25 @@ javac --release 11 -d "$out/keys" "${stubs[@]}" platforms/android/java/org/direc
     platforms/android/java/org/director64/tv/RichText.java
 java -cp "$out/keys" org.director64.tv.KeyTest
 java -cp "$out/keys" org.director64.tv.PadsTest
-java -cp "$out/keys" org.director64.tv/CursorSurfaceTest
+java -cp "$out/keys" org.director64.tv.CursorSurfaceTest
 java -cp "$out/keys" org.director64.tv.FileDataTest
 java -cp "$out/keys" org.director64.tv.RichTextTest
 mapfile -t stubs < <(rg --files tests/android/abi -g '*.java')
 javac --release 11 -h "$out/jni" -d "$out/abi" "${stubs[@]}" platforms/android/java/org/director64/tv/Native.java
-jdk=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")
-"${CC:-cc}" -std=c17 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -pedantic \
-    -I"$jdk/include" -I"$jdk/include/linux" -Itests/native/android_stubs \
-    -Iruntime/director -Iruntime/flash -Iruntime/lingo -Iruntime/storage -Iruntime/interaction -Iruntime/compositor -Iruntime/session \
-    -include "$out/jni/org_director64_tv_Native.h" -fsyntax-only platforms/android/jni/main.c
-"${CC:-cc}" -std=c17 -D_POSIX_C_SOURCE=200809L -DDIRECTOR64_ANDROID_GL=1 -Wall -Wextra -Werror -pedantic \
-    -I"$jdk/include" -I"$jdk/include/linux" -Itests/native/android_stubs -Iplatforms/android/jni \
-    -Iruntime/director -Iruntime/flash -Iruntime/lingo -Iruntime/storage -Iruntime/interaction -Iruntime/compositor -Iruntime/session \
-    -include "$out/jni/org_director64_tv_Native.h" -fsyntax-only platforms/android/jni/main.c
-"${CC:-cc}" -std=c17 -Wall -Wextra -Werror -pedantic \
-    -Itests/native/android_stubs -Iplatforms/android/jni \
-    -Iruntime/director -Iruntime/flash -Iruntime/lingo -Iruntime/storage -Iruntime/interaction -Iruntime/compositor -Iruntime/session \
-    -fsyntax-only platforms/android/jni/gl_renderer.c
 
-"${CC:-cc}" -std=c17 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -pedantic \
-    -I"$jdk/include" -I"$jdk/include/linux" -Itests/native/android_stubs \
-    -Iruntime/director -Iruntime/flash -Iruntime/lingo -Iruntime/storage -Iruntime/interaction -Iruntime/compositor -Iruntime/session \
-    -ffunction-sections -fdata-sections -Wl,--gc-sections -pthread \
-    tests/native/test_android_main.c -o "$out/main"
-"$out/main"
-"${CC:-cc}" -std=c17 -Wall -Wextra -Werror -pedantic \
-    tests/native/test_android_cursor_policy.c -o "$out/cursor-policy"
-"$out/cursor-policy"
+# Verify every JNI method declared in Native.java is exported by the Rust Android cdylib.
+cargo build --release --manifest-path platforms/android/rust/Cargo.toml --lib
+so="platforms/android/rust/target/release/libdirector64_android.so"
+python3 - "$out/jni/org_director64_tv_Native.h" "$so" <<'PY'
+import re, subprocess, sys
+from pathlib import Path
+header = Path(sys.argv[1]).read_text()
+expected = set(re.findall(r"\bJava_org_director64_tv_Native_[A-Za-z0-9_]+\b", header))
+assert expected, "no JNI exports found in generated header"
+nm = subprocess.check_output(["nm", "-D", "--defined-only", sys.argv[2]], text=True)
+exported = {line.split()[-1] for line in nm.splitlines() if line.strip()}
+missing = sorted(expected - exported)
+assert not missing, f"missing Rust JNI exports: {missing}"
+assert "JNI_OnLoad" in exported, "missing JNI_OnLoad export"
+print(f"Android JNI ABI: all {len(expected)} Native.java methods + JNI_OnLoad verified in Rust cdylib")
+PY

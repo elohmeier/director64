@@ -30,15 +30,15 @@ COMPARE_PATTERNS = [
     r"\bLN_([A-Z0-9_]+)\b",
 ]
 RUNTIME_SOURCES = [
-    "runtime/director/director.c",
-    "runtime/director/properties.c",
-    "runtime/director/d5.c",
-    "runtime/director/d6.c",
-    "runtime/director/d10.c",
-    "runtime/director/film_children.c",
-    "runtime/director/linked_windows.c",
-    "runtime/director/user_files.c",
-    "runtime/lingo/lingo_runtime.c",
+    "runtime/src/director/core.rs",
+    "runtime/src/director/properties.rs",
+    "runtime/src/director/d5.rs",
+    "runtime/src/director/d6.rs",
+    "runtime/src/director/d10.rs",
+    "runtime/src/director/film_children.rs",
+    "runtime/src/director/linked_windows.rs",
+    "runtime/src/director/user_files.rs",
+    "runtime/src/lingo.rs",
 ]
 
 
@@ -101,8 +101,7 @@ def runtime_literals(root: Path = ROOT) -> set[str]:
 def main() -> None:
     names = load()
     HEADER.write_text(render_header(names))
-    TABLE.write_text(render_table(names))
-    print(f"{len(names)} names -> {HEADER.name}, {TABLE.name}")
+    print(f"{len(names)} names -> {HEADER.name}")
 
 
 if __name__ == "__main__":

@@ -58,6 +58,31 @@ async function instantiateWasm(config, imports) {
   return (await WebAssembly.instantiate(bytes, imports)).instance;
 }
 
+export function readTextFormatsFromBuffer(buffer, pointer, count) {
+  const formats = [];
+  const u8 = new Uint8Array(buffer);
+  const i16 = new Int16Array(buffer);
+  const u16 = new Uint16Array(buffer);
+  const u32 = new Uint32Array(buffer);
+  let at = pointer >>> 0;
+  const total = count >>> 0;
+  for (let i = 0; i < total; i++, at += 20) {
+    formats.push({
+      offset: u32[at >>> 2],
+      color: u32[(at + 4) >>> 2],
+      font: u8[at + 8],
+      size: u8[at + 9],
+      face: u8[at + 10],
+      align: u8[at + 11],
+      ascent: i16[(at + 12) >>> 1],
+      lineHeight: i16[(at + 14) >>> 1],
+      charSpacing: i16[(at + 16) >>> 1],
+      layoutFlags: u16[(at + 18) >>> 1],
+    });
+  }
+  return formats;
+}
+
 export default async function createDirector64(config = {}) {
   let memory = null;
   let cachedBuffer = null;
@@ -95,28 +120,8 @@ export default async function createDirector64(config = {}) {
   }
 
   function readTextFormats(pointer, count) {
-    const formats = [];
-    const u8 = heapU8();
-    const i16 = heap16();
-    const u16 = heapU16();
-    const u32 = heapU32();
-    let at = pointer >>> 0;
-    const total = count >>> 0;
-    for (let i = 0; i < total; i++, at += 20) {
-      formats.push({
-        offset: u32[at >>> 2],
-        color: u32[(at + 4) >>> 2],
-        font: u8[at + 8],
-        size: u8[at + 9],
-        face: u8[at + 10],
-        align: u8[at + 11],
-        ascent: i16[(at + 12) >>> 1],
-        lineHeight: i16[(at + 14) >>> 1],
-        charSpacing: i16[(at + 16) >>> 1],
-        layoutFlags: u16[(at + 18) >>> 1],
-      });
-    }
-    return formats;
+    refreshViews();
+    return readTextFormatsFromBuffer(cachedBuffer, pointer, count);
   }
 
   let exports = null;

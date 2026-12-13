@@ -536,9 +536,9 @@ def test_conversion_rejects_a_source_selection_changed_while_it_ran(tmp_path, fa
 def test_source_digest_covers_compiler_tools_schema_and_vendored_libraries(tmp_path):
     files = [
         "compiler/src/synthetic.rs",
-        "tools/convert/webp_tool.c",
+        "runtime/src/bin/d64_webp.rs",
         "runtime/package/package.h",
-        "third_party/libwebp/src/decoder.h",
+        "third_party/freetype/FreeTypeAmalgam.h",
     ]
     for name in files:
         path = tmp_path / name

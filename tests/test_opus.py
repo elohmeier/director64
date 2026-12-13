@@ -14,13 +14,14 @@ pytestmark = pytest.mark.skipif(not shutil.which('ffmpeg'), reason='needs ffmpeg
 
 
 @pytest.fixture(scope='module')
-def source_tool(tmp_path_factory):
-    tool = tmp_path_factory.mktemp('opus') / 'source-tool'
-    subprocess.run(['cc', '-std=c17', '-Wall', '-Wextra', '-Werror', '-pedantic',
-                    '-Itests/native/android_stubs', '-ffunction-sections', '-fdata-sections',
-                    '-Wl,--gc-sections', 'tests/native/opus_source_tool.c', '-o', tool],
-                   cwd=ROOT, check=True)
-    return tool
+def source_tool():
+    subprocess.run(
+        ['cargo', 'build', '--release', '--locked', '--quiet',
+         '--manifest-path', 'platforms/android/rust/Cargo.toml',
+         '--bin', 'opus_source_tool'],
+        cwd=ROOT, check=True,
+    )
+    return ROOT / 'platforms/android/rust/target/release/opus_source_tool'
 
 
 @pytest.mark.parametrize(('rate', 'frames'), [

@@ -20,13 +20,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from ..project import GameSpec, repository
-from ..runtime_build import (
-    COMMON_CFLAGS,
-    profile_header,
-    runtime_flags,
-    runtime_sources,
-    webp_decoder_sources,
-)
+from ..runtime_build import profile_rust
 from .scan import rgba_to_rgb, save_rgb_png
 
 
@@ -89,110 +83,42 @@ def _hash_files(root: Path, paths: list[str]) -> str:
     return h.hexdigest()[:16]
 
 
-def _ensure_libwebp(root: Path, cc: str) -> Path:
-    """Compile and cache vendored libwebp decoder once for native host parity builds."""
-    webp_dir = root / "build/tools/gpu-parity/webp"
-    webp_dir.mkdir(parents=True, exist_ok=True)
-    archive = webp_dir / "libwebp.a"
-    stamp = webp_dir / "stamp.txt"
-    srcs = webp_decoder_sources(root)
-    sig = _hash_files(root, srcs)
-    if archive.is_file() and stamp.is_file() and stamp.read_text(encoding="utf-8").strip() == sig:
-        return archive
-    objs: list[Path] = []
-    for src in srcs:
-        obj = webp_dir / (src.replace("/", "_") + ".o")
-        subprocess.run(
-            [cc, "-O1", "-w", "-Ithird_party/libwebp", "-c", src, "-o", str(obj)],
-            cwd=root,
-            check=True,
-        )
-        objs.append(obj)
-    archive.unlink(missing_ok=True)
-    subprocess.run(["ar", "rcs", str(archive), *(str(o) for o in objs)], cwd=root, check=True)
-    stamp.write_text(sig + "\n", encoding="utf-8")
-    return archive
-
-
 def build_parity_runner(game: GameSpec) -> Path:
-    """Build (or reuse cached) native headless Mesa GLES3 vs CPU parity binary for `game`."""
+    """Build (or reuse cached) Rust headless Mesa GLES3 vs CPU parity binary for `game`."""
     root = game.root
-    cc = os.environ.get("CC", "cc")
-    webp_a = _ensure_libwebp(root, cc)
-
     out_dir = game.work / "gpu-parity"
     gen_dir = out_dir / "gen"
     gen_dir.mkdir(parents=True, exist_ok=True)
-    header = profile_header(game)
-    header_path = gen_dir / "game_profile.h"
-    if not header_path.is_file() or header_path.read_text(encoding="utf-8") != header:
-        header_path.write_text(header, encoding="utf-8")
-
-    webp_set = set(webp_decoder_sources(root))
-    engine_srcs = [
-        s
-        for s in runtime_sources(game)
-        if s not in webp_set and s != "runtime/session/web_runtime.c"
-    ]
-    extra_srcs = [
-        "platforms/android/jni/gl_renderer.c",
-        "platforms/android/jni/json.c",
-        "tools/director/gles_parity.c",
-    ]
-    all_srcs = [*engine_srcs, *extra_srcs]
-    binary = out_dir / "gles-parity"
-    stamp = out_dir / "stamp.txt"
-
-    sig_inputs = [
-        *all_srcs,
-        "runtime/session/web_runtime.c",
-        "platforms/android/jni/gl_renderer.h",
-        "platforms/android/jni/json.h",
-        "runtime/compositor/compositor.h",
-        "runtime/director/director.h",
-    ]
-    sig = (
-        _hash_files(root, sig_inputs)
-        + ":"
-        + hashlib.sha256(header.encode("utf-8")).hexdigest()[:12]
-    )
-    if binary.is_file() and stamp.is_file() and stamp.read_text(encoding="utf-8").strip() == sig:
-        return binary
-
-    flags = [f for f in runtime_flags(game, out_dir) if f not in ("-O2",)]
-    # Compile objects individually into out_dir/objs for fast incremental rebuilds.
-    obj_dir = out_dir / "objs"
-    obj_dir.mkdir(parents=True, exist_ok=True)
-    objs: list[str] = []
-    for src in all_srcs:
-        obj = obj_dir / (src.replace("/", "_") + ".o")
-        cmd = [
-            cc,
-            *COMMON_CFLAGS,
-            *(f for f in flags if f not in COMMON_CFLAGS),
-            "-O1",
-            "-DDIRECTOR64_GL_HEADLESS=1",
-            "-Iplatforms/android/jni",
-            "-c",
-            src,
-            "-o",
-            str(obj),
-        ]
-        res = subprocess.run(cmd, cwd=root, capture_output=True, text=True)
-        if res.returncode != 0:
-            raise RuntimeError(f"failed compiling {src}:\n{res.stderr}")
-        objs.append(str(obj))
-
-    link = subprocess.run(
-        [cc, *objs, str(webp_a), "-lEGL", "-lGLESv2", "-lz", "-lm", "-o", str(binary)],
+    profile_text = profile_rust(game)
+    profile_path = gen_dir / "game_profile.rs"
+    if not profile_path.is_file() or profile_path.read_text(encoding="utf-8") != profile_text:
+        profile_path.write_text(profile_text, encoding="utf-8")
+    target_dir = out_dir / "target"
+    env = dict(os.environ)
+    env["DIRECTOR64_PROFILE_RS"] = str(profile_path.resolve())
+    res = subprocess.run(
+        [
+            "cargo",
+            "build",
+            "--release",
+            "--locked",
+            "--manifest-path",
+            "platforms/android/rust/Cargo.toml",
+            "--target-dir",
+            str(target_dir),
+            "--features",
+            "gl-headless",
+            "--bin",
+            "gles_parity",
+        ],
         cwd=root,
+        env=env,
         capture_output=True,
         text=True,
     )
-    if link.returncode != 0:
-        raise RuntimeError(f"failed linking gles-parity:\n{link.stderr}")
-    stamp.write_text(sig + "\n", encoding="utf-8")
-    return binary
+    if res.returncode != 0:
+        raise RuntimeError(f"failed building gles_parity:\n{res.stderr}")
+    return target_dir / "release" / "gles_parity"
 
 
 def _state_line(stdout) -> str:

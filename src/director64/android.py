@@ -16,7 +16,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shlex
 import shutil
 import subprocess
 import time
@@ -32,27 +31,17 @@ from .project import GameSpec, container_engine
 
 IMAGE = "director64-android:local"
 # The projector runs 32-bit and 64-bit ARM userlands alike; x86_64 serves the
-# emulator.
+# emulator. Maps Android ABI -> (Rust target triple, NDK clang target prefix).
 ABIS = {
-    "armeabi-v7a": "armv7a-linux-androideabi",
-    "arm64-v8a": "aarch64-linux-android",
-    "x86_64": "x86_64-linux-android",
+    "armeabi-v7a": ("armv7-linux-androideabi", "armv7a-linux-androideabi"),
+    "arm64-v8a": ("aarch64-linux-android", "aarch64-linux-android"),
+    "x86_64": ("x86_64-linux-android", "x86_64-linux-android"),
 }
 MIN_SDK = 28
 TARGET_SDK = 34
 # Decoded images the compositor keeps; the browser's 192 MiB is too much
 # beside a 2 GiB TV's system.
 IMAGE_BUDGET = 96 * 1024 * 1024
-HOST_SOURCES = (
-    "platforms/android/jni/main.c",
-    "platforms/android/jni/gl_renderer.c",
-    "platforms/android/jni/packs.c",
-    "platforms/android/jni/json.c",
-    "platforms/android/jni/mixer.c",
-    "platforms/android/jni/decode.c",
-    "platforms/android/jni/video.c",
-)
-LIBS = ("-landroid", "-lEGL", "-lGLESv3", "-llog", "-lz", "-laaudio", "-lmediandk", "-lm")
 KEYSTORE = (
     Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "director64/android.keystore"
 )
@@ -98,73 +87,73 @@ def launcher_title(game: GameSpec) -> str:
 # ---- The engine ----
 
 
-def makefile(game: GameSpec, output: Path, abis: list[str], *, validation: bool = False) -> Path:
-    """The game's runtime as make rules: the shared C engine sources and flags
-    (runtime_build.py), with the Android host."""
+def build_native_libs(
+    game: GameSpec, output: Path, abis: list[str], *, validation: bool = False
+) -> Path:
+    """Write `gen/game_profile.rs` and compile `platforms/android/rust` (`cdylib`)
+    for each requested Android ABI using the local Android NDK clang linker."""
     root = game.root
     gen = output / "gen"
     gen.mkdir(parents=True, exist_ok=True)
-    header = runtime_build.profile_header(game)
-    if not (gen / "game_profile.h").is_file() or (gen / "game_profile.h").read_text() != header:
-        (gen / "game_profile.h").write_text(header)
-    sources = runtime_build.runtime_sources(game) + list(HOST_SOURCES)
-    flags = runtime_build.runtime_flags(game, output) + [
-        "-O3",
-        "-flto=thin",
-        "-DDIRECTOR64_ANDROID_GL=1",
-        "-Iplatforms/android/jni",
-        f"-DWEB_IMAGE_BUDGET={IMAGE_BUDGET}u",
-        "-fPIC",
-        "-fvisibility=hidden",
-        "-ffunction-sections",
-        "-fdata-sections",
-        "-g",
-        # Large bitmap draws split their rows across the TV's cores (compositor.c).
-        "-fopenmp",
-    ]
-    if validation:
-        flags.append("-DDIRECTOR64_ANDROID_VALIDATION=1")
-    abi_flags = {
-        # Ensure NEON SIMD is active for both the compositor kernels and libwebp.
-        "armeabi-v7a": "-mfpu=neon",
-        "arm64-v8a": "",
-        "x86_64": "",
-    }
-    flags_text = " ".join(shlex.quote(f) for f in flags)
-    rel = output.relative_to(root).as_posix()
-    lines = ["NDK_BIN := $(ANDROID_NDK)/toolchains/llvm/prebuilt/linux-x86_64/bin", ".SUFFIXES:"]
-    targets = []
+    profile_text = runtime_build.profile_rust(game, image_budget=IMAGE_BUDGET)
+    profile_path = gen / "game_profile.rs"
+    if not profile_path.is_file() or profile_path.read_text() != profile_text:
+        profile_path.write_text(profile_text)
+
+    ndk_root = os.environ.get("ANDROID_NDK")
+    if not ndk_root:
+        candidates = sorted((Path.home() / "Android/Sdk/ndk").glob("*"))
+        if not candidates:
+            raise ValueError("ANDROID_NDK is not set and ~/Android/Sdk/ndk has no NDK installed")
+        ndk_root = str(candidates[-1])
+    ndk_bin = Path(ndk_root) / "toolchains/llvm/prebuilt/linux-x86_64/bin"
+    strip_bin = ndk_bin / "llvm-strip"
+    features = ["--features", "android-validation"] if validation else []
+    target_dir = output / "target"
+
     for abi in abis:
-        cc = f"$(NDK_BIN)/clang --target={ABIS[abi]}{MIN_SDK}"
-        extra = f" {abi_flags[abi]}" if abi_flags.get(abi) else ""
-        objects = []
-        for source in sources:
-            obj = f"{rel}/obj/{abi}/{source.removesuffix('.c').replace('/', '__')}.o"
-            objects.append(obj)
-            lines += [
-                f"{obj}: {source} {rel}/Makefile",
-                "\t@mkdir -p $(dir $@)",
-                f"\t{cc} {flags_text}{extra} -MMD -MP -c {source} -o $@",
-                f"-include {obj.removesuffix('.o')}.d",
-            ]
-        lib = f"{rel}/lib/{abi}/lib{library(game)}.so"
-        # The unstripped library stays beside the build for simpleperf --symfs.
-        symbols = f"{rel}/symbols/{abi}/lib{library(game)}.so"
-        lines += [
-            f"{lib}: {' '.join(objects)}",
-            "\t@mkdir -p $(dir $@) $(dir " + symbols + ")",
-            f"\t{cc} -shared -flto=thin -Wl,--gc-sections -Wl,-z,max-page-size=16384 "
-            f"-Wl,--build-id -Wl,--exclude-libs,ALL -fopenmp -static-openmp "
-            f"-o {symbols} $^ {' '.join(LIBS)}",
-            f"\t$(NDK_BIN)/llvm-strip --strip-unneeded -o $@ {symbols}",
-        ]
-        targets.append(lib)
-    lines.insert(2, "all: " + " ".join(targets))
-    path = output / "Makefile"
-    text = "\n".join(lines) + "\n"
-    if not path.is_file() or path.read_text() != text:
-        path.write_text(text)
-    return path
+        rust_target, ndk_prefix = ABIS[abi]
+        linker = ndk_bin / f"{ndk_prefix}{MIN_SDK}-clang"
+        env = dict(os.environ)
+        env["DIRECTOR64_PROFILE_RS"] = str(profile_path.resolve())
+        linker_key = "CARGO_TARGET_" + rust_target.upper().replace("-", "_") + "_LINKER"
+        env[linker_key] = str(linker)
+        rustflags = (
+            "-C link-arg=-Wl,-z,max-page-size=16384 "
+            "-C link-arg=-Wl,--build-id "
+            "-C link-arg=-Wl,--gc-sections"
+        )
+        existing = env.get("RUSTFLAGS", "").strip()
+        env["RUSTFLAGS"] = f"{existing} {rustflags}".strip() if existing else rustflags
+        subprocess.run(
+            [
+                "cargo",
+                "build",
+                "--release",
+                "--locked",
+                "--manifest-path",
+                "platforms/android/rust/Cargo.toml",
+                "--target",
+                rust_target,
+                "--target-dir",
+                str(target_dir),
+                "--lib",
+                *features,
+            ],
+            cwd=root,
+            env=env,
+            check=True,
+        )
+        built_so = target_dir / rust_target / "release" / "libdirector64_android.so"
+        symbols = output / "symbols" / abi / f"lib{library(game)}.so"
+        lib = output / "lib" / abi / f"lib{library(game)}.so"
+        symbols.parent.mkdir(parents=True, exist_ok=True)
+        lib.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(built_so, symbols)
+        subprocess.run(
+            [str(strip_bin), "--strip-unneeded", "-o", str(lib), str(symbols)], check=True
+        )
+    return profile_path
 
 
 _COVER_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
@@ -405,7 +394,13 @@ def apk_input_digest(game: GameSpec, abis: list[str], *, validation: bool = Fals
     root = game.root
     paths = set()
     for directory in ("runtime", "platforms/android", "docker/android"):
-        paths.update(p for p in (root / directory).rglob("*") if p.is_file())
+        base = root / directory
+        if base.is_dir():
+            paths.update(
+                p
+                for p in base.rglob("*")
+                if p.is_file() and "target" not in p.relative_to(base).parts
+            )
     paths.update(game.directory.glob("cover.*"))
     if (art := cover(game)) is not None:
         paths.add(art)
@@ -414,7 +409,6 @@ def apk_input_digest(game: GameSpec, abis: list[str], *, validation: bool = Fals
         "src/director64/android.py", "src/director64/android_packs.py",
         "src/director64/project.py",
         "src/director64/runtime_build.py", str(runtime_build.FONT),
-        "tools/director/validate-package.c",
     ))
     digest = hashlib.sha256(json.dumps({
         "source": game.source["sha256"], "abis": abis,
@@ -471,7 +465,7 @@ def _build(game: GameSpec, jobs: int, abis: list[str], reconvert: bool,
     if validation:
         work = work / "validation"
     data = convert(game, force=reconvert)
-    make = makefile(game, work, abis, validation=validation)
+    build_native_libs(game, work, abis, validation=validation)
 
     # Assets: the game under game/, its profile, and the builtin font.
     assets = work / "assets"
@@ -523,10 +517,10 @@ def _build(game: GameSpec, jobs: int, abis: list[str], reconvert: bool,
         if any(res.rglob("*.png"))
         else ""
     )
+    del jobs
     run_container(
         root,
         f"""
-$ANDROID_NDK/prebuilt/linux-x86_64/bin/make -s -j{jobs} -f {make.relative_to(root).as_posix()} all
 rm -rf {w}/out && mkdir -p {w}/out/classes {w}/out/dex {w}/out/gen
 $BUILD_TOOLS/aapt2 compile --dir platforms/android/res -o {w}/out/res.zip
 {overlay}$BUILD_TOOLS/aapt2 link -o {w}/out/base.apk -I $ANDROID_JAR \\

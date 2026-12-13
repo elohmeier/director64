@@ -12,40 +12,19 @@ flags=(-std=c17 -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined
        -Iruntime/package -Iruntime/compositor -Iruntime/session)
 profile=(-DDIRECTOR64_NATIVE_STAGE=1 -DDIRECTOR64_DIRECTOR_VERSION=10
          -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_D85=1)
-core_objs=()
-for src in runtime/lingo/lingo_runtime.c runtime/director/director.c \
-           runtime/director/properties.c \
-           runtime/director/d5.c runtime/director/d6.c runtime/director/d10.c \
-           runtime/director/media.c \
-           runtime/director/text_fields.c runtime/director/film_children.c \
-           runtime/director/linked_windows.c \
-           runtime/director/imaging.c runtime/director/user_files.c \
-           runtime/director/shape.c runtime/flash/avm1.c \
-           runtime/flash/avm1_native.c runtime/flash/flash_runtime.c \
-           runtime/flash/flash_bridge.c runtime/interaction/input.c \
-           runtime/package/package.c runtime/compositor/compositor.c \
-           runtime/compositor/compositor_images.c runtime/compositor/compositor_text.c \
-           runtime/compositor/compositor_cursor.c \
-           runtime/session/session_input.c runtime/session/printing.c; do
-    obj="build/sanitize/$(basename "$src" .c).o"
-    "$cc" "${flags[@]}" -c "$src" -o "$obj"
-    core_objs+=("$obj")
-done
-rm -f build/sanitize/libdirector64.a
-ar rcs build/sanitize/libdirector64.a "${core_objs[@]}"
+cargo build --release --manifest-path runtime/Cargo.toml
+rust_lib="runtime/target/release/libdirector64_runtime.a"
+rust_libs=(-lpthread -ldl -lm)
 "$cc" "${flags[@]}" "${profile[@]}" tests/native/test_lingo_encoding.c \
-    build/sanitize/libdirector64.a -lm -o build/sanitize/lingo_encoding
+    "$rust_lib" "${rust_libs[@]}" -o build/sanitize/lingo_encoding
 build/sanitize/lingo_encoding
 for name in web_metamorphic web_render_cache web_flash_cache web_flash_text_hit web_film_backdrop web_film_work mask_ink_work web_lifecycle windows \
             user_files user_images text_limit buttons idle_period \
             formatted_text text_ranges text_chrome classic_text text_selection button_render vector_style; do
     "$cc" "${flags[@]}" "${profile[@]}" "tests/native/test_$name.c" \
-        build/sanitize/libdirector64.a -lm -o "build/sanitize/$name"
+        "$rust_lib" "${rust_libs[@]}" -o "build/sanitize/$name"
     "build/sanitize/$name"
 done
 "$cc" "${flags[@]}" "${profile[@]}" -DDIRECTOR64_SAVE_SLOT_BYTES=16777216 \
-    tests/native/test_cast_images.c build/sanitize/libdirector64.a -lm -o build/sanitize/cast_images
+    tests/native/test_cast_images.c "$rust_lib" "${rust_libs[@]}" -o build/sanitize/cast_images
 build/sanitize/cast_images
-"$cc" "${flags[@]}" "${profile[@]}" -Itests/native/android_stubs -Iplatforms/android/jni \
-    tests/native/test_android_gl.c build/sanitize/libdirector64.a -lm -o build/sanitize/android_gl
-build/sanitize/android_gl

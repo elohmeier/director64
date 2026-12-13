@@ -14,11 +14,18 @@ from director64.web import validate_package
 @pytest.fixture(scope="module")
 def profile_loader(tmp_path_factory):
     root = repository()
+    subprocess.run(
+        ["cargo", "build", "--release", "--locked", "--quiet",
+         "--manifest-path", "runtime/Cargo.toml", "--lib"],
+        cwd=root, check=True,
+    )
     executable = tmp_path_factory.mktemp("package-loader") / "load"
     subprocess.run([
         "cc", "-std=c17", "-Wall", "-Wextra", "-Werror", "-pedantic",
         "-Iruntime/director", "-Iruntime/lingo", "-Iruntime/package",
-        "tests/native/test_package_profiles.c", "runtime/package/package.c", "-o", executable,
+        "tests/native/test_package_profiles.c",
+        "runtime/target/release/libdirector64_runtime.a",
+        "-lpthread", "-ldl", "-lm", "-o", executable,
     ], cwd=root, check=True, capture_output=True, text=True)
     return executable
 

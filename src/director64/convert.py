@@ -72,7 +72,11 @@ def tree_digest(root: Path, paths: list[str]) -> str:
     for name in paths:
         path = root / name
         if path.is_dir():
-            files.update(p for p in path.rglob("*") if p.is_file())
+            files.update(
+                p
+                for p in path.rglob("*")
+                if p.is_file() and "target" not in p.relative_to(path).parts
+            )
         elif path.is_file():
             files.add(path)
     for path in sorted(files):
@@ -96,26 +100,23 @@ def built(root: Path, name: str, sources: list[str], build) -> Path:
 
 
 def webp_tool(root: Path) -> Path:
-    """The image packer (tools/convert/webp_tool.c) with the vendored libwebp."""
-    sources = [
-        str(p.relative_to(root))
-        for folder in ("src/dec", "src/dsp", "src/enc", "src/utils", "sharpyuv")
-        for p in sorted((root / WEBP / folder).glob("*.c"))
-        if not any(tag in p.name for tag in ("_mips", "_msa", "_neon"))
-    ]
-
-    def build(folder: Path) -> None:
-        subprocess.run(
-            [os.environ.get("CC", "cc"), "-std=gnu11", "-O2", f"-I{WEBP}", "-Iruntime/director",
-             "-Iruntime/compositor", *sources, "runtime/compositor/webp_image.c",
-             "tools/convert/webp_tool.c", "-lm", "-lpthread", "-o", folder / "d64-webp"],
-            cwd=root, check=True,
-        )
-
-    inputs = [str(WEBP / "src"), str(WEBP / "sharpyuv"), "runtime/compositor/webp_image.c",
-              "runtime/compositor/webp_image.h", "runtime/director/bitmap_tiles.h",
-              "tools/convert/webp_tool.c"]
-    return built(root, "webp", inputs, build) / "d64-webp"
+    """The pure-Rust lossless WebP image packer (`runtime/src/bin/d64_webp.rs`)."""
+    subprocess.run(
+        [
+            "cargo",
+            "build",
+            "--release",
+            "--locked",
+            "--quiet",
+            "--manifest-path",
+            root / "runtime/Cargo.toml",
+            "--bin",
+            "d64_webp",
+        ],
+        cwd=root,
+        check=True,
+    )
+    return root / "runtime/target/release/d64_webp"
 
 
 def metrics_tool(root: Path) -> Path:
@@ -147,8 +148,9 @@ def source_digest(root: Path) -> str:
         "compiler/src", "compiler/Cargo.toml", "compiler/Cargo.lock", "tools/convert",
         "tools/director/dump.mjs", "tools/director/dump-format.mjs",
         "tools/director/afterburner.mjs",
-        str(WEBP / "src"), str(FREETYPE),
-        "runtime/compositor/webp_image.c", "src/director64/convert.py",
+        str(FREETYPE),
+        "runtime/src/bin/d64_webp.rs", "runtime/src/compositor/webp.rs",
+        "runtime/Cargo.toml", "runtime/Cargo.lock", "src/director64/convert.py",
         "src/director64/repair/mpeg_recovery.py",
         "src/director64/system_fonts.py", "runtime/director/director.h",
         "runtime/package/package.h", "runtime/lingo/names.txt",

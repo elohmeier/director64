@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
-import os
 import re
 import struct
 import subprocess
@@ -307,10 +306,22 @@ def compare_experiment(game, name: str, output: Path) -> int:
                        for info in engines.values())):
         raise ValueError("comparison requires observed Director 8.5 DLLs and a completed probe")
     rows = parse_precision((output / "experiment-result.txt").read_text())
-    binary = output / "ink-compare"
-    subprocess.run([os.environ.get("CC", "cc"), "-std=c17", "-O1", "-Iruntime/director",
-                    "-Iruntime/lingo", "tools/reference/compare-ink.c", "-o", str(binary)],
-                   cwd=game.root, check=True)
+    subprocess.run(
+        [
+            "cargo",
+            "build",
+            "--release",
+            "--locked",
+            "--quiet",
+            "--manifest-path",
+            str(game.root / "runtime/Cargo.toml"),
+            "--bin",
+            "compare_ink",
+        ],
+        cwd=game.root,
+        check=True,
+    )
+    binary = game.root / "runtime/target/release/compare_ink"
     completed = subprocess.run([binary], input="\n".join(" ".join(map(str, r)) for r in rows),
                                text=True, capture_output=True, check=False)
     provenance_path = output / "provenance.json"

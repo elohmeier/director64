@@ -14,6 +14,7 @@ uv run --locked ruff check src tests games
 uv run --locked pytest
 node --check tools/director/dump.mjs
 node --check tools/director/dump-format.mjs
+node --check platforms/web/director64.mjs
 node --check platforms/web/site/app.js
 node --check platforms/web/site/player.js
 for module in gamepad keyboard screen settings strings ui; do
@@ -25,3 +26,17 @@ node --test tests/node/*.test.mjs
 "$repo_root/.mise-tasks/test-android-host"
 cargo test --release --manifest-path compiler/Cargo.toml
 cargo test --release --manifest-path runtime/Cargo.toml
+cargo test --release --manifest-path platforms/android/rust/Cargo.toml
+cargo test --release --manifest-path platforms/android/rust/Cargo.toml --features android-validation
+RUSTFLAGS="-C link-arg=-zstack-size=8388608" cargo build --release --target wasm32-unknown-unknown \
+    --manifest-path platforms/web/rust/Cargo.toml
+node --input-type=module -e '
+import createDirector64 from "./platforms/web/director64.mjs";
+const mod = await createDirector64({
+  locateFile: () => "./platforms/web/rust/target/wasm32-unknown-unknown/release/director64_web.wasm",
+  director64Host: { asset: () => null },
+});
+if (mod._d64_stage_width() !== 640 || mod._d64_stage_height() !== 480) throw new Error("stage size mismatch");
+if (mod._d64_flash_bytes() !== 131072) throw new Error("flash bytes mismatch");
+if (mod._d64_key_capacity() <= 0) throw new Error("key capacity mismatch");
+'

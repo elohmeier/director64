@@ -1,22 +1,16 @@
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
 import test from "node:test";
-import {runInNewContext} from "node:vm";
+import {readTextFormatsFromBuffer} from "../../platforms/web/director64.mjs";
 import {textRasterizer} from "../../platforms/web/site/player.js";
 import {formatText} from "../../platforms/web/site/rich-text.js";
 
 test("Wasm rich formats retain signed metrics and no-wrap flags across 20-byte records", () => {
   const bytes=new Uint8Array(80), view=new DataView(bytes.buffer);
-  let library;
-  runInNewContext(readFileSync("platforms/web/library.js","utf8"),{
-    addToLibrary: value=>{library=value;}, HEAPU8:bytes, HEAPU16:new Uint16Array(bytes.buffer),
-    HEAP16:new Int16Array(bytes.buffer), HEAPU32:new Uint32Array(bytes.buffer),
-  });
   view.setUint32(20,4,true);view.setUint32(24,0x123456,true);
   bytes.set([2,18,3,3],28);view.setInt16(32,-2,true);view.setInt16(34,24,true);
   view.setInt16(36,-1,true);view.setUint16(38,1,true);
   view.setUint32(40,9,true);bytes.set([3,12,0,0],48);
-  const formats=library.$d64_text_formats(20,2);
+  const formats=readTextFormatsFromBuffer(bytes.buffer,20,2);
   assert.deepEqual(JSON.parse(JSON.stringify(formats[0])),{offset:4,color:0x123456,
     font:2,size:18,face:3,align:3,ascent:-2,lineHeight:24,charSpacing:-1,layoutFlags:1});
   assert.equal(formats[1].offset,9);assert.equal(formats[1].font,3);assert.equal(formats[1].layoutFlags,0);
