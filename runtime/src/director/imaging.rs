@@ -268,14 +268,14 @@ pub(crate) const fn dg_ink_channel(s: u32, d: u32, ink: u32) -> u32 {
 }
 
 #[inline]
-pub(crate) const fn dg_ink_tint_channel(source: u32, foreground: u32, background: u32) -> u32 {
+pub const fn dg_ink_tint_channel(source: u32, foreground: u32, background: u32) -> u32 {
     let scale = background + if background == 255 { 1 } else { 0 };
     let value = foreground + ((source * scale) >> 8);
     if value > 255 { 255 } else { value }
 }
 
 #[inline]
-pub(crate) const fn dg_ink_lighten_channel(source: u32, foreground: u32, background: u32) -> u32 {
+pub const fn dg_ink_lighten_channel(source: u32, foreground: u32, background: u32) -> u32 {
     let scale = background + if background == 255 { 1 } else { 0 };
     let value = foreground + ((source * scale) >> 8) + 255 - ((255 * scale) >> 8);
     if value > 255 { 255 } else { value }
