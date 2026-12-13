@@ -68,3 +68,70 @@ member = 37
 handler = "preparemovie"
 source_sha256 = "26a76cfb2e1818e1cca23ddf594145dfb9185b8ed32dab4404851c8139ed0f2d"
 prepend = 'go("1_wer")'
+
+# All three Werkel-Ecke movies play "@:sounds:S2_R_0" & random(1, 6) on correct
+# answers, but S2_R_04 is absent from the retail disc (only 01..03, 05..06 exist).
+# Original Director ignored the missing file; skip 4 here to prevent a 1-in-6
+# fatal missing-stream failure.
+[[convert.patch]]
+id = "werkelecke-filmzaub-missing-s2-r-04"
+movie = "WERKELECKE__FILMZAUB.DXR"
+cast = "programmierung"
+member = 1
+handler = "playcomm"
+source_sha256 = "baf68d52d516e2582a66b196aba75307a4208d0d3fbe3fc1b7d1618c33afd7b5"
+body = '''
+case what of
+  #richtig:
+    sound stop 5
+    r = random(1, 6)
+    if r <> 4 then
+      sound playFile 4, "@:sounds:S2_R_0" & r
+    end if
+  #falsch:
+    sound stop 5
+    sound playFile 4, "@:sounds:S2_F_0" & random(1, 6)
+end case
+'''
+
+[[convert.patch]]
+id = "werkelecke-paschulk-missing-s2-r-04"
+movie = "WERKELECKE__PASCHULK.DXR"
+cast = "programmierung"
+member = 1
+handler = "playcomm"
+source_sha256 = "baf68d52d516e2582a66b196aba75307a4208d0d3fbe3fc1b7d1618c33afd7b5"
+body = '''
+case what of
+  #richtig:
+    sound stop 5
+    r = random(1, 6)
+    if r <> 4 then
+      sound playFile 4, "@:sounds:S2_R_0" & r
+    end if
+  #falsch:
+    sound stop 5
+    sound playFile 4, "@:sounds:S2_F_0" & random(1, 6)
+end case
+'''
+
+[[convert.patch]]
+id = "werkelecke-main-missing-s2-r-04"
+movie = "WERKELECKE__WERKELEC.DXR"
+cast = "Interne"
+member = 365
+handler = "playcomm"
+source_sha256 = "baf68d52d516e2582a66b196aba75307a4208d0d3fbe3fc1b7d1618c33afd7b5"
+body = '''
+case what of
+  #richtig:
+    sound stop 5
+    r = random(1, 6)
+    if r <> 4 then
+      sound playFile 4, "@:sounds:S2_R_0" & r
+    end if
+  #falsch:
+    sound stop 5
+    sound playFile 4, "@:sounds:S2_F_0" & random(1, 6)
+end case
+'''

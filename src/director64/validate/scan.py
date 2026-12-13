@@ -247,6 +247,9 @@ def audit_program_streams(
             parts = parts[len(root_parts) :]
         if parts or name not in movie_dirs:
             movie_dirs[name] = parts
+        if parts:
+            movie_dirs[f"{'__'.join(parts).upper()}__{name}"] = parts
+            movie_dirs[f"{parts[-1].upper()}__{name}"] = parts
 
     if model_path and model_path.is_file():
         model = json.loads(model_path.read_text(encoding="utf-8"))
@@ -289,7 +292,9 @@ def audit_program_streams(
         ):
             candidates = _eval_stream_expr(val[2][1])
             if candidates:
-                mdir = movie_dirs.get(movie.upper(), [])
+                mdir = movie_dirs.get(movie.upper())
+                if mdir is None:
+                    mdir = movie.split("__")[:-1] if "__" in movie else []
                 missing: list[str] = []
                 for raw in candidates:
                     resolved = _resolve_virtual_stream(raw, mdir, stream_paths=stream_paths)

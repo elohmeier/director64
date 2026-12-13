@@ -2589,6 +2589,39 @@ static bool builtin(lv_runtime_t *r, const char *name, unsigned argc,
     *result=lv_num(text_find(r,args[1],args[0],false));
     return true;
   }
+  // map(targetPointOrRect, sourceRect, destRect): linear coordinate mapping
+  // used by Paintbox's brush clipping (Loewenzahn 6/7/Adventskalender).
+  if (ln == LN_MAP && argc == 3 && lv_type(args[0]) == LV_LIST &&
+      lv_type(args[1]) == LV_LIST && lv_type(args[2]) == LV_LIST &&
+      lv_count(r, args[1]) == 4 && lv_count(r, args[2]) == 4) {
+    unsigned n = lv_count(r, args[0]);
+    if (n == 2 || n == 4) {
+      double sl = lv_number(r, lv_at(r, args[1], 1));
+      double st = lv_number(r, lv_at(r, args[1], 2));
+      double sr = lv_number(r, lv_at(r, args[1], 3));
+      double sb = lv_number(r, lv_at(r, args[1], 4));
+      double dl = lv_number(r, lv_at(r, args[2], 1));
+      double dt = lv_number(r, lv_at(r, args[2], 2));
+      double dr = lv_number(r, lv_at(r, args[2], 3));
+      double db = lv_number(r, lv_at(r, args[2], 4));
+      double sw = sr - sl, sh = sb - st, dw = dr - dl, dh = db - dt;
+      double x0 = lv_number(r, lv_at(r, args[0], 1));
+      double y0 = lv_number(r, lv_at(r, args[0], 2));
+      double mx0 = sw != 0.0 ? dl + (x0 - sl) * dw / sw : dl;
+      double my0 = sh != 0.0 ? dt + (y0 - st) * dh / sh : dt;
+      if (n == 2) {
+        *result = lv_point(r, floor(mx0 + 0.5), floor(my0 + 0.5));
+      } else {
+        double x1 = lv_number(r, lv_at(r, args[0], 3));
+        double y1 = lv_number(r, lv_at(r, args[0], 4));
+        double mx1 = sw != 0.0 ? dl + (x1 - sl) * dw / sw : dl;
+        double my1 = sh != 0.0 ? dt + (y1 - st) * dh / sh : dt;
+        *result = lv_rect(r, floor(mx0 + 0.5), floor(my0 + 0.5),
+                          floor(mx1 + 0.5), floor(my1 + 0.5));
+      }
+      return true;
+    }
+  }
   if (ln == LN_VALUE) {
     ARITY(1);
     // value(field "x") evaluates the field's text.

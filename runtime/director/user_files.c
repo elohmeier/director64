@@ -26,9 +26,49 @@ static bool user_done, user_cancelled, user_success;
 static char user_path[192], user_filter[256];
 static uint32_t *user_print_pixels;
 static int user_print_frame[4], user_print_margin[4];
+static int user_print_frames[8][4];
+static unsigned user_print_frame_count, user_print_cur_frame, user_print_page;
+static int user_print_cursor_x, user_print_cursor_y, user_print_line_spacing = 14;
 static int user_print_width = 595, user_print_height = 842;
 static char user_print_name[128];
 static dg_runtime_t *user_print_owner;
+
+static void user_print_reset_layout(void) {
+  user_print_page = 1;
+  user_print_frame_count = 0;
+  user_print_cur_frame = 0;
+  user_print_cursor_x = 0;
+  user_print_cursor_y = 0;
+  user_print_line_spacing = 14;
+}
+
+static void user_print_advance(int dy) {
+  if (dy <= 0)
+    dy = user_print_line_spacing > 0 ? user_print_line_spacing : 14;
+  user_print_cursor_y += dy;
+  const int *f = user_print_frame_count
+                     ? user_print_frames[user_print_cur_frame]
+                     : user_print_frame;
+  if (f[3] > f[1] && user_print_cursor_y >= f[3]) {
+    if (user_print_frame_count > 1 &&
+        user_print_cur_frame + 1 < user_print_frame_count) {
+      user_print_cur_frame++;
+      user_print_cursor_x = user_print_frames[user_print_cur_frame][0];
+      user_print_cursor_y = user_print_frames[user_print_cur_frame][1];
+    } else {
+      user_print_page++;
+      user_print_cur_frame = 0;
+      const int *first =
+          user_print_frame_count ? user_print_frames[0] : user_print_frame;
+      user_print_cursor_x = first[0];
+      user_print_cursor_y = first[1];
+    }
+    memcpy(user_print_frame,
+           user_print_frame_count ? user_print_frames[user_print_cur_frame]
+                                  : user_print_frame,
+           sizeof(user_print_frame));
+  }
+}
 
 static void user_file_free(user_file_t *file) {
   free(file->data);
@@ -565,6 +605,7 @@ static bool user_print_call(dg_runtime_t *d, const char *name, unsigned argc,
     strcpy(user_print_name, "Document.bmp");
     memset(user_print_margin, 0, sizeof(user_print_margin));
     memcpy(user_print_frame, (int[]){0, 0, 595, 842}, sizeof(user_print_frame));
+    user_print_reset_layout();
     *out = a[0];
     return true;
   }
@@ -585,8 +626,13 @@ static bool user_print_call(dg_runtime_t *d, const char *name, unsigned argc,
     user_print_height = 842;
     memset(user_print_margin, 0, sizeof(user_print_margin));
     memcpy(user_print_frame, (int[]){0, 0, 595, 842}, sizeof(user_print_frame));
+    user_print_reset_layout();
     for (unsigned i = 0; i < 595u * 842u; i++)
       user_print_pixels[i] = UINT32_MAX;
+    return true;
+  }
+  if (dg_eq_full(name, "getlandscapemode")) {
+    *out = lv_num(user_print_width > user_print_height ? 1 : 0);
     return true;
   }
   if (dg_eq_full(name, "setlandscapemode") && argc == 2) {
@@ -604,7 +650,7 @@ static bool user_print_call(dg_runtime_t *d, const char *name, unsigned argc,
   }
   if (dg_eq_full(name, "setprogressloc"))
     return true; // The host owns its dialog placement.
-  if (dg_eq_full(name, "dojobsetup")) {
+  if (dg_eq_full(name, "dojobsetup") || dg_eq_full(name, "dopagesetup")) {
     *out = lv_num(1);
     return true;
   } // The actual print request opens native setup.
@@ -628,11 +674,32 @@ static bool user_print_call(dg_runtime_t *d, const char *name, unsigned argc,
     *out = lv_num(user_print_height);
     return true;
   }
+  if (dg_eq_full(name, "settextfont") || dg_eq_full(name, "settextsize") ||
+      dg_eq_full(name, "settextstyle") || dg_eq_full(name, "settextjust") ||
+      dg_eq_full(name, "setlineweight"))
+    return true;
+  if (dg_eq_full(name, "settextlinespacing") && argc >= 2) {
+    int sp = (int)lv_integer(r, a[1]);
+    user_print_line_spacing = sp >= 4 && sp <= 400 ? sp : 14;
+    return true;
+  }
+  if (dg_eq_full(name, "getinsertionpoint")) {
+    char pos[64];
+    snprintf(pos, sizeof(pos), "%u, %d, %d", user_print_page,
+             user_print_cursor_x, user_print_cursor_y);
+    *out = lv_text(r, pos, false);
+    return true;
+  }
   if (dg_eq_full(name, "drawtext") && argc >= 3)
     return true;
   if (dg_eq_full(name, "newpage")) {
     for (unsigned i = 0; i < 595u * 842u; i++)
       user_print_pixels[i] = UINT32_MAX;
+    user_print_page++;
+    user_print_frame_count = 0;
+    user_print_cur_frame = 0;
+    user_print_cursor_x = 0;
+    user_print_cursor_y = 0;
     return true;
   }
   if (dg_eq_full(name, "getpagewidth")) {
@@ -645,8 +712,23 @@ static bool user_print_call(dg_runtime_t *d, const char *name, unsigned argc,
         lv_num(user_print_height - user_print_margin[1] - user_print_margin[3]);
     return true;
   }
-  if (dg_eq_full(name, "newframe") && argc >= 2)
-    return user_rect(d, a[1], user_print_frame);
+  if (dg_eq_full(name, "newframe") && argc >= 2) {
+    int rect[4];
+    if (!user_rect(d, a[1], rect))
+      return true;
+    bool linked = argc >= 3 && lv_truth(r, a[2]);
+    if (!linked || !user_print_frame_count) {
+      user_print_frame_count = 1;
+      user_print_cur_frame = 0;
+      memcpy(user_print_frames[0], rect, sizeof(rect));
+      memcpy(user_print_frame, rect, sizeof(rect));
+      user_print_cursor_x = rect[0];
+      user_print_cursor_y = rect[1];
+    } else if (user_print_frame_count < 8) {
+      memcpy(user_print_frames[user_print_frame_count++], rect, sizeof(rect));
+    }
+    return true;
+  }
   if (dg_eq_full(name, "drawstagepicture") && argc == 3) {
     int dst[4], src[4];
     if (!user_rect(d, a[1], dst) || !user_rect(d, a[2], src))
@@ -667,21 +749,47 @@ static bool user_print_call(dg_runtime_t *d, const char *name, unsigned argc,
           (int[]){0, 0, (int)im->image.width, (int)im->image.height}, dst);
     return true;
   }
-  if (dg_eq_full(name, "append") && argc >= 2 && lv_type(a[1]) == LV_MEMBER) {
-    dg_image_entry_t *im = dg_imaging_read(d, (uint32_t)lv_id(a[1]));
-    if (im) {
-      int dst[4];
-      memcpy(dst, user_print_frame, sizeof(dst));
-      int available_w = dst[2] - dst[0], available_h = dst[3] - dst[1];
-      unsigned w = im->image.width, h = im->image.height;
-      if (w && h && available_w > 0 && available_h > 0) {
-        double scale =
-            fmin(1.0, fmin((double)available_w / w, (double)available_h / h));
-        dst[2] = dst[0] + (int)(w * scale);
-        dst[3] = dst[1] + (int)(h * scale);
-        user_print_blit(&im->image, (int[]){0, 0, (int)w, (int)h}, dst);
+  if (dg_eq_full(name, "append") && argc >= 2) {
+    if (lv_type(a[1]) == LV_MEMBER) {
+      dg_image_entry_t *im = dg_imaging_read(d, (uint32_t)lv_id(a[1]));
+      if (im) {
+        int dst[4];
+        memcpy(dst, user_print_frame, sizeof(dst));
+        int available_w = dst[2] - dst[0], available_h = dst[3] - dst[1];
+        unsigned w = im->image.width, h = im->image.height;
+        if (w && h && available_w > 0 && available_h > 0) {
+          double scale =
+              fmin(1.0, fmin((double)available_w / w, (double)available_h / h));
+          int draw_h = (int)(h * scale);
+          dst[1] = user_print_cursor_y > dst[1] ? user_print_cursor_y : dst[1];
+          dst[2] = dst[0] + (int)(w * scale);
+          dst[3] = dst[1] + draw_h;
+          user_print_blit(&im->image, (int[]){0, 0, (int)w, (int)h}, dst);
+          user_print_advance(draw_h);
+        }
+      }
+      return true;
+    }
+    const char *text = lv_cstr(r, lv_text_utf8(r, a[1]));
+    int lines = 0;
+    int col = 0;
+    int frame_w = user_print_frame[2] - user_print_frame[0];
+    int cols_per_line = frame_w > 24 ? frame_w / 6 : 40;
+    for (const char *p = text; *p; p++) {
+      if (*p == '\r' || *p == '\n') {
+        if (*p == '\r' && p[1] == '\n')
+          p++;
+        lines++;
+        col = 0;
+      } else if (++col >= cols_per_line) {
+        lines++;
+        col = 0;
       }
     }
+    if (!lines && *text)
+      lines = 1;
+    for (int i = 0; i < lines; i++)
+      user_print_advance(user_print_line_spacing);
     return true;
   }
   if (dg_eq_full(name, "drawline") && argc == 3) {

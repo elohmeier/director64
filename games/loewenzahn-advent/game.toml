@@ -199,3 +199,39 @@ if the timer > (gTimeStart + 60) then
   gTimeStart = the timer
 end if
 '''
+
+# When a first-time player finishes Day 6 with 0 points, gHigthScoreL is empty
+# and (gHigthScoreL.count = 0) and (gScoreL > 0) falls into the else branch,
+# calling getPropAt(1) on an empty property list and stalling GAMEover.
+[[convert.patch]]
+id = "fangen-empty-highscore-zero-score"
+movie = "FANGEN.DXR"
+cast = "Interne"
+member = 50
+handler = "exitframe"
+source_sha256 = "64b1ef679988d779a5f06a0177a3ba9381b9407b41180461ef80b335b8a54de0"
+body = '''
+soundstopAll()
+cursor(-1)
+newScore = 0
+if (gHigthScoreL.count = 0) and (gScoreL > 0) then
+  newScore = 1
+else
+  if (gHigthScoreL.count > 0) and (gHigthScoreL.getPropAt(1) < gScoreL) then
+    newScore = 1
+  else
+    newScore = 0
+  end if
+end if
+if newScore = 1 then
+  member("NameF").text = gCurrUserName
+  member("NameF").editable = 1
+  sound playFile 4, "@:SOUNDS_LF:LF_07_00"
+  the keyboardFocusSprite = 32
+  charC = member("NameF").char.count
+  member("NameF").selection = [charC + 1, charC + 1]
+  go(the frame + 1)
+else
+  go("shs")
+end if
+'''

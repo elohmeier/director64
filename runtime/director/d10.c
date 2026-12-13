@@ -1038,10 +1038,16 @@ bool d10_get(dg_runtime_t *d, const char *name, lv_t owner, lv_t *out) {
     *out = lv_list(r, count, ranges, false);
     return true;
   }
-  // An rgb color's components (Löwenzahn 6's bat cave fades by them).
-  if (lv_type(owner) == LV_COLOR && ((ln == LN_RED) || (ln == LN_GREEN) || (ln == LN_BLUE))) {
+  // An rgb color's components (Löwenzahn 6's bat cave fades by them) and
+  // paletteIndex (Löwenzahn 5's RIECH fades).
+  if (lv_type(owner) == LV_COLOR &&
+      ((ln == LN_RED) || (ln == LN_GREEN) || (ln == LN_BLUE))) {
     uint32_t rgb = (uint32_t)lv_id(owner);
     *out = lv_num((int32_t)(rgb >> (ln == LN_RED ? 16 : ln == LN_GREEN ? 8 : 0) & 255));
+    return true;
+  }
+  if (lv_type(owner) == LV_COLOR && (ln == LN_PALETTEINDEX)) {
+    *out = lv_num((int32_t)d85_nearest_index(d, (uint32_t)lv_id(owner)));
     return true;
   }
   // A sound's authored cue points, in milliseconds and by name (Circus' hen
@@ -2505,6 +2511,36 @@ bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
   // file dialog answers as cancelled (Löwenzahn 7's photo import).
   if ((ln == LN_BASETFILEATTRIBUTES) && argc >= 1) { *out = lv_num(1); return true; }
   if ((ln == LN_BAGETFILENAME) && argc >= 1) { *out = lv_text(r, "", false); return true; }
+  // Desktop wallpaper changes are unsupported in portable/TV hosts; BuddyAPI
+  // returns 0 on failure.
+  if ((ln == LN_BASETWALLPAPER) && argc >= 1) { *out = lv_num(0); return true; }
+  // paletteIndex(n): resolves an 8-bit palette index through the active stage
+  // palette into a color value (Loewenzahn 5 RIECH, Loewenzahn 8 BERGE).
+  if ((ln == LN_PALETTEINDEX) && argc == 1) {
+    long idx = lv_integer(r, a[0]);
+    if (idx < 0) idx = 0;
+    if (idx > 255) idx = 255;
+    const uint32_t *pal = d->movie ? dg_stage_palette(d) : NULL;
+    uint32_t rgb = pal ? (pal[(unsigned)idx] & 0xffffffu) : 0u;
+    *out = lv_make(LV_COLOR, (int32_t)rgb);
+    return true;
+  }
+  // Offline NetLingo stubs: legacy 2000-era Terzio highscore/postcard servers
+  // no longer exist. Returning immediate completion with Director's standard
+  // 4146 connection-failed code routes minigames through their authored
+  // offline error path cleanly without script alerts.
+  if ((ln == LN_POSTNETTEXT || ln == LN_GETNETTEXT) && argc >= 1) {
+    *out = lv_num(1);
+    return true;
+  }
+  if (ln == LN_NETDONE && argc <= 1) { *out = lv_num(1); return true; }
+  if (ln == LN_NETERROR && argc <= 1) { *out = lv_num(4146); return true; }
+  if (ln == LN_NETTEXTRESULT && argc <= 1) { *out = lv_text(r, "", false); return true; }
+  if (ln == LN_GOTONETPAGE && argc >= 1) return true;
+  // Legacy INI preference helpers referenced by BACKGAME.DXR's quiz loader.
+  if (ln == LN_GETPREFERENCES && argc == 0) { *out = lv_num(0); return true; }
+  if (ln == LN_GETSECTION && argc >= 1) { *out = lv_text(r, "", false); return true; }
+  if (ln == LN_SETSECTION && argc >= 2) { *out = lv_num(0); return true; }
   // inflate(rect, dx, dy) widens a rectangle on every side.
   if ((ln == LN_INFLATE) && argc == 3 && lv_type(a[0]) == LV_LIST) {
     double dx = lv_number(r, a[1]), dy = lv_number(r, a[2]);

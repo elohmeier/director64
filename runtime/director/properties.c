@@ -1859,6 +1859,45 @@ bool dg_call_value(lv_runtime_t *r, const char *name, unsigned argc,
       play_member(d, ch, NULL);
       return true;
     }
+    // isPastCuePoint(sound(n), cueNameOrIndex): returns 1 once playback on the
+    // channel has reached or passed the named/indexed cue point (Loewenzahn 3
+    // I1HASE.DXR sound sync).
+    if (ln == LN_ISPASTCUEPOINT && argc == 2) {
+      int ch_num = lv_type(a[0]) == LV_SOUND ? (int)lv_id(a[0]) : N(0);
+      unsigned sound_max = dg_p_sound_channels(&d->profile);
+      if (ch_num < 1 || (unsigned)ch_num > sound_max) {
+        *out = lv_num(0);
+        return true;
+      }
+      unsigned ch = (unsigned)(ch_num - 1);
+      const dg_member_t *m = dg_member(d, d->sounds[ch]);
+      if (!m || !m->cue_count) {
+        *out = lv_num(0);
+        return true;
+      }
+      unsigned pos =
+          d->platform.sound_position ? d->platform.sound_position(d->context, ch) : 0u;
+      bool passed = false;
+      if (lv_type(a[1]) == LV_NUMBER) {
+        long idx = lv_integer(r, a[1]);
+        if (idx >= 1 && (unsigned)idx <= m->cue_count)
+          passed = pos >= m->cues[idx - 1].milliseconds ||
+                   (d->cue_state[ch].serial == d->sound_serial[ch] &&
+                    d->cue_state[ch].next >= (unsigned)idx);
+      } else {
+        const char *cue_name = lv_cstr(r, a[1]);
+        for (unsigned i = 0; i < m->cue_count; i++) {
+          if (m->cues[i].name && eq(m->cues[i].name, cue_name)) {
+            passed = pos >= m->cues[i].milliseconds ||
+                     (d->cue_state[ch].serial == d->sound_serial[ch] &&
+                      d->cue_state[ch].next > i);
+            break;
+          }
+        }
+      }
+      *out = lv_num(passed ? 1 : 0);
+      return true;
+    }
     if (ln == LN_XTRA) {
       ARITY(1);
       const char *xtra = lv_type(a[0]) == LV_NUMBER ? "" : lv_cstr(r, a[0]);

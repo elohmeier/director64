@@ -63,3 +63,27 @@ if count(gPlayList) = 0 then
   exit
 end if
 '''
+
+# FABRIKSP.DXR plays "S7_K_0" & random(0, 5), but S7_K_02 is absent from the
+# retail disc (only 00, 01, 03, 04, 05 exist). Skip 2 to match original
+# Director's silent ignore on absent playFile targets.
+[[convert.patch]]
+id = "fabriksp-missing-s7-k-02"
+movie = "FABRIKSPIEL__FABRIKSP.DXR"
+cast = "Interne"
+member = 119
+handler = "exitframe"
+source_sha256 = "1a97481f06ad8b78b9ff1d68d5a09a331ee64e6624db3fb030a0e41507e33f17"
+body = '''
+if goodCommentSpoken = 0 then
+  if gGame.tasks.count = 4 then
+    if not soundBusy(4) then
+      r = random(0, 5)
+      if r <> 2 then
+        sound playFile 4, "S7_K_0" & r
+      end if
+      goodCommentSpoken = 1
+    end if
+  end if
+end if
+'''

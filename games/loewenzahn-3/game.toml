@@ -45,3 +45,23 @@ global gPathToCD, gPathToExe
 set gPathToCD to "D:\"
 set gPathToExe to "C:\"
 '''
+
+# BASTELB3.DXR members 44 and 49 misspell "@:BA_SOUND:" as "@:BS_SOUND:",
+# while the retail disc ships both clips under SOUNDS/BA_SOUND/.
+[[convert.patch]]
+id = "bastelb3-ba04t002-folder-typo"
+movie = "BASTELB3.DXR"
+cast = "Internal"
+member = 44
+handler = "exitframe"
+source_sha256 = "09d744172524e4c9d71e75759f8aac47ca760e0205ec6cff1944d5e9230b9701"
+body = 'sound playFile 2, "@:BA_SOUND:ba04t002.AIF"'
+
+[[convert.patch]]
+id = "bastelb3-ba01t002-folder-typo"
+movie = "BASTELB3.DXR"
+cast = "Internal"
+member = 49
+handler = "exitframe"
+source_sha256 = "6d5afe79d671a6b56d515d8ccd52d90dcf29c7ea4d52d863b607363a593c91f0"
+body = 'sound playFile 2, "@:BA_SOUND:BA01T002.AIF"'

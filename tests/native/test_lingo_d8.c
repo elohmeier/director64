@@ -260,6 +260,24 @@ static void random_and_keyed_spacing(void) {
   lv_t bad_pair[2] = {lv_num(1), lv_num(NAN)};
   lv_call(&runtime, &runtime.frames[0], "random", 2, bad_pair);
   assert(runtime.failed && strstr(runtime.error, "invalid random bound"));
+  // map(targetPointOrRect, sourceRect, destRect): linear mapping for Paintbox.
+  reset();
+  lv_t src = lv_rect(&runtime, 0, 0, 100, 200);
+  lv_t dst = lv_rect(&runtime, 10, 20, 60, 120);
+  lv_t pt = lv_point(&runtime, 50, 100);
+  lv_t map_pt_args[3] = {pt, src, dst};
+  lv_t mapped_pt = call("map", 3, map_pt_args);
+  assert(!runtime.failed && lv_count(&runtime, mapped_pt) == 2);
+  assert(lv_numeric(lv_at(&runtime, mapped_pt, 1)) == 35);
+  assert(lv_numeric(lv_at(&runtime, mapped_pt, 2)) == 70);
+  lv_t sub = lv_rect(&runtime, 20, 40, 80, 160);
+  lv_t map_rect_args[3] = {sub, src, dst};
+  lv_t mapped_rect = call("map", 3, map_rect_args);
+  assert(!runtime.failed && lv_count(&runtime, mapped_rect) == 4);
+  assert(lv_numeric(lv_at(&runtime, mapped_rect, 1)) == 20);
+  assert(lv_numeric(lv_at(&runtime, mapped_rect, 2)) == 40);
+  assert(lv_numeric(lv_at(&runtime, mapped_rect, 3)) == 50);
+  assert(lv_numeric(lv_at(&runtime, mapped_rect, 4)) == 100);
   reset();
   lv_t spacing = lv_list(&runtime, 2,
       (lv_t[]){lv_text(&runtime, "br_50_0", true), lv_num(-19)}, true);
