@@ -1,0 +1,716 @@
+# Single-source-of-truth Director/Lingo runtime API and profile specification.
+# Regenerate compiler/src/api_spec_gen.rs and runtime/director/api_guards.h with:
+#   uv run --locked python -m director64.api_spec
+
+[the]
+get_authoring_only = ["activecastlib"]
+set_authoring_only = ["framelabel"]
+
+[the.get]
+abbrdate = "any"
+actorlist = "d10_or_d5"
+alerthook = "any"
+applicationname = "d10"
+applicationpath = "any"
+centerstage = "any"
+clickloc = "any"
+clickon = "any"
+colordepth = "any"
+colorqd = "any"
+commanddown = "any"
+controldown = "any"
+currentspritenum = "any"
+cursor = "any"
+date = "any"
+debugplaybackenabled = "any"
+desktoprectlist = "any"
+doubleclick = "any"
+environment = "any"
+exitlock = "any"
+floatprecision = "any"
+frame = "any"
+framelabel = "any"
+framepalette = "any"
+framescript = "any"
+framesound1 = "d10"
+framesound2 = "d10"
+frametempo = "d10"
+freeblock = "d10"
+freebytes = "d10"
+globals = "d10"
+idlehandlerperiod = "any"
+idleloadmode = "any"
+idleloadtag = "any"
+idlereadchunksize = "any"
+itemdelimiter = "any"
+key = "any"
+keyboardfocussprite = "any"
+keycode = "any"
+keydownscript = "any"
+keypressed = "any"
+keyupscript = "any"
+labellist = "any"
+lastchannel = "d10"
+lastevent = "any"
+lastframe = "d10"
+longdate = "any"
+longtime = "any"
+machinetype = "any"
+marker = "any"
+markerlist = "any"
+maxinteger = "any"
+memorysize = "d10"
+milliseconds = "any"
+mousecast = "any"
+mousedown = "any"
+mousedownscript = "any"
+mouseh = "any"
+mouseline = "any"
+mouseloc = "any"
+mousemember = "any"
+mouseup = "any"
+mouseupscript = "any"
+mousev = "any"
+movie = "any"
+moviename = "any"
+moviepath = "any"
+movierate = "any"
+numberofcastlibs = "d10"
+numberofxtras = "any"
+optiondown = "any"
+paramcount = "any"
+pathname = "any"
+pausestate = "any"
+platform = "any"
+preloadeventabort = "any"
+quicktimepresent = "any"
+randomseed = "any"
+result = "any"
+rightmousedown = "any"
+rollover = "d10_or_d5"
+runmode = "any"
+scoreselection = "d10"
+scriptingxtralist = "d10"
+searchcurrentfolder = "any"
+searchpath = "any"
+searchpaths = "any"
+selend = "any"
+selstart = "any"
+shiftdown = "any"
+shortdate = "any"
+shorttime = "any"
+sounddevice = "d10"
+sounddevicelist = "d10"
+soundkeepdevice = "any"
+soundlevel = "any"
+stage = "any"
+stagebottom = "any"
+stagecolor = "any"
+stageleft = "any"
+stageright = "any"
+stagetop = "any"
+stilldown = "any"
+systemdate = "d85_only"
+ticks = "any"
+time = "any"
+timeoutlength = "d10"
+timeoutlist = "d10"
+timeoutscript = "d10"
+timer = "any"
+usefastquads = "any"
+windowlist = "d10"
+xtralist = "any"
+
+[the.set]
+actorlist = "d10_or_d5"
+alerthook = "any"
+centerstage = "any"
+colordepth = "any"
+cursor = "any"
+debugplaybackenabled = "d10"
+exitlock = "any"
+floatprecision = "any"
+idlehandlerperiod = "any"
+idleloadmode = "any"
+idleloadtag = "any"
+idlereadchunksize = "any"
+itemdelimiter = "any"
+keyboardfocussprite = "any"
+keydownscript = "extended"
+keyupscript = "extended"
+mousedownscript = "extended_or_d5"
+mouseupscript = "any"
+movierate = "any"
+preloadeventabort = "any"
+randomseed = "d10"
+scoreselection = "d10"
+searchcurrentfolder = "any"
+searchpath = "any"
+searchpaths = "any"
+selend = "any"
+selstart = "any"
+sounddevice = "d10"
+soundkeepdevice = "d10"
+soundlevel = "any"
+stagecolor = "any"
+timeoutlength = "d10"
+timeoutlist = "d10"
+timeoutscript = "d10"
+timer = "any"
+usefastquads = "d10"
+windowlist = "d10"
+
+[receiver.castlib]
+authoring_only = ["selection"]
+
+[receiver.castlib.get]
+filename = "any"
+name = "any"
+number = "any"
+numberofmembers = "any"
+
+[receiver.castlib.set]
+filename = "any"
+
+[receiver.castlib.methods]
+save = [0, 1]
+
+[receiver.color.get]
+blue = "any"
+green = "any"
+paletteindex = "any"
+red = "any"
+
+[receiver.color.methods]
+hexstring = [0]
+
+[receiver.image.get]
+alphadepth = "any"
+bitdepth = "any"
+depth = "any"
+height = "any"
+palette = "any"
+rect = "any"
+regpoint = "any"
+usealpha = "d8_or_d10"
+width = "any"
+
+[receiver.image.set]
+usealpha = "d8_or_d10"
+
+[receiver.image.methods]
+copypixels = { arity = [3, 4], gate = "d8_or_d10" }
+createmask = { arity = [0, 1], gate = "d8_or_d10" }
+creatematte = { arity = [0, 1], gate = "d8_or_d10" }
+crop = [1, 2]
+draw = [2, 3, 4, 5, 6]
+duplicate = [0]
+extractalpha = { arity = [0], gate = "d8_or_d10" }
+fill = [2, 3, 4, 5, 6]
+floodfill = { arity = [2, 3], gate = "d8_or_d10" }
+getpixel = { arity = [1, 2, 3], gate = "d8_or_d10" }
+setalpha = { arity = [1], gate = "d8_or_d10" }
+setpixel = { arity = [2, 3], gate = "d8_or_d10" }
+trimwhitespace = { arity = [0], gate = "d8_or_d10" }
+
+[receiver.member]
+authoring_only = ["scripttext"]
+
+[receiver.member.get]
+alignment = "any"
+alphadepth = "any"
+antialias = "any"
+antialiasthreshold = "any"
+backcolor = "any"
+bgcolor = "any"
+bitdepth = "any"
+border = "any"
+bottomspacing = "any"
+boxdropshadow = "any"
+boxtype = "any"
+castlibnum = "any"
+centerregpoint = "d8_or_d10"
+charspacing = "any"
+clickmode = "any"
+closed = "any"
+color = "any"
+comments = "any"
+cuepointnames = "any"
+cuepointtimes = "any"
+curvature = "any"
+defaultrect = "any"
+depth = "any"
+dither = "any"
+dropshadow = "any"
+duration = "any"
+editable = "any"
+eventpassmode = "any"
+filename = "any"
+fillcolor = "any"
+fillmode = "any"
+fixedlinespace = "any"
+fixedrate = "any"
+flashrect = "any"
+font = "any"
+fontsize = "any"
+fontstyle = "any"
+forecolor = "any"
+height = "any"
+hilite = "any"
+html = "any"
+hyperlinks = "d85_only"
+image = "d8_or_d10"
+kerning = "any"
+linecount = "any"
+lineheight = "any"
+linked = "any"
+loaded = "any"
+loop = "any"
+margin = "any"
+media = "any"
+member = "any"
+membernum = "any"
+name = "any"
+number = "any"
+obeyscorerotation = "any"
+originpoint = "any"
+pageheight = "any"
+palette = "any"
+paletteref = "any"
+pattern = "any"
+pausedatstart = "any"
+percentplayed = "any"
+picture = "any"
+playbackmode = "any"
+preloadtime = "any"
+purgepriority = "any"
+quality = "any"
+rect = "any"
+regpoint = "any"
+rtf = "any"
+scalemode = "any"
+script = "any"
+scrolltop = "any"
+selection = "any"
+size = "any"
+state = "any"
+static = "any"
+strokecolor = "any"
+strokewidth = "any"
+text = "any"
+textfont = "any"
+textheight = "any"
+textsize = "any"
+textstyle = "any"
+type = "any"
+usealpha = "d8_or_d10"
+vertexlist = "d8_or_d10"
+videowidth = "any"
+volume = "any"
+width = "any"
+wordwrap = "any"
+
+[receiver.member.set]
+alignment = "any"
+antialias = "any"
+antialiasthreshold = "any"
+backcolor = "any"
+bgcolor = "any"
+border = "any"
+bottomspacing = "any"
+boxdropshadow = "any"
+boxtype = "any"
+centerregpoint = "d8_or_d10"
+charspacing = "any"
+clickmode = "any"
+closed = "any"
+color = "any"
+curvature = "any"
+defaultrect = "any"
+dither = "any"
+dropshadow = "any"
+editable = "any"
+eventpassmode = "any"
+filename = "any"
+fillcolor = "any"
+fillmode = "any"
+fixedlinespace = "any"
+fixedrate = "any"
+flashrect = "any"
+font = "any"
+fontsize = "any"
+fontstyle = "any"
+forecolor = "any"
+hilite = "any"
+image = "d8_or_d10"
+kerning = "any"
+lineheight = "any"
+loop = "any"
+margin = "any"
+media = "any"
+name = "any"
+obeyscorerotation = "any"
+originpoint = "any"
+palette = "any"
+paletteref = "any"
+pattern = "any"
+pausedatstart = "any"
+picture = "any"
+playbackmode = "any"
+preloadtime = "any"
+purgepriority = "any"
+quality = "any"
+rect = "any"
+regpoint = "any"
+rtf = "any"
+scalemode = "any"
+scrolltop = "any"
+selection = "any"
+static = "any"
+strokecolor = "any"
+strokewidth = "any"
+text = "any"
+textfont = "any"
+textsize = "any"
+textstyle = "any"
+usealpha = "d8_or_d10"
+vertexlist = "d8_or_d10"
+volume = "any"
+wordwrap = "any"
+
+[receiver.member.methods]
+addvertex = [2, 3, 4]
+charpostoloc = [1]
+copytoclipboard = [0]
+crop = [1]
+duplicate = [0, 1]
+erase = [0]
+fontlist = { arity = [0], gate = "d10" }
+lineheight = [1]
+linepostolocv = { arity = [1], gate = "d10" }
+loctocharpos = [1]
+locvtolinepos = { arity = [1], gate = "d10" }
+pasteclipboardinto = [0]
+preload = [0, 1]
+unload = [0]
+
+[receiver.script.get]
+name = "any"
+number = "any"
+scripttype = "any"
+
+[receiver.sound.get]
+currenttime = "any"
+elapsedtime = "any"
+endtime = "any"
+member = "any"
+pan = "any"
+status = "any"
+volume = "any"
+
+[receiver.sound.set]
+pan = "any"
+volume = "any"
+
+[receiver.sound.methods]
+breakloop = [0]
+fadein = [0, 1]
+fadeout = [0, 1]
+fadeto = [1, 2]
+getplaylist = [0]
+isbusy = [0]
+pause = [0]
+play = [0, 1]
+playnext = [0]
+queue = [1]
+setplaylist = [1]
+stop = [0]
+
+[receiver.sprite]
+authoring_only = ["scriptlist"]
+
+[receiver.sprite.get]
+backcolor = "any"
+bgcolor = "any"
+blend = "any"
+blendlevel = "any"
+bottom = "any"
+castlibnum = "any"
+castnum = "any"
+color = "any"
+constraint = "any"
+currenttime = "any"
+cursor = "any"
+editable = "any"
+editabletext = "any"
+endframe = "any"
+fliph = "any"
+flipv = "any"
+forecolor = "any"
+framerate = "any"
+height = "any"
+ink = "any"
+left = "any"
+linesize = "any"
+loc = "any"
+loch = "any"
+locv = "any"
+locz = "any"
+mediabusy = "any"
+member = "any"
+membernum = "any"
+mouseoverbutton = "any"
+moveablesprite = "any"
+movierate = "any"
+movietime = "any"
+originh = "any"
+originmode = "any"
+originv = "any"
+pausedatstart = "any"
+playbackmode = "any"
+puppet = "any"
+quad = "any"
+rect = "any"
+right = "any"
+rollover = "any"
+rotation = "any"
+scalemode = "any"
+scriptinstancelist = "any"
+skew = "any"
+startframe = "any"
+starttime = "any"
+stoptime = "any"
+stretch = "any"
+top = "any"
+trails = "any"
+tweened = "any"
+type = "any"
+visible = "any"
+volume = "any"
+width = "any"
+
+[receiver.sprite.set]
+ancestor = "any"
+backcolor = "any"
+bgcolor = "any"
+blend = "any"
+blendlevel = "any"
+bottom = "any"
+castnum = "any"
+color = "any"
+constraint = "any"
+cursor = "any"
+editable = "any"
+editabletext = "any"
+fixedrate = "any"
+fliph = "any"
+flipv = "any"
+forecolor = "any"
+height = "any"
+ink = "any"
+left = "any"
+linesize = "any"
+loc = "any"
+loch = "any"
+locv = "any"
+locz = "any"
+member = "any"
+membernum = "any"
+moveablesprite = "any"
+movierate = "any"
+movietime = "any"
+originh = "any"
+originmode = "any"
+originv = "any"
+playbackmode = "any"
+puppet = "any"
+quad = "any"
+rect = "any"
+right = "any"
+rotation = "any"
+scalemode = "any"
+scriptinstancelist = "any"
+skew = "any"
+starttime = "any"
+stoptime = "any"
+stretch = "any"
+top = "any"
+trails = "any"
+tweened = "any"
+type = "any"
+visible = "any"
+volume = "any"
+width = "any"
+
+[receiver.stage.get]
+bgcolor = "any"
+drawrect = "any"
+image = "d8_or_d10"
+picture = "any"
+rect = "any"
+sourcerect = "any"
+
+[receiver.stage.set]
+bgcolor = "any"
+drawrect = "any"
+rect = "any"
+
+[receiver.timeout.get]
+name = "any"
+period = "any"
+persistent = "any"
+target = "any"
+time = "any"
+
+[receiver.timeout.set]
+period = "any"
+persistent = "any"
+target = "any"
+time = "any"
+
+[receiver.timeout.methods]
+forget = [0, 1]
+new = [2, 3]
+
+[receiver.window.get]
+drawrect = "any"
+filename = "any"
+modal = "any"
+name = "any"
+rect = "any"
+sourcerect = "any"
+title = "any"
+titlevisible = "any"
+visible = "any"
+windowtype = "any"
+
+[receiver.window.set]
+drawrect = "any"
+filename = "any"
+modal = "any"
+name = "any"
+rect = "any"
+title = "any"
+titlevisible = "any"
+visible = "any"
+windowtype = "any"
+
+[receiver.window.methods]
+close = [0]
+forget = [0]
+movetofront = [0]
+open = [0]
+
+[receiver.xtra.get]
+ampvalue = "any"
+name = "any"
+resolution = "any"
+
+[receiver.xtra.set]
+resolution = "any"
+
+[builtins.calls]
+abs = [1]
+add = { arity = [2, 3], method = true }
+addat = { arity = [3], method = true }
+addprop = { arity = [3], method = true }
+alert = [1, 2]
+append = { arity = [2, 3], method = true }
+atan = [1, 2]
+chars = [3]
+chartonum = [1]
+constrainh = [2]
+constrainv = [2]
+cos = [1]
+cursor = [1]
+delay = [1]
+deleteat = { arity = [2], method = true }
+deleteone = { arity = [2], method = true }
+deleteprop = { arity = [2], method = true }
+duplicate = { arity = [1, 2], method = true }
+exp = [1]
+findpos = { arity = [2], method = true }
+findposnear = { arity = [2], method = true }
+float = [1]
+getaprop = { arity = [2], method = true }
+getat = { arity = [2], method = true }
+getlast = { arity = [1], method = true }
+getone = { arity = [2], method = true }
+getpos = { arity = [2], method = true }
+getprop = { arity = [2], method = true }
+getpropat = { arity = [2], method = true }
+ilk = [1, 2]
+inflate = { arity = [3], method = true }
+inside = { arity = [2], method = true }
+integer = [1]
+intersect = { arity = [2], method = true }
+ispastcuepoint = { arity = [2], method = true }
+keypressed = [1]
+length = [1]
+listp = [1]
+log = [1]
+map = { arity = [3], method = true }
+marker = [1]
+numtochar = [1]
+objectp = [1]
+offset = { arity = [2, 3], method = true }
+paletteindex = [1]
+point = [2]
+power = [2]
+puppetsound = [1, 2]
+puppetsprite = [2]
+random = [1, 2]
+rect = [2, 4]
+rgb = [1, 3]
+rollover = [0, 1]
+scrollbyline = { arity = [2], method = true }
+setaprop = { arity = [3], method = true }
+setat = { arity = [3], method = true }
+setprop = { arity = [3], method = true }
+sin = [1]
+sort = { arity = [1], method = true }
+sound = [1]
+soundbusy = [1]
+sqrt = [1]
+starttimer = [0]
+string = [1]
+stringp = [1]
+symbol = [1]
+symbolp = [1]
+tan = [1]
+union = { arity = [2], method = true }
+value = [1]
+voidp = [1]
+xtra = [1]
+
+[builtins.gated_calls]
+ampregister = "d85_only"
+ampsetcurve = "d85_only"
+copypixels = "d8_or_d10"
+createmask = "d8_or_d10"
+creatematte = "d8_or_d10"
+extractalpha = "d8_or_d10"
+floodfill = "d8_or_d10"
+fontlist = "d10"
+getpixel = "d8_or_d10"
+linepostolocv = "d10"
+locvtolinepos = "d10"
+mapstagetomember = "d10"
+move = "d10"
+printfrom = "d10"
+setalpha = "d8_or_d10"
+setmouse = "d10"
+setpixel = "d8_or_d10"
+sleep = "d10"
+timeout = "d10"
+trimwhitespace = "d8_or_d10"
+vlist_register = "d85_only"
+
+[member_constructors]
+bitmap = { arity = [1, 2], gate = "d10" }
+field = { arity = [1, 2], gate = "extended" }
+font = { arity = [1, 2], gate = "d10" }
+shape = { arity = [1, 2], gate = "d10" }
+sound = { arity = [1, 2], gate = "d10" }
+text = { arity = [1, 2], gate = "extended" }
+vectorshape = { arity = [1, 2], gate = "d10" }

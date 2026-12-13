@@ -1,6 +1,7 @@
 //! The converter's compiler stage as a library: lowering recovered Lingo to
 //! bytecode and writing the game package the runtime loads.
 
+pub mod api_spec_gen;
 pub mod ast;
 pub mod bytecode;
 pub mod capabilities;
@@ -14,6 +15,7 @@ pub mod normalize;
 pub mod package;
 pub mod ports;
 pub mod scene;
+pub mod verify;
 pub mod zip;
 
 /// Recovered control-flow trees can exceed serde_json's default depth 128.

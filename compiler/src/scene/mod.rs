@@ -32,6 +32,12 @@ impl Profile {
     pub fn d5(&self) -> bool {
         self.version == 500
     }
+    pub fn d8(&self) -> bool {
+        self.version == 800
+    }
+    pub fn d85(&self) -> bool {
+        self.version == 850
+    }
     pub fn d10(&self) -> bool {
         self.version >= 850 || self.full_engine
     }

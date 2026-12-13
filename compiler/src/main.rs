@@ -94,6 +94,14 @@ fn main() -> ExitCode {
         lingo(&positional[1], &positional[2])
     } else if positional
         .first()
+        .is_some_and(|p| p.as_os_str() == "verify")
+    {
+        if positional.len() != 3 {
+            return usage();
+        }
+        verify_program(&positional[1], &positional[2], meta_path.as_ref())
+    } else if positional
+        .first()
         .is_some_and(|p| p.as_os_str() == "package")
     {
         if positional.len() != 4 {
@@ -120,6 +128,33 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn verify_program(
+    program_path: &PathBuf,
+    model_path: &PathBuf,
+    meta_path: Option<&PathBuf>,
+) -> Result<String, String> {
+    let program_src = read(program_path)?;
+    let model_src = read(model_path)?;
+    let program_value = director64_aot::parse_json(&program_src).map_err(|e| format!("program: {e}"))?;
+    let program = director64_aot::ast::Program::from_json(&program_value)?;
+    let model: serde_json::Value =
+        serde_json::from_str(&model_src).map_err(|e| format!("model: {e}"))?;
+    let meta_src = match meta_path {
+        Some(p) => read(p)?,
+        None => {
+            let ver = model["movies"]
+                .as_array()
+                .and_then(|ms| ms.first())
+                .and_then(|m| m["directorVersion"].as_u64())
+                .unwrap_or(600);
+            format!("{{\"director_version\": {ver}}}")
+        }
+    };
+    let profile = director64_aot::package_profile(&model, &meta_src)?;
+    let report = director64_aot::verify::audit(&program, &model, profile);
+    serde_json::to_string_pretty(&report.to_json()).map_err(|e| e.to_string())
 }
 
 fn capabilities(path: &PathBuf, target: &PathBuf) -> Result<String, String> {
