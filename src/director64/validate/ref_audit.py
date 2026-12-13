@@ -1,0 +1,462 @@
+"""Layer-3 automated original-projector (Windows / Wine) reference visual audit.
+
+Sweeps all cached native Windows / Wine reference captures for a game (and can
+optionally capture newly discovered rooms via the dedicated Windows VM or Wine),
+runs DTW-aligned differential comparisons against the current port (`compare.py`),
+ranks every movie by persistent non-text diff, transient burst diff, motion,
+pacing, and audio/save parity, and emits both `ref-audit-report.json` and a
+visual side-by-side HTML review gallery (`index.html`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import UTC, datetime
+from pathlib import Path
+
+from ..project import GameSpec
+from .compare import compare as compare_capture
+from .compare import run_one as compare_run_one
+
+
+def discover_reference_captures(
+    ref_root: Path,
+    *,
+    include_boot: bool = False,
+    only_ids: set[str] | None = None,
+) -> list[dict]:
+    """Select the latest valid capture directory for each unique replay ID."""
+    if not ref_root.is_dir():
+        return []
+    by_id: dict[str, dict] = {}
+    for entry in sorted(ref_root.iterdir()):
+        if not entry.is_dir():
+            continue
+        rj = entry / "replay.json"
+        mkv = entry / "original.mkv"
+        if not (rj.is_file() and mkv.is_file()):
+            continue
+        try:
+            replay = json.loads(rj.read_text(encoding="utf-8"))
+        except OSError, ValueError:
+            continue
+        rid = str(replay.get("id") or entry.name)
+        if not include_boot and rid.endswith("-boot"):
+            continue
+        if only_ids and rid not in only_ids and entry.name not in only_ids:
+            continue
+        by_id[rid] = {
+            "id": rid,
+            "capture_dir": entry,
+            "duration_s": round(float(replay.get("duration_ms", 0)) / 1000.0, 1),
+        }
+    return sorted(by_id.values(), key=lambda x: x["id"])
+
+
+def classify_movie_result(
+    movie: dict,
+    *,
+    max_non_text: float = 0.005,
+    max_burst: float = 0.02,
+    max_dtw_cost: float = 45.0,
+    min_pacing: float = 0.65,
+    max_pacing: float = 1.50,
+) -> dict:
+    """Assign a severity verdict (`pass`, `warn`, `fail`, `sync-error`, `skip`) to one movie."""
+    if movie.get("status") != "compared":
+        return {
+            "verdict": "skip",
+            "reasons": [str(movie.get("status", "uncompared"))],
+            "score": 0.0,
+        }
+
+    reasons: list[str] = []
+    verdict = "pass"
+
+    dtw_cost = float(movie.get("dtw_mean_cost", 0.0))
+    non_text = float(movie.get("persistent_non_text_fraction", 0.0))
+    burst = float(movie.get("burst_diff_fraction", 0.0))
+    pacing = float(movie.get("pacing_ratio", 1.0))
+    motion = movie.get("motion") or {}
+    motion_status = str(motion.get("status", ""))
+
+    if dtw_cost > max_dtw_cost:
+        verdict = "sync-error"
+        reasons.append(f"dtw_cost={dtw_cost:.1f}>{max_dtw_cost}")
+    if non_text > max_non_text:
+        if verdict != "sync-error":
+            verdict = "fail"
+        reasons.append(f"non_text={non_text:.1%}>{max_non_text:.1%}")
+    if burst >= max_burst:
+        if verdict == "pass":
+            verdict = "warn"
+        reasons.append(f"burst={burst:.1%}>={max_burst:.1%}")
+    if motion_status in {"frozen-port", "missing-motion", "excess-port-motion"}:
+        if verdict == "pass":
+            verdict = "warn"
+        reasons.append(f"motion={motion_status}")
+    if not (min_pacing <= pacing <= max_pacing):
+        if verdict == "pass":
+            verdict = "warn"
+        reasons.append(f"pacing={pacing:.2f}x")
+
+    # Ranking score: persistent non-text diff weighted highest, then burst diff, then motion/pacing.
+    score = non_text * 100.0 + burst * 20.0 + (5.0 if verdict == "sync-error" else 0.0)
+    if motion_status in {"frozen-port", "missing-motion", "excess-port-motion"}:
+        score += 2.0
+    score += abs(pacing - 1.0)
+    return {"verdict": verdict, "reasons": reasons, "score": round(score, 4)}
+
+
+def summarize_by_movie(ranked_movies: list[dict]) -> list[dict]:
+    """Select the worst representative comparison per movie.
+
+    Prefers in-sync comparisons (`verdict != 'sync-error'`) whenever a movie has
+    at least one valid alignment across captures, so one desynced capture cannot
+    mask a room's actual visual comparison; falls back to `sync-error` only when
+    every capture for that movie failed to align.
+    """
+    by_movie: dict[str, dict] = {}
+    for item in ranked_movies:
+        mv = item["movie"]
+        cur = by_movie.get(mv)
+        if cur is None:
+            by_movie[mv] = item
+            continue
+        cur_sync = cur.get("verdict") == "sync-error"
+        new_sync = item.get("verdict") == "sync-error"
+        if (cur_sync and not new_sync) or (cur_sync == new_sync and item["score"] > cur["score"]):
+            by_movie[mv] = item
+    return sorted(
+        by_movie.values(),
+        key=lambda x: (x.get("verdict") == "sync-error", -x["score"], x["movie"]),
+    )
+
+
+def _top_sprite_label(region: dict) -> str:
+    sprites = region.get("sprites") or []
+    if not sprites:
+        return "no sprite"
+    top = sprites[0]
+    name = top.get("name") or top.get("member")
+    return f"ch{top.get('channel')}:{name} (ink {top.get('ink')})"
+
+
+def render_audit_html(report: dict, out_dir: Path) -> Path:
+    """Write a self-contained HTML visual review gallery next to ref-audit-report.json."""
+    verdict_colors = {
+        "fail": "#c62828",
+        "sync-error": "#ad1457",
+        "warn": "#ef6c00",
+        "pass": "#2e7d32",
+    }
+
+    def _row_html(item: dict) -> str:
+        verdict = item["verdict"]
+        color = verdict_colors.get(verdict, "#555")
+        imgs: list[str] = []
+        for key, label in (("overview_image", "Overview"), ("burst_image", "Worst Burst")):
+            rel = item.get(key)
+            if rel:
+                imgs.append(
+                    f'<div><div style="font-size:12px;color:#666">{label}</div>'
+                    f'<a href="{html.escape(rel)}"><img src="{html.escape(rel)}" '
+                    f'style="max-width:540px;border:1px solid #ccc"></a></div>'
+                )
+        top_regs = "<br>".join(
+            html.escape(
+                f"{r['rect']} ({r['pixels']}px{' [text]' if r.get('is_text') else ''}) — "
+                f"{_top_sprite_label(r)}"
+            )
+            for r in (item.get("regions") or [])[:4]
+        )
+        burst_regs = "<br>".join(
+            html.escape(
+                f"{r['rect']} ({r['pixels']}px{' [text]' if r.get('is_text') else ''}) — "
+                f"{_top_sprite_label(r)}"
+            )
+            for r in (item.get("burst_regions") or [])[:3]
+        )
+        return (
+            f"<tr>"
+            f"<td><strong style='color:{color}'>{html.escape(verdict.upper())}</strong></td>"
+            f"<td><code>{html.escape(item['movie'])}</code><br>"
+            f"<small>{html.escape(item['capture_id'])}</small></td>"
+            f"<td>{item['persistent_non_text_fraction']:.2%}</td>"
+            f"<td>{item['burst_diff_fraction']:.2%}</td>"
+            f"<td>{item['pacing_ratio']:.2f}x / {html.escape(item['motion_status'])}</td>"
+            f"<td>{html.escape('; '.join(item['reasons']) or 'clean')}</td>"
+            f"<td><small>{top_regs or burst_regs or '—'}</small></td>"
+            f"<td style='display:flex;gap:8px;flex-wrap:wrap'>{''.join(imgs)}</td>"
+            f"</tr>"
+        )
+
+    summary_rows = [_row_html(item) for item in report.get("worst_by_movie", [])]
+    detail_rows = [_row_html(item) for item in report["ranked_movies"]]
+    thead = (
+        "<thead><tr><th>Verdict</th><th>Movie / Capture</th><th>Non-Text Diff</th>"
+        "<th>Burst Diff</th><th>Pacing / Motion</th><th>Reasons</th><th>Top Attributed Sprites</th>"
+        "<th>Visual Diffs (Port | Original | Mask)</th></tr></thead>"
+    )
+    body = (
+        "<!doctype html><html><head><meta charset='utf-8'>"
+        f"<title>Ref Audit: {html.escape(report['game'])}</title>"
+        "<style>body{font-family:system-ui,sans-serif;margin:20px;background:#fafafa;color:#222}"
+        "table{border-collapse:collapse;width:100%;background:#fff;margin-bottom:28px}"
+        "th,td{border:1px solid #ddd;padding:8px;vertical-align:top;text-align:left}"
+        "th{background:#f0f0f0;position:sticky;top:0}</style></head><body>"
+        f"<h1>Layer-3 Reference Audit: {html.escape(report['game'])}</h1>"
+        f"<p>Generated {html.escape(report['generated_at'])} — "
+        f"captures: {report['captures_compared']}, "
+        f"unique movies: {len(report.get('unique_movies', []))}, "
+        f"movie segments: {len(report['ranked_movies'])}, "
+        f"fail: {report['counts'].get('fail', 0)}, "
+        f"sync-error: {report['counts'].get('sync-error', 0)}, "
+        f"warn: {report['counts'].get('warn', 0)}, pass: {report['counts'].get('pass', 0)}</p>"
+        "<h2>Per-Movie Summary (Worst In-Sync Capture Per Movie)</h2>"
+        f"<table>{thead}<tbody>" + "\n".join(summary_rows) + "</tbody></table>"
+        "<h2>All Capture Segments (Ranked Worst-First)</h2>"
+        f"<table>{thead}<tbody>" + "\n".join(detail_rows) + "</tbody></table></body></html>\n"
+    )
+    index = out_dir / "index.html"
+    index.write_text(body, encoding="utf-8")
+    return index
+
+
+def run_ref_audit(
+    game: GameSpec,
+    *,
+    output_dir: Path | None = None,
+    fps: float = 2.0,
+    window: float = 1.5,
+    tolerance: int = 48,
+    persist: float = 0.8,
+    start: float = 0.0,
+    align: str = "dtw",
+    jobs: int = 2,
+    include_boot: bool = False,
+    only_ids: set[str] | None = None,
+    capture_journeys: bool = False,
+    backend: str = "windows",
+    max_non_text: float = 0.005,
+    max_burst: float = 0.02,
+) -> dict:
+    """Compare all cached (and optionally newly captured) original recordings against the port."""
+    out_dir = (output_dir or (game.work / "ref-audit" / "latest")).resolve()
+    if not out_dir.is_relative_to(game.root / "build"):
+        raise ValueError("reference audit output contains game imagery; keep it under build/")
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    ref_root = game.work / "reference"
+    captures = discover_reference_captures(ref_root, include_boot=include_boot, only_ids=only_ids)
+
+    if capture_journeys and not captures:
+        from .journeys import plans
+
+        for plan in plans(game):
+            plan_out = out_dir / f"captured-{plan['name']}"
+            compare_run_one(
+                game,
+                plan_out,
+                plan["name"],
+                None,
+                None,
+                {
+                    "fps": fps,
+                    "window": window,
+                    "tolerance": tolerance,
+                    "persist": persist,
+                    "start": 0,
+                    "timeout": 1800,
+                    "align": align,
+                    "port_audio": None,
+                    "browser_capture": None,
+                },
+                backend=backend,
+            )
+        captures = discover_reference_captures(
+            ref_root, include_boot=include_boot, only_ids=only_ids
+        )
+
+    if not captures:
+        raise ValueError(
+            f"no reference captures found under {ref_root}; "
+            f"run `director64 compare --game {game.slug} --journey all --backend {backend}` "
+            f"or pass --capture-journeys"
+        )
+
+    def _run_one_capture(cap: dict) -> tuple[dict, dict | None, str | None]:
+        cap_id = cap["id"]
+        safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in cap_id)
+        sub_out = out_dir / safe
+        sub_out.mkdir(parents=True, exist_ok=True)
+        try:
+            rep = compare_capture(
+                game,
+                cap["capture_dir"],
+                sub_out,
+                fps=fps,
+                window=window,
+                tolerance=tolerance,
+                persist=persist,
+                start=start,
+                align=align,
+                timeout=1800,
+            )
+            return cap, rep, None
+        except Exception as exc:
+            return cap, None, str(exc)
+
+    per_capture: list[dict] = []
+    ranked_movies: list[dict] = []
+    errors: list[dict] = []
+
+    with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+        futs = [pool.submit(_run_one_capture, cap) for cap in captures]
+        for fut in as_completed(futs):
+            cap, rep, err = fut.result()
+            if err or rep is None:
+                errors.append({"capture_id": cap["id"], "error": err or "unknown error"})
+                continue
+            safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in cap["id"])
+            per_capture.append(
+                {
+                    "capture_id": cap["id"],
+                    "capture_dir": str(cap["capture_dir"]),
+                    "environment": rep.get("environment"),
+                    "native_windows_validated": rep.get("native_windows_validated", False),
+                    "offset_s": rep.get("offset_s"),
+                    "audio": rep.get("audio"),
+                    "saves": rep.get("saves"),
+                    "report": str(out_dir / safe / "report.json"),
+                }
+            )
+            for m in rep.get("movies", []):
+                if m.get("status") != "compared":
+                    continue
+                cls = classify_movie_result(m, max_non_text=max_non_text, max_burst=max_burst)
+                overview_rel = f"{safe}/{m['image']}" if m.get("image") else None
+                burst_rel = f"{safe}/{m['burst_image']}" if m.get("burst_image") else None
+                ranked_movies.append(
+                    {
+                        "capture_id": cap["id"],
+                        "movie": m["movie"],
+                        "frames": m["frames"],
+                        "verdict": cls["verdict"],
+                        "reasons": cls["reasons"],
+                        "score": cls["score"],
+                        "persistent_fraction": m.get("persistent_fraction", 0.0),
+                        "persistent_non_text_fraction": m.get("persistent_non_text_fraction", 0.0),
+                        "persistent_text_fraction": m.get("persistent_text_fraction", 0.0),
+                        "burst_diff_fraction": m.get("burst_diff_fraction", 0.0),
+                        "pacing_ratio": m.get("pacing_ratio", 1.0),
+                        "dtw_mean_cost": m.get("dtw_mean_cost", 0.0),
+                        "motion_status": (m.get("motion") or {}).get("status", "unknown"),
+                        "overview_image": overview_rel,
+                        "burst_image": burst_rel,
+                        "regions": m.get("regions", [])[:6],
+                        "burst_regions": m.get("burst_regions", [])[:6],
+                    }
+                )
+
+    # Deduplicate by (capture_id, movie) and sort worst-first.
+    ranked_movies.sort(key=lambda x: (-x["score"], x["movie"], x["capture_id"]))
+    counts: dict[str, int] = {}
+    for item in ranked_movies:
+        counts[item["verdict"]] = counts.get(item["verdict"], 0) + 1
+
+    # Build per-movie summary preferring valid in-sync comparisons over sync-errors.
+    worst_by_movie = summarize_by_movie(ranked_movies)
+    unique_movies = sorted({item["movie"] for item in ranked_movies})
+
+    report = {
+        "schema_version": 1,
+        "game": game.slug,
+        "source": game.source["id"],
+        "generated_at": datetime.now(UTC).isoformat(),
+        "captures_compared": len(per_capture),
+        "capture_errors": errors,
+        "counts": counts,
+        "unique_movies": unique_movies,
+        "worst_by_movie": worst_by_movie,
+        "ranked_movies": ranked_movies,
+        "captures": sorted(per_capture, key=lambda x: x["capture_id"]),
+    }
+    report_path = out_dir / "ref-audit-report.json"
+    report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    index_path = render_audit_html(report, out_dir)
+    report["report_path"] = str(report_path)
+    report["html_path"] = str(index_path)
+    return report
+
+
+def main(game: GameSpec, argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="director64 ref-audit")
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--fps", type=float, default=2.0)
+    parser.add_argument("--window", type=float, default=1.5)
+    parser.add_argument("--tolerance", type=int, default=48)
+    parser.add_argument("--persist", type=float, default=0.8)
+    parser.add_argument("--start", type=float, default=0.0)
+    parser.add_argument("--align", choices=("offset", "dtw"), default="dtw")
+    parser.add_argument("--jobs", type=int, default=3)
+    parser.add_argument("--include-boot", action="store_true")
+    parser.add_argument("--only", action="append", help="filter to specific capture ID(s)")
+    parser.add_argument("--capture-journeys", action="store_true")
+    parser.add_argument("--backend", choices=("wine", "windows"), default="windows")
+    parser.add_argument("--max-non-text", type=float, default=0.005)
+    parser.add_argument("--max-burst", type=float, default=0.02)
+    parser.add_argument("--strict", action="store_true")
+    args = parser.parse_args(argv)
+
+    report = run_ref_audit(
+        game,
+        output_dir=args.output,
+        fps=args.fps,
+        window=args.window,
+        tolerance=args.tolerance,
+        persist=args.persist,
+        start=args.start,
+        align=args.align,
+        jobs=args.jobs,
+        include_boot=args.include_boot,
+        only_ids=set(args.only) if args.only else None,
+        capture_journeys=args.capture_journeys,
+        backend=args.backend,
+        max_non_text=args.max_non_text,
+        max_burst=args.max_burst,
+    )
+    c = report["counts"]
+    print(
+        f"{game.slug}: audited {report['captures_compared']} original capture(s) covering "
+        f"{len(report['unique_movies'])} unique movie(s) — "
+        f"fail={c.get('fail', 0)}, sync-error={c.get('sync-error', 0)}, "
+        f"warn={c.get('warn', 0)}, pass={c.get('pass', 0)}"
+    )
+    for item in report["worst_by_movie"]:
+        top_r = (item.get("regions") or item.get("burst_regions") or [None])[0]
+        who = f" top={_top_sprite_label(top_r)}" if top_r else ""
+        reasons = f" [{', '.join(item['reasons'])}]" if item["reasons"] else ""
+        print(
+            f"  [{item['verdict'].upper():10}] {item['movie']:14} ({item['capture_id']}): "
+            f"non_text={item['persistent_non_text_fraction']:.2%} "
+            f"burst={item['burst_diff_fraction']:.2%} "
+            f"pacing={item['pacing_ratio']:.2f}x motion={item['motion_status']}{reasons}{who}"
+        )
+    for err in report["capture_errors"]:
+        print(f"  [ERROR     ] {err['capture_id']}: {err['error']}")
+    print(f"report: {report['report_path']}")
+    print(f"gallery: {report['html_path']}")
+    if args.strict and (
+        c.get("fail", 0) > 0 or c.get("sync-error", 0) > 0 or report["capture_errors"]
+    ):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(GameSpec.load(sys.argv[1]), sys.argv[2:]))

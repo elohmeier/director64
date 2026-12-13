@@ -146,6 +146,9 @@ def main(argv=None):
         "(automated glitch, flicker, transition-flash, script-error, and leak scan)",
         "gpu-parity": "Options: --tol N --sample-frames N --sample-stride N --no-explore "
         "--max-rooms N --strict --output DIR (headless Mesa GLES3 vs CPU compositor parity)",
+        "ref-audit": "Options: --fps N --window SECONDS --tolerance N --persist FRACTION "
+        "--align offset|dtw --jobs N --only ID --capture-journeys --backend wine|windows "
+        "--strict --output DIR (multi-capture original-projector visual audit + HTML gallery)",
         "convert": "Options: --force --output DIR (default build/<slug>/<source>/converted)",
         "web": "Options: --reconvert --serve --port N (default 18064) --no-build (docs/web.md)",
     }
@@ -179,6 +182,7 @@ def main(argv=None):
         "compare",
         "scan",
         "gpu-parity",
+        "ref-audit",
     ):
         p = sub.add_parser(name, epilog=help_text.get(name))
         p.add_argument("--game", required=True)
@@ -292,6 +296,10 @@ def main(argv=None):
             from .validate.gpu_parity import main as gpu_parity
 
             return gpu_parity(game, remaining)
+        if args.command == "ref-audit":
+            from .validate.ref_audit import main as ref_audit
+
+            return ref_audit(game, remaining)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"director64: {error}\n")
     return 0

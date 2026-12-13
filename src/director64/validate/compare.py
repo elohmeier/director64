@@ -51,8 +51,9 @@ def ticks_at(ms: float) -> int:
     return round(ms * 60 / 1000)
 
 
-def run_original(game, replay: Path, *, backend: str = "wine",
-                 windows_version: str | None = None) -> Path:
+def run_original(
+    game, replay: Path, *, backend: str = "wine", windows_version: str | None = None
+) -> Path:
     """A fresh original capture of REPLAY; returns its capture directory."""
     cmd = [
         "uv",
@@ -78,8 +79,9 @@ def run_original(game, replay: Path, *, backend: str = "wine",
     return Path(lines[-1]).parent
 
 
-def original_frames(capture: Path, fps: float, width: int, height: int,
-                    scratch: Path) -> np.ndarray:
+def original_frames(
+    capture: Path, fps: float, width: int, height: int, scratch: Path
+) -> np.ndarray:
     """The original recording at FPS as (frames, height, width, 3) RGB."""
     raw = scratch / "original.rgb"
     subprocess.run(
@@ -108,7 +110,32 @@ STEP = re.compile(r"(?:step|pad) (\d+) (-?\d+) (-?\d+) ([01])\Z")
 KEY_CMD = re.compile(r"key (\d+) (\d+) ([01])\Z")
 # Macintosh virtual key codes of typed letters (runtime/session/keyboard.inc).
 LETTERS = (
-    0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16, 6,
+    0,
+    11,
+    8,
+    2,
+    14,
+    3,
+    5,
+    4,
+    34,
+    38,
+    40,
+    37,
+    46,
+    45,
+    31,
+    35,
+    12,
+    15,
+    1,
+    17,
+    32,
+    9,
+    13,
+    7,
+    16,
+    6,
 )
 # Macintosh virtual key codes for digits 0-9.
 DIGITS = (29, 18, 19, 20, 21, 23, 22, 26, 28, 25)
@@ -191,11 +218,13 @@ def journey_replay(name: str, record: dict) -> tuple[dict, list[str]]:
                 raise ValueError(f"cannot type {text!r} into the original")
             at = round(tick * 1000 / 60)
             for i, character in enumerate(text):
-                actions.append({
-                    "at_ms": max(0, at - 150 * (len(text) - i)),
-                    "type": "key",
-                    "key": character,
-                })
+                actions.append(
+                    {
+                        "at_ms": max(0, at - 150 * (len(text) - i)),
+                        "type": "key",
+                        "key": character,
+                    }
+                )
         elif KEY_CMD.match(command):
             code, char, pressed = (int(v) for v in KEY_CMD.match(command).groups())
             if pressed:
@@ -230,8 +259,9 @@ def journey_replay(name: str, record: dict) -> tuple[dict, list[str]]:
     return replay, [*kept_commands, f"step 60 {x or 0} {y or 0} 0"]
 
 
-def port_frames(game, commands: list[str], duration_ms: int, fps: float, scratch: Path,
-                timeout: float) -> tuple[np.ndarray, list[dict]]:
+def port_frames(
+    game, commands: list[str], duration_ms: int, fps: float, scratch: Path, timeout: float
+) -> tuple[np.ndarray, list[dict]]:
     """Run COMMANDS in the web probe, capturing the stage every 1/FPS s. Steps
     are split at sample ticks; a split step is the same input."""
     frames_dir = scratch / "port"
@@ -254,7 +284,28 @@ def port_frames(game, commands: list[str], duration_ms: int, fps: float, scratch
             while pending:
                 step = STEP.match(pending[0])
                 if not step:
-                    probe.send(pending.popleft())
+                    cmd = pending.popleft()
+                    key_m = KEY_CMD.match(cmd)
+                    state = probe.send(cmd)
+                    if key_m:
+                        _code, ch, pressed = (int(v) for v in key_m.groups())
+                        if pressed:
+                            editable = [
+                                sp
+                                for sp in state.get("sprites", ())
+                                if sp.get("editable") and sp.get("visible", True)
+                            ]
+                            if editable:
+                                sp = editable[0]
+                                cur_text = str(sp.get("text", ""))
+                                if ch == 8:
+                                    new_text = cur_text[:-1]
+                                elif 32 <= ch < 127:
+                                    new_text = cur_text + chr(ch)
+                                else:
+                                    new_text = cur_text
+                                if new_text != cur_text:
+                                    state = probe.send(f"text {sp['id']} {new_text}")
                     continue
                 ticks, x, y, down = (int(v) for v in step.groups())
                 verb = pending[0].split(" ", 1)[0]
@@ -271,21 +322,26 @@ def port_frames(game, commands: list[str], duration_ms: int, fps: float, scratch
                 break  # the commands end before the recording does
             state = probe.send(f"capture {index:05}.rgba")
             sprites = probe.send("sprites").get("sprites", [])
-            samples.append({
-                "index": index,
-                "tick": tick,
-                "movie": state.get("movie"),
-                "frame": state.get("frame"),
-                "sprites": sprites,
-            })
+            samples.append(
+                {
+                    "index": index,
+                    "tick": tick,
+                    "movie": state.get("movie"),
+                    "frame": state.get("frame"),
+                    "sprites": sprites,
+                }
+            )
     finally:
         probe.close()
     stage = state["stage"]
-    frames = np.stack([
-        np.fromfile(frames_dir / f"{s['index']:05}.rgba", dtype=np.uint8)
-        .reshape(stage[1], stage[0], 4)[:, :, :3]
-        for s in samples
-    ])
+    frames = np.stack(
+        [
+            np.fromfile(frames_dir / f"{s['index']:05}.rgba", dtype=np.uint8).reshape(
+                stage[1], stage[0], 4
+            )[:, :, :3]
+            for s in samples
+        ]
+    )
     return frames, samples
 
 
@@ -312,14 +368,16 @@ def load_browser_capture(capture_dir: Path) -> tuple[np.ndarray, list[dict], Pat
             else:
                 continue
             images.append(rgb)
-            samples.append({
-                "index": index,
-                "tick": tick,
-                "movie": movie,
-                "frame": frame_no,
-                "checkpoint": cp.get("label"),
-                "sprites": [],
-            })
+            samples.append(
+                {
+                    "index": index,
+                    "tick": tick,
+                    "movie": movie,
+                    "frame": frame_no,
+                    "checkpoint": cp.get("label"),
+                    "sprites": [],
+                }
+            )
             index += 1
         if audio_path is None and isinstance(cp.get("audio"), dict) and cp["audio"].get("pcm"):
             candidate = capture_dir / cp["audio"]["pcm"]
@@ -496,22 +554,27 @@ def motion_metrics(
             "motion_ratio": 1.0,
             "motion_correlation": None,
         }
-    p_energy = np.array([
-        float(
-            np.abs(
-                port[valid[k][0]].astype(np.int16) - port[valid[k - 1][0]].astype(np.int16)
-            ).mean()
-        )
-        for k in range(1, len(valid))
-    ])
-    o_energy = np.array([
-        float(
-            np.abs(
-                original[valid[k][1]].astype(np.int16) - original[valid[k - 1][1]].astype(np.int16)
-            ).mean()
-        )
-        for k in range(1, len(valid))
-    ])
+    p_energy = np.array(
+        [
+            float(
+                np.abs(
+                    port[valid[k][0]].astype(np.int16) - port[valid[k - 1][0]].astype(np.int16)
+                ).mean()
+            )
+            for k in range(1, len(valid))
+        ]
+    )
+    o_energy = np.array(
+        [
+            float(
+                np.abs(
+                    original[valid[k][1]].astype(np.int16)
+                    - original[valid[k - 1][1]].astype(np.int16)
+                ).mean()
+            )
+            for k in range(1, len(valid))
+        ]
+    )
     p_mean = float(p_energy.mean())
     o_mean = float(o_energy.mean())
     ratio = p_mean / o_mean if o_mean > 0.05 else (1.0 if p_mean <= 0.05 else float("inf"))
@@ -535,8 +598,9 @@ def motion_metrics(
     }
 
 
-def load_audio_mono(path: Path, *, pcm_rate: int = 44100,
-                    pcm_channels: int = 2) -> tuple[np.ndarray, int]:
+def load_audio_mono(
+    path: Path, *, pcm_rate: int = 44100, pcm_channels: int = 2
+) -> tuple[np.ndarray, int]:
     """Load a 16-bit WAV file or raw float32 interleaved PCM file as mono float32."""
     if path.suffix.lower() == ".wav":
         with wave.open(str(path), "rb") as wav:
@@ -655,8 +719,10 @@ def compare_audio(
     o_spec = _octave_spectrum(orig_aligned, orig_rate)
     p_spec = _octave_spectrum(port_aligned, p_rate)
     denom = float(np.linalg.norm(o_spec) * np.linalg.norm(p_spec))
-    spectral_cosine = float(np.dot(o_spec, p_spec) / denom) if denom > 0 else (
-        1.0 if orig_rms < audible_threshold and port_rms < audible_threshold else 0.0
+    spectral_cosine = (
+        float(np.dot(o_spec, p_spec) / denom)
+        if denom > 0
+        else (1.0 if orig_rms < audible_threshold and port_rms < audible_threshold else 0.0)
     )
 
     orig_audible = orig_rms >= audible_threshold
@@ -697,11 +763,13 @@ def compare_saves(reference_saves: dict[str, str], port_saves: dict[str, str] | 
             if ref_norm[key][1] == port_norm[key][1]:
                 matched.append(ref_norm[key][0])
             else:
-                differs.append({
-                    "file": ref_norm[key][0],
-                    "original_sha256": ref_norm[key][1],
-                    "port_sha256": port_norm[key][1],
-                })
+                differs.append(
+                    {
+                        "file": ref_norm[key][0],
+                        "original_sha256": ref_norm[key][1],
+                        "port_sha256": port_norm[key][1],
+                    }
+                )
         elif key in ref_norm:
             missing_in_port.append(ref_norm[key][0])
         else:
@@ -765,22 +833,21 @@ def regions(mask: np.ndarray, minimum: int) -> list[tuple[int, int, int, int, in
                     seen[ny, nx] = True
                     queue.append((ny, nx))
         if blocks >= minimum:
-            found.append((
-                int(left) * BLOCK,
-                int(top) * BLOCK,
-                (int(right) + 1) * BLOCK,
-                (int(bottom) + 1) * BLOCK,
-                blocks,
-            ))
+            found.append(
+                (
+                    int(left) * BLOCK,
+                    int(top) * BLOCK,
+                    (int(right) + 1) * BLOCK,
+                    (int(bottom) + 1) * BLOCK,
+                    blocks,
+                )
+            )
     return sorted(found, key=lambda region: -region[4])
 
 
 def overlaps(rect: list[int], region: tuple) -> bool:
     return (
-        rect[0] < region[2]
-        and rect[2] > region[0]
-        and rect[1] < region[3]
-        and rect[3] > region[1]
+        rect[0] < region[2] and rect[2] > region[0] and rect[1] < region[3] and rect[3] > region[1]
     )
 
 
@@ -797,8 +864,9 @@ def rgba(image: np.ndarray) -> bytes:
     return np.concatenate([image, alpha], axis=2).tobytes()
 
 
-def panel(port: np.ndarray, original: np.ndarray, persistent: np.ndarray,
-          box: tuple | None) -> np.ndarray:
+def panel(
+    port: np.ndarray, original: np.ndarray, persistent: np.ndarray, box: tuple | None
+) -> np.ndarray:
     """port | closest original | persistent difference (red), box outlined."""
     heat = (original // 3).astype(np.uint8)
     heat[persistent] = (255, 40, 40)
@@ -813,9 +881,7 @@ def panel(port: np.ndarray, original: np.ndarray, persistent: np.ndarray,
                 image[max(y1 - 2, y0) : y1, x0:x1],
             ):
                 edge[...] = (255, 255, 0)
-        images = [
-            image[max(0, y0 - 40) : y1 + 40, max(0, x0 - 40) : x1 + 40] for image in images
-        ]
+        images = [image[max(0, y0 - 40) : y1 + 40, max(0, x0 - 40) : x1 + 40] for image in images]
     gap = np.zeros((images[0].shape[0], 6, 3), np.uint8)
     return np.concatenate([images[0], gap, images[1], gap, images[2]], axis=1)
 
@@ -824,9 +890,7 @@ def _capture_environment(capture: Path) -> tuple[str, bool, dict]:
     provenance_path = capture / "provenance.json"
     capture_meta_path = capture / "capture.json"
     provenance = (
-        json.loads(provenance_path.read_text(encoding="utf-8"))
-        if provenance_path.is_file()
-        else {}
+        json.loads(provenance_path.read_text(encoding="utf-8")) if provenance_path.is_file() else {}
     )
     capture_meta = (
         json.loads(capture_meta_path.read_text(encoding="utf-8"))
@@ -984,12 +1048,14 @@ def compare(
     }
     for name, movie in movies.items():
         if movie["frames"] < MIN_FRAMES:
-            report["movies"].append({
-                "movie": name,
-                "frames": movie["frames"],
-                "status": "too-few-frames",
-                "regions": [],
-            })
+            report["movies"].append(
+                {
+                    "movie": name,
+                    "frames": movie["frames"],
+                    "status": "too-few-frames",
+                    "regions": [],
+                }
+            )
             continue
         persistent_blocks = movie["counts"] >= max(1, persist * movie["frames"])
         found = regions(persistent_blocks, minimum=4)
@@ -1017,13 +1083,15 @@ def compare(
                 text_blocks += region[4]
             else:
                 non_text_blocks += region[4]
-            region_entries.append({
-                "rect": list(region[:4]),
-                "pixels": region[4] * BLOCK * BLOCK,
-                "is_text": text_reg,
-                "image": image,
-                "sprites": overlapping,
-            })
+            region_entries.append(
+                {
+                    "rect": list(region[:4]),
+                    "pixels": region[4] * BLOCK * BLOCK,
+                    "is_text": text_reg,
+                    "image": image,
+                    "sprites": overlapping,
+                }
+            )
 
         total_blocks = int(persistent_blocks.size)
         dtw_info = dtw_by_movie[name]
@@ -1045,7 +1113,8 @@ def compare(
             movie["samples"][burst_pos : burst_pos + burst_win], key=lambda s: s[2]
         )
         burst_image = None
-        if burst_frac >= 0.01 and float(persistent_blocks.mean()) < 0.005:
+        burst_regions: list[dict] = []
+        if burst_frac >= 0.01:
             diff_b, _ = closest(port[burst_idx], original[burst_match : burst_match + 1])
             burst_mask = diff_b > tolerance
             burst_panel = panel(port[burst_idx], original[burst_match], burst_mask, None)
@@ -1056,6 +1125,24 @@ def compare(
                 burst_panel.shape[0],
                 rgba(burst_panel),
             )
+            bh = height // BLOCK
+            bw = width // BLOCK
+            burst_blocks = (
+                burst_mask[: bh * BLOCK, : bw * BLOCK]
+                .reshape(bh, BLOCK, bw, BLOCK)
+                .any(axis=(1, 3))
+            )
+            burst_sample = samples[burst_idx]
+            for breg in regions(burst_blocks, minimum=4)[:8]:
+                b_over = [s for s in reversed(burst_sample["sprites"]) if overlaps(s["rect"], breg)]
+                burst_regions.append(
+                    {
+                        "rect": list(breg[:4]),
+                        "pixels": breg[4] * BLOCK * BLOCK,
+                        "is_text": is_text_region(b_over),
+                        "sprites": b_over[:6],
+                    }
+                )
         entry = {
             "movie": name,
             "frames": movie["frames"],
@@ -1071,6 +1158,7 @@ def compare(
             "burst_diff_fraction": round(float(burst_frac), 4),
             "burst_port_tick": samples[burst_idx]["tick"],
             "burst_image": burst_image,
+            "burst_regions": burst_regions,
             "representative": {
                 "port_tick": sample["tick"],
                 "port_frame": sample["frame"],
