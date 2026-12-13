@@ -521,7 +521,7 @@ def capture(
         f"$body = @{{ job_dir = '{guest_job}' }} | ConvertTo-Json; "
         f"Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:{GUEST_RUNNER_PORT}/run' "
         f"-ContentType 'application/json' -Body $body | ConvertTo-Json",
-        timeout=replay["duration_ms"] / 1000.0 + 240.0,
+        timeout=replay["duration_ms"] / 1000.0 + 420.0,
     )
     (out_dir / "vm.log").write_text(trigger.stdout + trigger.stderr, encoding="utf-8")
 

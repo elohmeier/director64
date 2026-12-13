@@ -745,6 +745,15 @@ static void serve_gain(void) {
   }
 }
 
+static void sync_host_media(void) {
+  serve_gain();
+  if (dg_p_d5(&director.profile) || dg_p_d10(&director.profile)) {
+    update_videos();
+    if (dg_p_d10(&director.profile))
+      update_flash_audio();
+  }
+}
+
 // One 60 Hz service tick with the page's mouse; `buttons` are input.h bits
 // (INPUT_A for the left button, INPUT_B for the right). Returns 0 while
 // running, 1 once the runtime has failed and 2 once the movie has quit.
@@ -754,12 +763,7 @@ EMSCRIPTEN_KEEPALIVE int d64_step(int x, int y, int buttons) {
   if (director.quit)
     return 2;
   step(x, y, (unsigned)buttons);
-  serve_gain();
-  if (dg_p_d5(&director.profile) || dg_p_d10(&director.profile)) {
-    update_videos();
-    if (dg_p_d10(&director.profile))
-      update_flash_audio();
-  }
+  sync_host_media();
   return values.failed ? 1 : director.quit ? 2 : 0;
 }
 // ---- One logical controller and pointer ----
@@ -1444,9 +1448,15 @@ EMSCRIPTEN_KEEPALIVE const char *d64_rpc(const char *command) {
       input_update(&pointer, &sample);
       const input_state_t *in = &pointer;
       bool ok = step(in->x / INPUT_ONE, in->y / INPUT_ONE, !!(in->held & INPUT_A));
-      if (probe_render) { d64_render(0, 0, 0); probe_sample(); }
+      if (probe_render) {
+        if (probe_trace) sync_host_media();
+        d64_render(0, 0, 0);
+        probe_sample();
+      }
       if (!ok || values.failed) break;
     }
+    if (!values.failed && !director.quit)
+      sync_host_media();
   } else if (sscanf(command, "point %u", &sprite) == 1 && sprite > 0 &&
              sprite < DG_SPRITES) {
     point(sprite);
@@ -1455,9 +1465,15 @@ EMSCRIPTEN_KEEPALIVE const char *d64_rpc(const char *command) {
              ticks <= 100000) {
     for (unsigned i = 0; i < ticks && !values.failed && !director.quit; i++) {
       bool ok = step(x, y, (unsigned)down);
-      if (probe_render) { d64_render(0, 0, 0); probe_sample(); }
+      if (probe_render) {
+        if (probe_trace) sync_host_media();
+        d64_render(0, 0, 0);
+        probe_sample();
+      }
       if (!ok || values.failed) break;
     }
+    if (!values.failed && !director.quit)
+      sync_host_media();
   } else if (dg_p_cap_keyboard(&director.profile) && sscanf(command, "key %u %d %d", &ticks, &x, &down) == 3) {
     dg_key(&director, ticks, (unsigned)x, down != 0);
   } else if (dg_p_extended(&director.profile) && sscanf(command, "text %u %63[^\n]", &sprite, entered) == 2) {

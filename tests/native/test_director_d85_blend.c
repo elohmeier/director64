@@ -46,10 +46,13 @@ static const dg_behavior_t frame_init_behavior={DG_ID(1,1,4),""};
 static const dg_behavior_t sprite_init_behavior={DG_ID(1,1,5),""};
 static const dg_delta_t deltas[]={
  {.channel=6,.mask=DG_ALL|DG_SPAN,.value={.member=DG_ID(1,1,1),.type=16,
-  .width=8,.height=8,.blend=100,.behaviors=&behavior,.behavior_count=1}},
+  .width=8,.height=8,.blend=100,.fore=255,.behaviors=&behavior,.behavior_count=1}},
+ {.channel=7,.mask=DG_ALL|DG_SPAN,.value={.member=DG_ID(1,1,1),.type=16,
+  .width=8,.height=8,.blend=100,.fore=35}},
+ {.channel=7,.mask=DG_ALL,.value={.type=0,.fore=0,.back=0,.blend=100}},
  {.channel=6,.mask=DG_BLEND,.value={.blend=75}},
 };
-static const dg_frame_t frames[]={{0,1},{1,0},{1,1}};
+static const dg_frame_t frames[]={{0,2},{2,1},{3,1}};
 static const dg_movie_t movie={.id=1,.code=&code,.casts=&cast,.cast_count=1,
  .members=members,.member_count=5,.frames=frames,.frame_count=3,.deltas=deltas,.tempo=30};
 static const dg_delta_t order_deltas[]={
@@ -71,6 +74,16 @@ int main(void){
  assert(dg_opacity(&director.sprites[1])==30); // Same span rewind retains Lingo.
  assert(dg_seek(&director,3));
  assert(dg_opacity(&director.sprites[1])==75); // An authored blend delta releases it.
+ // Untouched and cleared D7+ sprite channels default to black foreground (255)
+ // and white background (0 / 0xffffff) so puppeted RGBA bitmaps are not tinted white.
+ assert(director.sprites[52].value.fore==255 && director.sprites[52].value.back==0);
+ assert(director.sprites[52].value.back_rgb==0xffffffu);
+ assert(director.sprites[2].value.type==0 && director.sprites[2].value.fore==255);
+ lv_set(&values,NULL,"puppet",lv_make(LV_SPRITE,52),lv_num(1));
+ lv_set(&values,NULL,"member",lv_make(LV_SPRITE,52),lv_make(LV_MEMBER,(int32_t)DG_ID(1,1,1)));
+ assert(director.sprites[52].value.fore==255 && !(director.sprites[52].value.flags&16));
+ lv_set(&values,NULL,"forecolor",lv_make(LV_SPRITE,52),lv_num(0));
+ assert(director.sprites[52].value.fore==0);
  assert(!values.failed);
  // Entering a span via go() from exitFrame must run channel-0 beginSprite
  // before sprite channels 1..N (Optik LICHTLAB initBH -> timeDisplayBH).

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import fnmatch
 import hashlib
 import json
 import os
@@ -48,11 +49,8 @@ VK_MAP: dict[str, int] = {
 
 
 def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
     with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def write_json(path: Path, data: dict) -> None:
@@ -290,20 +288,101 @@ def send_key(key: str) -> None:
         user32.keybd_event(0x10, 0, 0x0002, 0)
 
 
-def snapshot_saves(root: Path, declared_saves: list[str]) -> dict[str, str]:
+def _matches_save_pattern(rel: str, name: str, pattern: str) -> bool:
+    """Match a game.toml save spec (supports pipe aliases, `*` globs, and `#` digits)."""
+    low_rel = rel.casefold()
+    low_name = name.casefold()
+    for alt in pattern.split("|"):
+        spec = alt.strip().replace("\\", "/").lstrip("./").casefold()
+        if not spec:
+            continue
+        glob = "".join("[0-9]" if ch == "#" else ch for ch in spec)
+        target = low_rel if "/" in glob else low_name
+        if fnmatch.fnmatchcase(target, glob):
+            return True
+    return False
+
+
+def _windows_save_roots() -> tuple[list[tuple[str, Path]], list[tuple[str, Path]]]:
+    extra = [
+        ("ProgramData", Path(r"C:\ProgramData")),
+        ("Users", Path(r"C:\Users")),
+    ]
+    shallow = [("Windows", Path(r"C:\Windows"))]
+    return extra, shallow
+
+
+_SKIP_WIN_DIRS = frozenset(
+    {
+        "microsoft",
+        "package cache",
+        "windows",
+        "assembly",
+        "temp",
+        "cache",
+        "application data",
+        "local settings",
+    }
+)
+
+
+def snapshot_saves(
+    root: Path,
+    declared_saves: list[str],
+    *,
+    extra_roots: list[tuple[str, Path]] | None = None,
+    shallow_roots: list[tuple[str, Path]] | None = None,
+) -> dict[str, str]:
     """Hash declared player save files plus `DATA/*.TXT` under the private install."""
     hashes: dict[str, str] = {}
-    targets = {name.casefold() for name in declared_saves}
-    for path in sorted(root.rglob("*")):
-        if not path.is_file():
+    if root.is_dir():
+        for dirpath, _dirnames, filenames in os.walk(root, followlinks=False):
+            dp = Path(dirpath)
+            for fname in sorted(filenames):
+                path = dp / fname
+                rel = path.relative_to(root).as_posix()
+                if rel.casefold().startswith("__associated__/"):
+                    continue
+                if any(_matches_save_pattern(rel, fname, pat) for pat in declared_saves) or (
+                    dp.name.upper() == "DATA" and path.suffix.upper() == ".TXT"
+                ):
+                    try:
+                        hashes[rel] = sha256_file(path)
+                    except OSError:
+                        pass
+    for prefix, base in extra_roots or ():
+        if not base.is_dir():
             continue
-        rel = path.relative_to(root).as_posix()
-        if (
-            path.name.casefold() in targets
-            or rel.casefold() in targets
-            or (path.parent.name.upper() == "DATA" and path.suffix.upper() == ".TXT")
+        for dirpath, dirnames, filenames in os.walk(
+            base, followlinks=False, onerror=lambda _e: None
         ):
-            hashes[rel] = sha256_file(path)
+            dirnames[:] = [
+                d for d in sorted(dirnames) if d.casefold() not in _SKIP_WIN_DIRS
+            ]
+            dp = Path(dirpath)
+            for fname in sorted(filenames):
+                path = dp / fname
+                rel = path.relative_to(base).as_posix()
+                if any(_matches_save_pattern(rel, fname, pat) for pat in declared_saves):
+                    try:
+                        hashes[f"{prefix}/{rel}"] = sha256_file(path)
+                    except OSError:
+                        pass
+    for prefix, base in shallow_roots or ():
+        if not base.is_dir():
+            continue
+        try:
+            entries = sorted(base.iterdir())
+        except OSError:
+            continue
+        for path in entries:
+            if not path.is_file():
+                continue
+            if any(_matches_save_pattern(path.name, path.name, pat) for pat in declared_saves):
+                try:
+                    hashes[f"{prefix}/{path.name}"] = sha256_file(path)
+                except OSError:
+                    pass
     return hashes
 
 
@@ -398,6 +477,7 @@ def run_job(job_dir: Path) -> int:
             installer = installed / item["path"]
             comp = subprocess.run(
                 [str(installer), *item["arguments"]],
+                cwd=installer.parent,
                 timeout=300,
                 capture_output=True,
                 text=True,
@@ -419,7 +499,11 @@ def run_job(job_dir: Path) -> int:
             )
             mounted_iso = iso_path
 
-        result["initial_save_hashes"] = snapshot_saves(installed, declared_saves)
+        win_extra, win_shallow = _windows_save_roots()
+        result["save_snapshot_version"] = 2
+        result["initial_save_hashes"] = snapshot_saves(
+            installed, declared_saves, extra_roots=win_extra, shallow_roots=win_shallow
+        )
 
         launcher = installed / layout["launcher"]
         proc = subprocess.Popen([str(launcher)], cwd=game_dir)
@@ -449,7 +533,7 @@ def run_job(job_dir: Path) -> int:
                 "-draw_mouse",
                 "0",
                 "-framerate",
-                "30",
+                "15",
                 "-offset_x",
                 str(stage_x),
                 "-offset_y",
@@ -465,8 +549,10 @@ def run_job(job_dir: Path) -> int:
                 "ffv1",
                 "-level",
                 "3",
+                "-slices",
+                "4",
                 "-pix_fmt",
-                "bgr0",
+                "bgr24",
                 "-c:a",
                 "pcm_s16le",
                 "-ar",
@@ -643,7 +729,10 @@ def run_job(job_dir: Path) -> int:
         result["checkpoints"] = checkpoints
         result["actions"] = performed
         if installed.is_dir():
-            result["final_save_hashes"] = snapshot_saves(installed, declared_saves)
+            win_extra, win_shallow = _windows_save_roots()
+            result["final_save_hashes"] = snapshot_saves(
+                installed, declared_saves, extra_roots=win_extra, shallow_roots=win_shallow
+            )
         write_json(job_dir / "capture.json", result)
     return 0 if result["capture_complete"] else 1
 
@@ -675,7 +764,9 @@ def serve(port: int) -> None:
             length = int(self.headers.get("Content-Length", "0"))
             body = json.loads(self.rfile.read(length).decode("utf-8"))
             job = Path(body["job_dir"])
-            rc = run_job(job)
+            script = Path(__file__).resolve()
+            comp = subprocess.run([sys.executable, str(script), "--job", str(job)], check=False)
+            rc = comp.returncode
             payload = json.dumps({"returncode": rc, "capture": str(job / "capture.json")}).encode()
             self.send_response(200 if rc == 0 else 500)
             self.send_header("Content-Type", "application/json")

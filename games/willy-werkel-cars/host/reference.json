@@ -3,5 +3,9 @@
   "source_sha256": "938be20a50e2825f5acf4788aabfdc145b94d1a1fb61b7264a4a81156428afac",
   "launcher": "Willy1/Willy32.exe",
   "launcher_sha256": "221163f4c0cf881fce3c0a2f4d06bfe84199ceb0fb5c52e51bd9f73d81d1f3c9",
-  "cwd": "Willy1"
+  "cwd": "Willy1",
+  "startup_dismiss": {
+    "key": "Return",
+    "timeout_seconds": 10
+  }
 }

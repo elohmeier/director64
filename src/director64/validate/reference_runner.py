@@ -986,6 +986,33 @@ def container_capture(args: argparse.Namespace) -> int:
             raise RuntimeError("lossless recorder failed to start; inspect ffmpeg.log")
         launcher = "C:\\Original\\" + layout["launcher"].replace("/", "\\")
         launch(["wine", launcher], "wine.log", cwd=game)
+        dismiss = layout.get("startup_dismiss")
+        if dismiss:
+            # Dismiss a declared advisory alert (e.g. Willy32's 256-color notice)
+            # before starting the replay clock so t=0 aligns with the port.
+            deadline = time.monotonic() + float(dismiss["timeout_seconds"])
+            alert_wid = None
+            while time.monotonic() < deadline:
+                wids = subprocess.run(
+                    ["xdotool", "search", "--onlyvisible", "--name", "."],
+                    capture_output=True, text=True, check=False,
+                ).stdout.split()
+                if wids:
+                    alert_wid = wids[0]
+                    break
+                time.sleep(0.2)
+            if alert_wid:
+                time.sleep(0.4)
+                subprocess.run(["xdotool", "key", dismiss["key"]], check=False)
+                close_deadline = time.monotonic() + 3.0
+                while time.monotonic() < close_deadline:
+                    wids = subprocess.run(
+                        ["xdotool", "search", "--onlyvisible", "--name", "."],
+                        capture_output=True, text=True, check=False,
+                    ).stdout.split()
+                    if alert_wid not in wids:
+                        break
+                    time.sleep(0.1)
         epoch = time.monotonic()
         result["tools"] = {
             name: command(argv).stdout.splitlines()[0]

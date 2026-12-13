@@ -763,9 +763,9 @@ static lv_t reference_value(lv_runtime_t *r, const char *kind, lv_t value,
     }
   } else {
     member = (unsigned)lv_integer(r, value);
-    if ((dg_p_d5(&d->profile) || dg_p_d7_up(&d->profile)) &&
-        lv_type(library)==LV_VOID && member>=131072) {
-      cast=1+(member>>17); member&=131071;
+    if (lv_type(library) == LV_VOID && member >= 131072) {
+      cast = 1 + (member >> 17);
+      member &= 131071;
     }
   }
   unsigned referenced_type = (ln == LN_FIELD) ? LV_FIELD :
@@ -1572,12 +1572,21 @@ static void reset_score(dg_runtime_t *d) {
   memset(d->score, 0, sizeof(d->score));
   // Specs store normalized opacity, not D6's raw transparency byte. An
   // untouched score channel is raw zero, hence fully opaque when activated.
-  // Rewinds must preserve this default even before its first sprite delta.
-  for (unsigned ch = 6; ch < sizeof(d->score) / sizeof(d->score[0]); ch++)
+  // In Director 7+ an empty channel also defaults to black foreground (255)
+  // and white background (0 / 0xffffff) rather than palette index 0 (white).
+  // Rewinds must preserve these defaults even before a channel's first delta.
+  bool d7_up = dg_p_d7_up(&d->profile);
+  for (unsigned ch = 6; ch < sizeof(d->score) / sizeof(d->score[0]); ch++) {
     d->score[ch].blend = 100;
+    if (d7_up) {
+      d->score[ch].fore = 255;
+      d->score[ch].back_rgb = 0xffffffu;
+    }
+  }
 }
 void dg_apply_spec(const dg_runtime_t *d, dg_sprite_t *s, const dg_spec_t *v,
                    unsigned mask) {
+  bool empty_d7_up = dg_p_d7_up(&d->profile) && !v->type;
   if (mask & DG_MEMBER)
     set_member(s, v->member);
   if (mask & DG_POSITION) {
@@ -1594,21 +1603,21 @@ void dg_apply_spec(const dg_runtime_t *d, dg_sprite_t *s, const dg_spec_t *v,
     s->trails = v->trails;
   }
   if (mask & DG_FORE) {
-    s->value.fore_rgb = v->fore_rgb;
-    s->value.flags = (s->value.flags & ~16) | (v->flags & 16);
+    s->value.fore_rgb = empty_d7_up ? 0u : v->fore_rgb;
+    s->value.flags = (s->value.flags & ~16u) | (empty_d7_up ? 0u : (v->flags & 16u));
   }
   if (mask & DG_BACK) {
-    s->value.back_rgb = v->back_rgb;
-    s->value.flags = (s->value.flags & ~32) | (v->flags & 32);
+    s->value.back_rgb = empty_d7_up ? 0xffffffu : v->back_rgb;
+    s->value.flags = (s->value.flags & ~32u) | (empty_d7_up ? 0u : (v->flags & 32u));
   }
   if (mask & DG_ROTATION)
     s->value.rotation = v->rotation;
   if (mask & DG_SKEW)
     s->value.skew = v->skew;
   if (mask & DG_FORE)
-    s->value.fore = v->fore;
+    s->value.fore = empty_d7_up ? 255u : v->fore;
   if (mask & DG_BACK)
-    s->value.back = v->back;
+    s->value.back = empty_d7_up ? 0u : v->back;
   if (mask & DG_THICKNESS) {
     s->value.thickness = v->thickness;
     if (dg_p_modern(&d->profile)) {
@@ -1623,7 +1632,7 @@ void dg_apply_spec(const dg_runtime_t *d, dg_sprite_t *s, const dg_spec_t *v,
   if (mask & DG_TYPE)
     s->value.type = v->type;
   if (mask & DG_MOVEABLE) {
-    s->value.flags = v->flags;
+    s->value.flags = empty_d7_up ? (v->flags & ~48u) : v->flags;
     s->moveable = !!(v->flags & 128);
   }
 }
@@ -2542,12 +2551,17 @@ bool dg_enter(dg_runtime_t *d, const dg_movie_t *movie, unsigned frame,
   d->trail_count = 0;
   d->order_serial++;
   unsigned sprite_limit = dg_p_sprite_limit(&d->profile);
+  bool d7_up = dg_p_d7_up(&d->profile);
   for (unsigned i = 1; i < sprite_limit; i++) {
     d->sprites[i].visible = true;
     if (modern) {
       d->sprites[i].value.loc_z = i;
       d->begin_pending[i] = false;
       d->values->roots[DG_BEHAVIOR_ROOT + i] = (lv_t){0};
+    }
+    if (d7_up) {
+      d->sprites[i].value.fore = 255;
+      d->sprites[i].value.back_rgb = 0xffffffu;
     }
     d->sprites[i].value.blend = 100;
     dg_sprite_changed(d, i);

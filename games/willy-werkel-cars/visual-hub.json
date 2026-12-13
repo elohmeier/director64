@@ -2,9 +2,9 @@
   "schema_version": 1,
   "description": "Register WILLY on the login screen and enter the workshop hub.",
   "steps": [
-    {"idle": 18000, "label": "login"},
+    {"idle": 2400, "label": "login"},
     {"command": "text 14 WILLY"},
-    {"click": [100, 250], "settle": 6000, "label": "registered"},
-    {"click": [320, 240], "settle": 6000, "label": "workshop"}
+    {"click": [100, 250], "settle": 2400, "label": "registered"},
+    {"click": [320, 240], "settle": 1200, "label": "workshop"}
   ]
 }

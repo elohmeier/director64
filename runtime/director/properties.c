@@ -553,8 +553,12 @@ lv_t dg_get_value(lv_runtime_t *r, const char *name, lv_t owner) {
     }
     if (!m) {
       if (modern) {
-        if (ln == LN_NUMBER)
-          return lv_num((lv_id(owner) & 65535) ? (lv_id(owner) & 65535) : -1);
+        if (ln == LN_NUMBER) {
+          unsigned num = (unsigned)lv_id(owner) & 65535u;
+          if (!num) return lv_num(-1);
+          unsigned cast = member_cast(d, (uint32_t)lv_id(owner));
+          return lv_num((cast > 1 ? (cast - 1) << 17 : 0) | num);
+        }
         // Circus's sound manager probes a name with memberNum < 1.
         if (d10 && ln == LN_MEMBERNUM)
           return lv_num(-1);
@@ -612,7 +616,11 @@ lv_t dg_get_value(lv_runtime_t *r, const char *name, lv_t owner) {
       return lv_num(m->height);
     if (ln == LN_REGPOINT)
       return lv_point(r, m->reg_x, m->reg_y);
-    if ((ln == LN_NUMBER) || (ln == LN_MEMBERNUM))
+    if (ln == LN_NUMBER) {
+      unsigned cast = member_cast(d, (uint32_t)lv_id(owner));
+      return lv_num((cast > 1 ? (cast - 1) << 17 : 0) | m->number);
+    }
+    if (ln == LN_MEMBERNUM)
       return lv_num(m->number);
   }
   if (d10) {

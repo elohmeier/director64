@@ -183,7 +183,7 @@ def layout_for(game, source: Path, *, iso: Path | None = None,
         required = {"schema_version", "source_sha256", "launcher", "cwd"}
         if (not isinstance(recipe, dict) or not required <= set(recipe)
                 or set(recipe) - required - {"optical_drive", "compatibility", "memory_report_mib",
-                                            "launcher_sha256", "prerequisites"}
+                                            "launcher_sha256", "prerequisites", "startup_dismiss"}
                 or recipe["schema_version"] != 1
                 or recipe["source_sha256"] != game.source["sha256"]):
             raise ValueError("original reference layout must match the selected source")
@@ -222,6 +222,19 @@ def layout_for(game, source: Path, *, iso: Path | None = None,
             "cwd": root, "files": files}
     if recipe and "prerequisites" in recipe:
         result["prerequisites"] = prerequisites(source, recipe["prerequisites"])
+    if recipe and "startup_dismiss" in recipe:
+        dismiss = recipe["startup_dismiss"]
+        if (not isinstance(dismiss, dict) or set(dismiss) - {"key", "timeout_seconds"}
+                or not isinstance(dismiss.get("key", "Return"), str)
+                or not dismiss.get("key", "Return").strip()
+                or not isinstance(dismiss.get("timeout_seconds", 10), (int, float))
+                or isinstance(dismiss.get("timeout_seconds", 10), bool)
+                or not 1 <= float(dismiss.get("timeout_seconds", 10)) <= 30):
+            raise ValueError("invalid reference startup_dismiss")
+        result["startup_dismiss"] = {
+            "key": dismiss.get("key", "Return").strip(),
+            "timeout_seconds": float(dismiss.get("timeout_seconds", 10)),
+        }
     if recipe and "memory_report_mib" in recipe:
         value = recipe["memory_report_mib"]
         if type(value) is not int or not 16 <= value <= 1024:

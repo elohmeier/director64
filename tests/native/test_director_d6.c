@@ -38,21 +38,29 @@ static const lv_handler_t handlers[]={
   {.name="owncounter",.member=2,.cast="Internal",.kind="BehaviorScript",.arguments=1,.locals=1,.step=inherited_counter},
 };
 static const lv_movie_t code={"DATA.CXT",4,handlers,NULL, NULL, NULL, NULL, 0};
-static const dg_cast_t casts[]={{.name="Internal",.file=1,.cast=1}};
+static const lv_movie_t shared_code={"00.CXT",0,NULL,NULL,NULL,NULL,NULL,0};
+static const dg_cast_t casts[]={{.name="Internal",.file=1,.cast=1},{.name="00",.file=2,.cast=1}};
 static const dg_member_t members[]={
   {.id=0x210003,.number=3,.cast=1,.type=3,.name="UsersDB",.text="[]",.editable=true},
   {.id=0x210004,.number=4,.cast=1,.type=1,.name="Dummy",.text="",.asset=""},
 };
+static const dg_member_t shared_members[]={
+  {.id=0x410005,.number=5,.cast=1,.type=1,.width=10,.height=10,.name="Willy"},
+};
+static const dg_cast_t shared_casts[]={{.name="External",.file=2,.cast=1}};
+static const dg_movie_t shared_movie={.code=&shared_code,.id=2,.tempo=30,.cast_count=1,
+  .casts=shared_casts,.member_count=1,.members=shared_members};
 static const dg_behavior_t behaviors[]={{0x210001,"[#counter:7]"},{0x210002,""}};
 static const dg_delta_t deltas[]={{.channel=6,.mask=DG_ALL,
   .value={.member=0x210003,.type=16,.behaviors=behaviors,.behavior_count=2}}};
 static const dg_frame_t frames[]={{.first=0,.count=1}};
-static const dg_movie_t movie={.code=&code,.id=1,.tempo=30,.cast_count=1,.casts=casts,
+static const dg_movie_t movie={.code=&code,.id=1,.tempo=30,.cast_count=2,.casts=casts,
   .member_count=2,.members=members,.deltas=deltas,.frames=frames,.frame_count=1};
 static lv_frame_t caller;
 static bool boot(void) {
+  static const dg_movie_t *const loaded[]={&shared_movie};
   dg_init(&d,&r,(dg_platform_t){.read_file=read_save,.write_file=write_save},NULL,NULL,0,1);
-  caller=(lv_frame_t){.movie=&code,.handler=&handlers[0]};return dg_enter(&d,&movie,1,NULL,0);
+  caller=(lv_frame_t){.movie=&code,.handler=&handlers[0]};return dg_enter(&d,&movie,1,loaded,1);
 }
 static lv_t call(const char *name,unsigned argc,const lv_t *args) {
   lv_t value=lv_call(&r,&caller,name,argc,args);
@@ -138,6 +146,14 @@ int main(void) {
   lv_t initial = r.roots[DG_BEHAVIOR_ROOT + 1];
   assert(lv_count(&r, initial) == 2);
   assert(lv_numeric(lv_get(&r,NULL,"counter",lv_at(&r,initial,1))) == 7);
+  // Multi-cast member.number packs (castLib - 1) << 17 | memberNum across D5+,
+  // while member.memberNum stays cast-local (Willy Werkel SpriteAnimBH).
+  lv_t willy = lv_reference(&r, "member", lv_text(&r, "Willy", false), (lv_t){0});
+  assert(lv_id(willy) == 0x410005);
+  assert(lv_integer(&r, lv_get(&r, NULL, "number", willy)) == 131077);
+  assert(lv_integer(&r, lv_get(&r, NULL, "membernum", willy)) == 5);
+  lv_t by_num = lv_reference(&r, "member", lv_num(131077), (lv_t){0});
+  assert(lv_id(by_num) == 0x410005);
   data_contracts();continuation_contract();save_contract();
   puts("D6 binary topology, inherited properties, yielding behaviors and mutable cast saves passed");
 }
