@@ -279,7 +279,11 @@ def capture(args: argparse.Namespace) -> int:
             inventory = inventory_report(handle)
     layout = layout_for(game_spec, source, iso=iso, windows_version=args.windows_version,
                         inventory=inventory, unmodified=args.unmodified)
-    layout["saves"] = list(game_spec.data.get("port", {}).get("saves", []))
+    layout["saves"] = list(
+        game_spec.data.get("player", {}).get("saves")
+        or game_spec.data.get("port", {}).get("saves")
+        or []
+    )
     experiment_source = None
     if args.experiment:
         if not IDENTIFIER.fullmatch(args.experiment):
@@ -667,23 +671,48 @@ def _matches_save_pattern(rel: str, name: str, pattern: str) -> bool:
     return False
 
 
-def snapshot_saves(root: Path, declared_saves: list[str]) -> dict[str, str]:
-    """Hash declared save files plus DATA/*.TXT under the private Wine install."""
-    if not root.is_dir():
-        return {}
+def snapshot_saves(
+    root: Path,
+    declared_saves: list[str],
+    *,
+    extra_roots: list[tuple[str, Path]] | None = None,
+) -> dict[str, str]:
+    """Hash declared save files plus DATA/*.TXT under the private Wine install.
+
+    Games that store preferences under Windows profile directories (e.g.
+    `ProgramData/terzio/.../*.usr` or `windows/*.ini`) are scanned via `extra_roots`.
+    """
     hashes: dict[str, str] = {}
-    for path in sorted(root.rglob("*")):
-        if not path.is_file():
+    roots: list[tuple[str, Path, bool]] = [("", root, True)]
+    for prefix, extra in extra_roots or ():
+        roots.append((prefix, extra, False))
+    for prefix, base, include_data_txt in roots:
+        if not base.is_dir():
             continue
-        rel = path.relative_to(root).as_posix()
-        if rel.casefold().startswith("__associated__/"):
-            continue
-        if (
-            any(_matches_save_pattern(rel, path.name, pat) for pat in declared_saves)
-            or (path.parent.name.upper() == "DATA" and path.suffix.upper() == ".TXT")
-        ):
-            hashes[rel] = digest(path)
+        for path in sorted(base.rglob("*")):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(base).as_posix()
+            if rel.casefold().startswith("__associated__/"):
+                continue
+            if (
+                any(_matches_save_pattern(rel, path.name, pat) for pat in declared_saves)
+                or (
+                    include_data_txt
+                    and path.parent.name.upper() == "DATA"
+                    and path.suffix.upper() == ".TXT"
+                )
+            ):
+                key = f"{prefix}/{rel}" if prefix else rel
+                hashes[key] = digest(path)
     return hashes
+
+
+def _wine_extra_save_roots(drive_c: Path) -> list[tuple[str, Path]]:
+    return [
+        ("ProgramData", drive_c / "ProgramData"),
+        ("users", drive_c / "users"),
+    ]
 
 
 def container_capture(args: argparse.Namespace) -> int:
@@ -775,8 +804,11 @@ def container_capture(args: argparse.Namespace) -> int:
             result.setdefault("prerequisites", []).append(
                 {**item, "exit_code": completed.returncode})
         declared_saves = list(layout.get("saves", []))
+        drive_c = session / "wine" / "drive_c"
         result["save_snapshot_version"] = 2
-        result["initial_save_hashes"] = snapshot_saves(installed, declared_saves)
+        result["initial_save_hashes"] = snapshot_saves(
+            installed, declared_saves, extra_roots=_wine_extra_save_roots(drive_c)
+        )
         if layout.get("optical_drive"):
             optical = layout["optical_drive"]
             map_optical_drive(session / "wine/dosdevices", optical)
@@ -996,8 +1028,13 @@ def container_capture(args: argparse.Namespace) -> int:
             log.close()
         result["checkpoints"] = checkpoints
         result["actions"] = performed
-        installed = session / "wine" / "drive_c" / "Original"
-        result["final_save_hashes"] = snapshot_saves(installed, list(layout.get("saves", [])))
+        drive_c = session / "wine" / "drive_c"
+        installed = drive_c / "Original"
+        result["final_save_hashes"] = snapshot_saves(
+            installed,
+            list(layout.get("saves", [])),
+            extra_roots=_wine_extra_save_roots(drive_c),
+        )
         result["logs"] = {
             path.name: digest(path)
             for path in session.glob("*.log")

@@ -1,0 +1,14 @@
+{
+  "name": "visual-hub",
+  "stage": [640, 480],
+  "description": "Boot through intro to player login, save a player, enter house hub, and enter train station.",
+  "covers": ["startup", "profiles", "navigation", "save", "train-station"],
+  "steps": [
+    {"wait": {"movie": "LO.DXR", "globals.lo_state": {"in": ["valjer", "#valjer"]}}, "ticks": 18000, "label": "login"},
+    {"sprite": 17, "settle": 300},
+    {"sprite": 40, "settle": 2400, "expect": {"movie": "HUSET.DXR"}, "label": "house"},
+    {"sprite": 14, "settle": 300},
+    {"sprite": 12, "settle": 1800, "expect": {"movie": "TS.DXR"}, "label": "train-station"},
+    {"idle": 300, "expect": {"movie": "TS.DXR"}, "label": "station-settled"}
+  ]
+}

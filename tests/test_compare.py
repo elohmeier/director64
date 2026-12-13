@@ -355,5 +355,19 @@ def test_wine_snapshot_saves_matches_globs_digits_and_aliases(tmp_path):
     (tmp_path / "__associated__" / "SCORE").mkdir(parents=True)
     (tmp_path / "__associated__" / "SCORE" / "pfScore.dat").write_bytes(b"resfork")
 
-    found = snapshot_saves(tmp_path, ["pfscore.dat", "###.sav", "*.usr", "data.cxt|data.cst"])
-    assert set(found) == {"SCORE/pfScore.dat", "SCORE/001.sav", "USER.USR", "data.cst"}
+    extra = tmp_path / "ProgramData"
+    (extra / "terzio" / "advent").mkdir(parents=True)
+    (extra / "terzio" / "advent" / "Adventskalender.usr").write_bytes(b"pref")
+
+    found = snapshot_saves(
+        tmp_path,
+        ["pfscore.dat", "###.sav", "*.usr", "data.cxt|data.cst"],
+        extra_roots=[("ProgramData", extra)],
+    )
+    assert set(found) == {
+        "SCORE/pfScore.dat",
+        "SCORE/001.sav",
+        "USER.USR",
+        "data.cst",
+        "ProgramData/terzio/advent/Adventskalender.usr",
+    }
