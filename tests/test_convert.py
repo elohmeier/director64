@@ -38,20 +38,29 @@ def mpeg(with_audio: bool) -> bytes:
 @needs_ffmpeg
 def test_decoded_frames_encode_at_their_own_times(tmp_path):
     times = [0, 100000, 250000]
-    frames = tmp_path / "frames"
-    with frames.open("wb") as out:
-        for i in range(len(times)):
-            pixels = bytearray(16 * 16 * 4)
-            for at in range(i % 3, len(pixels), 4):
-                pixels[at] = 255
-            out.write(pixels)
-    data = convert.encode_frames(frames, {"width": 16, "height": 16, "times": times})
-    header = container(data)
-    assert header["codec"] == convert.VP9_CODEC and header["width"] == 16
-    assert [f[0] for f in header["frames"]] == times
-    assert header["frames"][0][1] == 1
-    offsets = [f[2] for f in header["frames"]]
-    assert offsets == sorted(offsets) and offsets[0] == 0
+    for width, height in ((16, 16), (17, 15)):
+        frames = tmp_path / f"frames-{width}x{height}"
+        with frames.open("wb") as out:
+            for i in range(len(times)):
+                pixels = bytearray(width * height * 4)
+                for at in range(i % 3, len(pixels), 4):
+                    pixels[at] = 255
+                out.write(pixels)
+        data = convert.encode_frames(frames, {"width": width, "height": height, "times": times})
+        convert.validate_encoded_media("video", "fixture", data)
+        header = container(data)
+        assert header["codec"] == convert.VP9_CODEC
+        assert header["width"] == width and header["height"] == height
+        assert [f[0] for f in header["frames"]] == times
+        assert header["frames"][0][1] == 1
+        offsets = [f[2] for f in header["frames"]]
+        assert offsets == sorted(offsets) and offsets[0] == 0
+        payload = data[4 + struct.unpack_from("<I", data)[0]:]
+        for idx, (_, is_key, offset, size) in enumerate(header["frames"]):
+            chunk = payload[offset:offset + size]
+            assert convert.vp9_profile0(chunk)
+            if idx == 0 or is_key:
+                assert convert.keyframe(chunk)
 
 
 @needs_ffmpeg
@@ -607,3 +616,18 @@ def test_missing_or_duplicated_handlers_are_rejected():
 def test_shipping_packs_refuse_raw_media(kind, raw):
     with pytest.raises(ValueError, match='refusing to ship raw'):
         convert.validate_encoded_media(kind, 'fixture', raw)
+
+
+def test_shipping_video_pack_refuses_vp9_profile1():
+    # VP9 Profile 1 (RGB gbrp) has profile_low_bit=1 (0x20) in byte 0: Android
+    # hardware VP9 decoders reject it even if the container JSON claims vp09.00.
+    profile1_keyframe = bytes([0xA2, 0x49, 0x83, 0x42, 0x00, 0x00])
+    header = json.dumps({
+        "codec": convert.VP9_CODEC, "width": 16, "height": 16,
+        "frames": [[0, 1, 0, len(profile1_keyframe)]],
+    }, separators=(",", ":")).encode()
+    bad_container = struct.pack("<I", len(header)) + header + profile1_keyframe
+    assert not convert.vp9_profile0(profile1_keyframe)
+    assert not convert.keyframe(profile1_keyframe)
+    with pytest.raises(ValueError, match="refusing to ship raw"):
+        convert.validate_encoded_media("video", "rgb-profile1", bad_container)

@@ -153,6 +153,7 @@ drawline
 drawpicture
 drawrect
 drawstagepicture
+drawtext
 dropshadow
 duplicate
 duration
@@ -232,12 +233,15 @@ getflashproperty
 gethours
 getlast
 getlength
+getmargins
 getminutes
 getnthfilenameinfolder
 getone
 getosdirectory
 getpageheight
 getpagewidth
+getpaperheight
+getpaperwidth
 getpixel
 getplaylist
 getpos
@@ -320,6 +324,7 @@ longdate
 longtime
 loop
 machinetype
+mapstagetomember
 margin
 marker
 markerlist
@@ -472,6 +477,7 @@ setfiltermask
 setflashproperty
 setlandscapemode
 setmargins
+setmouse
 setpixel
 setplaylist
 setposition

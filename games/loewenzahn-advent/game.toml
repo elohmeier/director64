@@ -85,3 +85,117 @@ if getOne(pBS, pGetNum) = 0 then
   me.setOutSite()
 end if
 '''
+
+# FANGEN.DXR's timer milestones pick "@:SOUNDS_LF:LF_01_0" & random(8), but on
+# the retail disc files 4 and 5 are named LF_01_04Rute and LF_01_05Rute (never
+# LF_01_04/LF_01_05). Original Director silently ignored missing playFile
+# targets; skip 4 and 5 here so the runtime keeps missing-stream completeness
+# fatal without crashing Day 6 gameplay.
+[[convert.patch]]
+id = "fangen-missing-rute-voice-suffix"
+movie = "FANGEN.DXR"
+cast = "Interne"
+member = 33
+handler = "exitframe"
+source_sha256 = "03d40afcba4fdbba78aebb46d6a71a2978e0f0beb934c4d144876609cf97b695"
+body = '''
+if pOutFl then
+  exit
+end if
+if the timer > gMaxTime then
+  sound(4).stop()
+  pOutFl = 1
+  go("GAMEover")
+end if
+if the timer > (gTimeStart + 60) then
+  pLevelC = pLevelC + 1
+  sprite(sn).locH = sprite(sn).locH - pDiffH
+  case pLevelC of
+    10:
+      sound(4).stop()
+      sound playFile 4, "@:SOUNDS_LF:LF_01_08"
+    20:
+      sound(4).stop()
+      gLevel = 2
+      LC = gHigthScoreL.count
+      if LC > 0 then
+        pBest = getPropAt(gHigthScoreL, LC)
+        if gScoreL < (pBest / 3) then
+          r = random(8)
+          if (r <> 4) and (r <> 5) then
+            sound playFile 4, "@:SOUNDS_LF:LF_01_0" & r
+          end if
+        else
+          sound playFile 4, "@:SOUNDS_LF:LF_02_0" & random(3)
+        end if
+      else
+        if gScoreL < 40 then
+          r = random(8)
+          if (r <> 4) and (r <> 5) then
+            sound playFile 4, "@:SOUNDS_LF:LF_01_0" & r
+          end if
+        else
+          sound playFile 4, "@:SOUNDS_LF:LF_02_0" & random(3)
+        end if
+      end if
+    35:
+      sound(4).stop()
+      LC = gHigthScoreL.count
+      if LC > 0 then
+        pBest = getPropAt(gHigthScoreL, LC)
+        if gScoreL < (pBest / 2) then
+          r = random(8)
+          if (r <> 4) and (r <> 5) then
+            sound playFile 4, "@:SOUNDS_LF:LF_01_0" & r
+          end if
+        else
+          sound playFile 4, "@:SOUNDS_LF:LF_02_0" & random(3)
+        end if
+      else
+        if gScoreL < 90 then
+          r = random(8)
+          if (r <> 4) and (r <> 5) then
+            sound playFile 4, "@:SOUNDS_LF:LF_01_0" & r
+          end if
+        else
+          sound playFile 4, "@:SOUNDS_LF:LF_02_0" & random(3)
+        end if
+      end if
+    45:
+      sound(4).stop()
+      gLevel = 3
+      LC = gHigthScoreL.count
+      if LC > 0 then
+        pBest = getPropAt(gHigthScoreL, LC)
+        if gScoreL < (pBest / 1.5) then
+          r = random(8)
+          if (r <> 4) and (r <> 5) then
+            sound playFile 4, "@:SOUNDS_LF:LF_01_0" & r
+          end if
+        else
+          sound playFile 4, "@:SOUNDS_LF:LF_02_0" & random(3)
+        end if
+      else
+        if gScoreL < 130 then
+          r = random(8)
+          if (r <> 4) and (r <> 5) then
+            sound playFile 4, "@:SOUNDS_LF:LF_01_0" & r
+          end if
+        else
+          sound playFile 4, "@:SOUNDS_LF:LF_02_0" & random(3)
+        end if
+      end if
+    55:
+      sound(4).stop()
+      sound playFile 4, "@:SOUNDS_LF:LF_03_0" & random(3)
+  end case
+  if pMemW then
+    sprite(sn).member = member("Biss2")
+    pMemW = 0
+  else
+    sprite(sn).member = member("Biss")
+    pMemW = 1
+  end if
+  gTimeStart = the timer
+end if
+'''

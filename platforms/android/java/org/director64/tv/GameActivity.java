@@ -212,6 +212,8 @@ public final class GameActivity extends Activity implements InputManager.InputDe
       observation.put("state", snapshot == null ? JSONObject.NULL : new JSONObject(snapshot));
       String audio = started ? Native.validationAudio() : null;
       observation.put("audio", audio == null ? JSONObject.NULL : new JSONObject(audio));
+      String video = started ? Native.validationVideo() : null;
+      observation.put("video", video == null ? JSONObject.NULL : new JSONObject(video));
       observation.put("runtime_status", validationStatus);
       observation.put("runtime_error", validationError);
       observation.put("uptime_ms", android.os.SystemClock.uptimeMillis());
@@ -611,6 +613,12 @@ public final class GameActivity extends Activity implements InputManager.InputDe
 
   void gameStopped(int status, byte[] message) {
     String error = new String(message, StandardCharsets.UTF_8);
+    if (status == 2) {
+      android.util.Log.i("director64", "DIRECTOR64 GAME_STOPPED status=2");
+    } else {
+      android.util.Log.e("director64",
+          "DIRECTOR64 GAME_STOPPED status=" + status + " error=" + error);
+    }
     handler.post(
         () -> {
           validationStatus = status;

@@ -2534,6 +2534,55 @@ bool d10_call(dg_runtime_t *d, const char *name, unsigned argc,
       *out = lv_num(words);
       return true;
     }
+    // mapStageToMember(sprite, point): maps a stage point into the sprite's
+    // member pixel coordinates, or VOID when outside the sprite (Paintbox's
+    // canvas stroke drag loop).
+    if ((ln == LN_MAPSTAGETOMEMBER) && argc == 2 &&
+        (lv_type(a[0]) == LV_SPRITE || lv_type(a[0]) == LV_NUMBER) &&
+        lv_type(a[1]) == LV_LIST && lv_count(r, a[1]) >= 2) {
+      long ch_signed = lv_type(a[0]) == LV_SPRITE ? lv_id(a[0])
+                                                  : lv_integer(r, a[0]);
+      unsigned channel = ch_signed > 0 ? (unsigned)ch_signed : 0u;
+      if (!channel || channel >= dg_p_sprite_limit(&d->profile)) {
+        *out = (lv_t){0};
+        return true;
+      }
+      const dg_sprite_t *s = &d->sprites[channel];
+      const dg_member_t *m = dg_member(d, s->value.member);
+      const dg_pixel_image_t *im = m ? dg_member_image(d, m->id) : NULL;
+      unsigned mw = im ? im->width : (m ? (unsigned)m->width : 0u);
+      unsigned mh = im ? im->height : (m ? (unsigned)m->height : 0u);
+      if (!s->value.type || !mw || !mh) {
+        *out = (lv_t){0};
+        return true;
+      }
+      float q[8], u, v;
+      dg_sprite_quad(d, s, q);
+      float sx = (float)lv_number(r, lv_at(r, a[1], 1)) + 0.5f;
+      float sy = (float)lv_number(r, lv_at(r, a[1], 2)) + 0.5f;
+      if (!dg_quad_uv(q, sx, sy, &u, &v)) {
+        *out = (lv_t){0};
+        return true;
+      }
+      if (s->custom_quad) {
+        if (s->flip_h) u = 1.0f - u;
+        if (s->flip_v) v = 1.0f - v;
+      }
+      int mx = (int)floorf(u * (float)mw);
+      int my = (int)floorf(v * (float)mh);
+      if (mx < 0) mx = 0; else if ((unsigned)mx >= mw) mx = (int)mw - 1;
+      if (my < 0) my = 0; else if ((unsigned)my >= mh) my = (int)mh - 1;
+      *out = lv_point(r, mx, my);
+      return true;
+    }
+    // SetMouse(x, y): moves the stage pointer (used by Backgame's 1P computer
+    // turn).
+    if ((ln == LN_SETMOUSE) && argc == 2) {
+      d->mouse_x = (int)lv_integer(r, a[0]);
+      d->mouse_y = (int)lv_integer(r, a[1]);
+      d->mouse_hit_valid = false;
+      return true;
+    }
     // locToCharPos(member, point): the character at a point of the member's
     // own box, 1-based (0 where there is none).
     if ((ln == LN_LOCTOCHARPOS) && argc == 2 && lv_type(a[0]) == LV_MEMBER && lv_type(a[1]) == LV_LIST) {

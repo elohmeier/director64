@@ -6,6 +6,7 @@ typedef struct {int32_t left,top,right,bottom;} AImageCropRect;
 #define AIMAGE_FORMAT_YUV_420_888 35
 #define AMEDIAFORMAT_KEY_WIDTH "width"
 #define AMEDIAFORMAT_KEY_HEIGHT "height"
+#define AMEDIAFORMAT_KEY_MAX_INPUT_SIZE "max-input-size"
 media_status_t AImageReader_new(int32_t,int32_t,int32_t,int32_t,AImageReader **);
 media_status_t AImageReader_getWindow(AImageReader *,ANativeWindow **);
 void AImageReader_delete(AImageReader *);

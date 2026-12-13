@@ -1139,10 +1139,10 @@ void dg_update_stage(dg_runtime_t *d) {
   }
   d->stage_count = 0;
 }
-// Two questions about one member/script ID, both answered by walking the whole
-// handler table of the owning movie: does its cast script take mouseDown or
-// mouseUp, and does anything it declares take a mouse event at all.
-enum { MOUSE_CAST = 1u, MOUSE_SCRIPT = 2u };
+// Three questions about one member/script ID, answered by walking the whole
+// handler table of the owning movie: cast-script click handlers, any mouse
+// handler (including hover), and click-specific handlers (mouseDown/mouseUp).
+enum { MOUSE_CAST = 1u, MOUSE_SCRIPT = 2u, MOUSE_CLICK = 4u };
 static bool declares_mouse(dg_runtime_t *d, uint32_t id, unsigned query) {
   const dg_movie_t *m = dg_loaded(d, DG_ID_FILE(id));
   unsigned cast = DG_ID_CAST(id);
@@ -1156,9 +1156,14 @@ static bool declares_mouse(dg_runtime_t *d, uint32_t id, unsigned query) {
       if (eq(h->kind, "CastScript") &&
           (eq(h->name, "mousedown") || eq(h->name, "mouseup")))
         return true;
+    } else if (query == MOUSE_CLICK) {
+      if (eq(h->name, "mousedown") || eq(h->name, "mouseup") ||
+          eq(h->name, "mouseupoutside") || eq(h->name, "rightmousedown") ||
+          eq(h->name, "rightmouseup"))
+        return true;
     } else if (eq(h->name, "mousedown") || eq(h->name, "mouseup") ||
-               eq(h->name, "mouseenter") || eq(h->name, "mouseleave") ||
-               eq(h->name, "mousewithin"))
+               eq(h->name, "mouseupoutside") || eq(h->name, "mouseenter") ||
+               eq(h->name, "mouseleave") || eq(h->name, "mousewithin"))
       return true;
   }
   return false;
@@ -1181,7 +1186,8 @@ static bool memo_mouse(dg_runtime_t *d, uint32_t id, unsigned query) {
 static bool cast_mouse(dg_runtime_t *d, uint32_t id) {
   return memo_mouse(d, id, MOUSE_CAST);
 }
-static bool mouse_behavior(dg_runtime_t *d, unsigned channel) {
+static bool mouse_behavior_query(dg_runtime_t *d, unsigned channel,
+                                 unsigned query) {
   lv_runtime_t *r = d->values;
   lv_t list = r->roots[DG_BEHAVIOR_ROOT + channel];
   if (lv_type(list) != LV_LIST) return false;
@@ -1191,17 +1197,21 @@ static bool mouse_behavior(dg_runtime_t *d, unsigned channel) {
     // every time; only the per-script answer comes from the memo.
     for (unsigned depth = 0; lv_type(receiver) == LV_INSTANCE && depth < 64; depth++) {
       lv_t script = lv_get(r, NULL, "script", receiver);
-      if (memo_mouse(d, (uint32_t)lv_id(script), MOUSE_SCRIPT))
+      if (memo_mouse(d, (uint32_t)lv_id(script), query))
         return true;
       receiver = lv_get(r, NULL, "ancestor", receiver);
     }
   }
   return false;
 }
+static bool mouse_behavior(dg_runtime_t *d, unsigned channel) {
+  return mouse_behavior_query(d, channel, MOUSE_SCRIPT);
+}
 static unsigned hit_sprite(dg_runtime_t *d, int x, int y, bool active,
-                            bool cursor_only) {
+                           bool cursor_only, bool click_only) {
   const bool modern = dg_p_modern(&d->profile);
   const bool extended = dg_p_extended(&d->profile);
+  const bool d85 = dg_p_d85(&d->profile);
   const bool d10 = dg_p_d10(&d->profile);
   const uint16_t *order;
   unsigned count = dg_draw_order(d, &order);
@@ -1220,12 +1230,21 @@ static unsigned hit_sprite(dg_runtime_t *d, int x, int y, bool active,
     dg_bounds(d, i, &l, &t, &r, &b);
     if (x >= l && x < r && y >= t && y < b) {
       // A behavior that only animates a sprite is not a mouse receiver.
-      // In particular, the source's moving cursor must not steal the button's
-      // mouseLeave/mouseUp as its image changes in response to mouseEnter.
+      // Likewise, under D8.5 a hover-only overlay (e.g. KALENDER's M2SoundPlay
+      // with only mouseEnter/mouseLeave) receives hover but must not swallow
+      // mouseDown/mouseUp clicks aimed at the button channel beneath it.
       if (extended && active && !s->moveable &&
           !dg_button_kind(dg_member(d,s->value.member)) &&
-          !dg_text_editable(d, i) && !mouse_behavior(d, i) &&
-          !cast_mouse(d, s->value.member)) continue;
+          !dg_text_editable(d, i)) {
+        const dg_member_t *hm = dg_member(d, s->value.member);
+        const dg_text_extra_t *txe = (d85 && hm) ? dg_text_extra(d, hm->id) : NULL;
+        bool has_links = txe && txe->link_count > 0;
+        bool wants_event = click_only
+                               ? (has_links || mouse_behavior_query(d, i, MOUSE_CLICK) ||
+                                  cast_mouse(d, s->value.member))
+                               : (mouse_behavior(d, i) || cast_mouse(d, s->value.member));
+        if (!wants_event) continue;
+      }
       const dg_member_t *m = dg_member(d, s->value.member);
       int tx = x - l, ty = y - t, tw = r - l, th = b - t;
       if (modern) {
@@ -1274,7 +1293,7 @@ static unsigned hit_sprite(dg_runtime_t *d, int x, int y, bool active,
   return 0;
 }
 unsigned dg_hit(dg_runtime_t *d, int x, int y) {
-  return hit_sprite(d, x, y, false, false);
+  return hit_sprite(d, x, y, false, false, false);
 }
 unsigned dg_mouse_hit(dg_runtime_t *d, int x, int y) {
   if (dg_p_d7_or_d10(&d->profile)) {
@@ -1283,18 +1302,23 @@ unsigned dg_mouse_hit(dg_runtime_t *d, int x, int y) {
     if (d->mouse_hit_valid && d->mouse_hit_x == x && d->mouse_hit_y == y)
       return d->mouse_hit_result;
     d->mouse_hit_x = x; d->mouse_hit_y = y;
-    d->mouse_hit_result = hit_sprite(d, x, y, true, false);
+    d->mouse_hit_result = hit_sprite(d, x, y, true, false, false);
     d->mouse_hit_valid = true;
     return d->mouse_hit_result;
   }
   if (dg_p_modern(&d->profile) && !dg_p_extended(&d->profile))
-    return hit_sprite(d, x, y, false, false);
-  return hit_sprite(d, x, y, true, false);
+    return hit_sprite(d, x, y, false, false, false);
+  return hit_sprite(d, x, y, true, false, false);
+}
+static unsigned dg_click_hit(dg_runtime_t *d, int x, int y) {
+  if (dg_p_d85(&d->profile) && dg_p_extended(&d->profile))
+    return hit_sprite(d, x, y, true, false, true);
+  return dg_mouse_hit(d, x, y);
 }
 dg_cursor_t dg_cursor_at(dg_runtime_t *d, int x, int y) {
   // Score::renderCursor searches for a cursor-bearing channel independently
   // of click handlers, then uses the movie default (including hidden 200).
-  unsigned channel = hit_sprite(d, x, y, false, true);
+  unsigned channel = hit_sprite(d, x, y, false, true, false);
   return channel ? d->sprites[channel].cursor : d->cursor;
 }
 dg_cursor_t dg_cursor_current(dg_runtime_t *d) {
@@ -2808,7 +2832,7 @@ bool dg_tick(dg_runtime_t *d, int x, int y, bool down, unsigned budget) {
   if (d5 && !down && d->mouse_down)
     d->mouse_up_sprite = dg_mouse_hit(d, x, y);
   if (modern && !down && d->mouse_down)
-    button_release(d,d->click_on,d->click_on && dg_mouse_hit(d,x,y)==d->click_on);
+    button_release(d,d->click_on,d->click_on && dg_click_hit(d,x,y)==d->click_on);
   d->mouse_pressed |= pressed;
   d->mouse_released |= !down && d->mouse_down;
   d->mouse_down = down;
@@ -2818,7 +2842,7 @@ bool dg_tick(dg_runtime_t *d, int x, int y, bool down, unsigned budget) {
     d->last_input_tick = d->ticks;
   if (pressed) {
     if (d5 && d->score_wait==128) d->score_wait=0;
-    d->click_on = dg_mouse_hit(d, x, y);
+    d->click_on = dg_click_hit(d, x, y);
     if (modern)
       button_press(d,d->click_on);
     dg_sprite_t *s = &d->sprites[d->click_on];
@@ -3297,7 +3321,7 @@ bool dg_service(dg_runtime_t *d, unsigned budget) {
     }
     if (d->mouse_up_dispatch) {
       d->mouse_up_dispatch = false;
-      unsigned hit = dg_mouse_hit(d, d->mouse_x, d->mouse_y);
+      unsigned hit = dg_click_hit(d, d->mouse_x, d->mouse_y);
       if (d85) {
         // A release away from the sprite pressed is that sprite's
         // mouseUpOutside, and no other sprite's mouseUp (Löwenzahn 8's

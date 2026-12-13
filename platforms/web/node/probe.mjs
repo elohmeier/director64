@@ -17,6 +17,26 @@ import {probeMetrics} from "./metrics.mjs";
 const metrics = probeMetrics();
 const startup = metrics.start();
 
+// Optional deterministic calendar date (YYYY-MM-DD) for testing date-gated
+// movies such as Advent calendars across pre-season, mid-season, and post-season.
+const probeDate = process.env.DIRECTOR64_PROBE_DATE;
+if (probeDate) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(probeDate);
+  if (!match) throw new Error(`invalid DIRECTOR64_PROBE_DATE: ${probeDate} (expected YYYY-MM-DD)`);
+  const [, year, month, day] = match.map(Number);
+  const OrigDate = globalThis.Date;
+  const fixedDate = new OrigDate(year, month - 1, day, 12, 0, 0, 0);
+  if (fixedDate.getFullYear() !== year || fixedDate.getMonth() !== month - 1 || fixedDate.getDate() !== day)
+    throw new Error(`invalid calendar date in DIRECTOR64_PROBE_DATE: ${probeDate}`);
+  const fixedMs = fixedDate.getTime();
+  globalThis.Date = class ProbeDate extends OrigDate {
+    constructor(...args) {
+      super(...(args.length ? args : [fixedMs]));
+    }
+    static now() { return fixedMs; }
+  };
+}
+
 const [site, movie = "START", mode, ...options] = process.argv.slice(2);
 if (!site || mode !== "rpc" || options.some(option => option !== "--state-only")) {
   process.stderr.write("usage: probe.mjs SITE MOVIE rpc [--state-only]\n");

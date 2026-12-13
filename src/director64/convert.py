@@ -50,7 +50,8 @@ MAX_STREAM_PATH_VARIANTS = 256
 # against 0.957) at 61% of its size. One coded frame per input frame (no
 # hidden alternate references), as the players' decoders expect.
 VP9_CODEC = "vp09.00.10.08"
-VP9 = ["-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "600k", "-row-mt", "1", "-deadline", "good",
+VP9 = ["-c:v", "libvpx-vp9", "-profile:v", "0", "-pix_fmt", "yuv420p",
+       "-crf", "30", "-b:v", "600k", "-row-mt", "1", "-deadline", "good",
        "-cpu-used", "2", "-auto-alt-ref", "0", "-lag-in-frames", "0"]
 
 
@@ -641,8 +642,27 @@ def validate_encoded_media(kind: str, name: str, data: bytes) -> None:
     elif kind == "video":
         try:
             length = struct.unpack_from("<I", data)[0]
-            valid = json.loads(data[4:4 + length])["codec"] == VP9_CODEC
-        except (ValueError, KeyError, struct.error):
+            header = json.loads(data[4:4 + length])
+            payload = data[4 + length:]
+            frames = header["frames"]
+            valid = (header["codec"] == VP9_CODEC
+                     and isinstance(header.get("width"), int) and header["width"] > 0
+                     and isinstance(header.get("height"), int) and header["height"] > 0
+                     and isinstance(frames, list) and len(frames) > 0)
+            if valid:
+                for idx, entry in enumerate(frames):
+                    _, is_key, offset, size = entry
+                    if offset < 0 or size <= 0 or offset + size > len(payload):
+                        valid = False
+                        break
+                    chunk = payload[offset:offset + size]
+                    if not vp9_profile0(chunk):
+                        valid = False
+                        break
+                    if (idx == 0 or is_key) and not keyframe(chunk):
+                        valid = False
+                        break
+        except (ValueError, KeyError, TypeError, struct.error):
             valid = False
     else:
         raise ValueError(f"unknown media pack: {kind}")
@@ -697,10 +717,17 @@ def opus(wav: bytes) -> bytes:
                    "-f", "ogg", "pipe:1"], wav)
 
 
+def vp9_profile0(data: bytes) -> bool:
+    """A VP9 uncompressed frame header with marker 2 (bits 7..6 = 10) and
+    profile 0 (bits 5..4 = 00). Android hardware VP9 decoders reject Profile 1
+    (4:4:4 RGB / gbrp)."""
+    return len(data) >= 1 and (data[0] & 0xF0) == 0x80
+
+
 def keyframe(data: bytes) -> bool:
-    """A VP9 frame header: marker 2, profile 0, then show_existing_frame and
-    frame_type, which is 0 on a keyframe."""
-    return (data[0] & 0xC0) == 0x80 and not data[0] & 0x08 and not data[0] & 0x04
+    """A VP9 Profile 0 keyframe: marker 2, profile 0, show_existing_frame 0,
+    frame_type 0, followed by the VP9 frame sync code 0x49 0x83 0x42."""
+    return len(data) >= 4 and (data[0] & 0xFC) == 0x80 and data[1:4] == b"\x49\x83\x42"
 
 
 def ivf_frames(data: bytes) -> tuple[int, int, int, int, list[tuple[int, bytes]]]:
@@ -717,10 +744,13 @@ def ivf_frames(data: bytes) -> tuple[int, int, int, int, list[tuple[int, bytes]]
         size, pts = struct.unpack_from("<IQ", data, at)
         if not size or size > len(data) - at - 12 or pts <= last:
             raise ValueError("invalid IVF frame length or timestamp")
-        frames.append((round(pts * scale * 1e6 / rate), data[at + 12:at + 12 + size]))
+        frame = data[at + 12:at + 12 + size]
+        if not vp9_profile0(frame):
+            raise ValueError(f"IVF contains non-Profile-0 VP9 frame (0x{frame[0]:02x})")
+        frames.append((round(pts * scale * 1e6 / rate), frame))
         last, at = pts, at + 12 + size
     if not frames or not keyframe(frames[0][1]):
-        raise ValueError("IVF has no initial keyframe")
+        raise ValueError("IVF has no initial Profile 0 keyframe")
     return width, height, rate, scale, frames
 
 

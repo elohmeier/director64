@@ -8,6 +8,12 @@ static bool image_ready, bad_plane;
 static int flushes;
 static AMediaCodec codec;
 static AImage image;
+int __android_log_print(int prio, const char *tag, const char *fmt, ...) {
+  (void)prio;
+  (void)tag;
+  (void)fmt;
+  return 0;
+}
 ssize_t AMediaCodec_dequeueInputBuffer(AMediaCodec *c, int64_t t) {
   (void)c;
   (void)t;
@@ -171,6 +177,25 @@ int main(void) {
   p.fed = 0;
   pump(&p);
   assert(strstr(video_error(), "input"));
+  failure[0] = 0;
+  input_error = 0;
+  // Silent MediaCodec starvation (hardware codec dropping unsupported frames
+  // without returning a dequeue error) surfaces as a failure after enough fed
+  // frames and stalled pumps.
+  p.mime = "video/x-vnd.on2.vp9";
+  p.shown_at = -1;
+  p.fed = p.wanted = STARVE_FED_MIN;
+  p.fed_since_seek = STARVE_FED_MIN;
+  p.starved_pumps = 0;
+  for (unsigned i = 0; i < STARVE_PUMPS_MIN - 1; i++) {
+    pump(&p);
+    assert(!video_error()[0]);
+  }
+  pump(&p);
+  assert(strstr(video_error(), "no output"));
+  char report[128];
+  video_validation_report(report, sizeof(report));
+  assert(strstr(report, "\"decoded\":"));
   free(p.pixels);
   puts("Android video: delayed output, bounded catch-up, seek fences and "
        "errors pass");

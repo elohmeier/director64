@@ -24,4 +24,5 @@ bool video_yuv(unsigned sprite, wc_video_yuv_t *out);
 unsigned video_revision(void);
 void video_close_all(void);
 const char *video_error(void);
+void video_validation_report(char *out, size_t cap);
 #endif

@@ -205,3 +205,32 @@ def test_cli_rejects_unbounded_timeouts_before_accessing_device(timeout):
     with pytest.raises(SystemExit) as error:
         validation.main(GameSpec.load("findus-birthday"), ["--emulator", "--timeout=" + timeout])
     assert error.value.code == 2
+
+
+def test_video_decode_interval_catches_silent_starvation():
+    before = {"active": 1, "fed": 2, "decoded": 1}
+    after = {"active": 1, "fed": 30, "decoded": 20}
+    metrics = validation.video_interval(before, after, {"min_decoded_frames": 10})
+    assert metrics == {"fed": 28, "decoded": 19, "active": 1}
+    with pytest.raises(ValueError, match="min_decoded_frames"):
+        validation.video_interval(before, {"active": 1, "fed": 30, "decoded": 1},
+                                  {"min_decoded_frames": 1})
+    with pytest.raises(ValueError, match="missing"):
+        validation.video_interval(None, after, {"min_decoded_frames": 1})
+
+
+def test_drag_plan_dispatches_interpolated_touch_events(tmp_path):
+    plan = {"steps": [{"drag": {"from": [100, 100], "to": [300, 200], "steps": 4},
+                       "settle": 15}]}
+    validation.validate_plan(plan)
+    adb = FakeAdb()
+    session = validation.Session(GameSpec.load("findus-birthday"), adb, tmp_path)
+    session.surface = [0, 0, 800, 600]
+    session.observe = lambda: {"state": {"movie": "MINIGAME"}, "surface": [0, 0, 800, 600]}
+    session.idle = lambda ticks: {"state": {"movie": "MINIGAME"}, "surface": [0, 0, 800, 600]}
+    session.run(plan)
+    actions = [(call[1], call[3], call[4], call[5]) for call in adb.calls]
+    assert actions[0] == ("mouse", "MOVE", "100", "100")
+    assert actions[1] == ("touchscreen", "DOWN", "100", "100")
+    assert [a[1] for a in actions[2:-1]] == ["MOVE", "MOVE", "MOVE", "MOVE"]
+    assert actions[-1] == ("touchscreen", "UP", "300", "200")

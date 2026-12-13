@@ -7,6 +7,7 @@ from pathlib import Path
 
 from director64.validate.scan import (
     audit_conversion,
+    audit_program_streams,
     detect_film_oscillations,
     detect_pixel_flicker,
     detect_revisit_leaks,
@@ -329,3 +330,99 @@ def test_detect_revisit_leaks() -> None:
         },
     ]
     assert detect_revisit_leaks(clean) == []
+
+
+def test_audit_program_streams_expands_random_and_catches_missing(tmp_path: Path) -> None:
+    program = tmp_path / "program.json"
+    streams = tmp_path / "streams.json"
+    model = tmp_path / "model.json"
+    model.write_text(
+        json.dumps(
+            {
+                "movies": [
+                    {"name": "WINTERTO.DXR", "path": "DATA/WISSENSB/WINTERTO.DXR"},
+                    {"name": "FANGEN.DXR", "path": "DATA/TAG6/FANGEN.DXR"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    streams.write_text(
+        json.dumps(
+            {
+                "wissensb/sounds/ws_04_10": [0, 10],
+                "wissensb/sounds/ws_04_11": [10, 10],
+                "tag6/sounds_lf/lf_01_01": [20, 10],
+                "tag6/sounds_lf/lf_01_02": [30, 10],
+                "tag6/sounds_lf/lf_01_03": [40, 10],
+            }
+        ),
+        encoding="utf-8",
+    )
+    program.write_text(
+        json.dumps(
+            {
+                "handlers": [
+                    {
+                        "movie": "WINTERTO.DXR",
+                        "member": 34,
+                        "name": "exitframe",
+                        "body": [
+                            {
+                                "line": 197,
+                                "op": "call",
+                                "value": [
+                                    "call",
+                                    "sound_playfile",
+                                    [
+                                        ["number", 4],
+                                        [
+                                            "binary",
+                                            "&",
+                                            ["string", "@:sounds:WS_04_"],
+                                            ["call", "random", [["number", 10], ["number", 11]]],
+                                        ],
+                                    ],
+                                ],
+                            }
+                        ],
+                    },
+                    {
+                        "movie": "FANGEN.DXR",
+                        "member": 33,
+                        "name": "exitframe",
+                        "body": [
+                            {
+                                "line": 302,
+                                "op": "call",
+                                "value": [
+                                    "call",
+                                    "sound_playfile",
+                                    [
+                                        ["number", 4],
+                                        [
+                                            "binary",
+                                            "&",
+                                            ["string", "@:SOUNDS_LF:LF_01_0"],
+                                            ["call", "random", [["number", 5]]],
+                                        ],
+                                    ],
+                                ],
+                            }
+                        ],
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    findings = audit_program_streams(
+        program, streams, model, media_root="DATA", stream_paths=True
+    )
+    assert len(findings) == 1
+    assert findings[0].kind == "missing_stream"
+    assert findings[0].movie == "FANGEN.DXR"
+    assert findings[0].details["missing"] == [
+        "tag6/sounds_lf/lf_01_04",
+        "tag6/sounds_lf/lf_01_05",
+    ]

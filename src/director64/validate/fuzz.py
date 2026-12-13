@@ -404,8 +404,16 @@ def episode_commands(probe: Probe, rng: random.Random, actions: int, features: d
             x1, y1 = pick_point(state, rng, features)
             x2, y2 = (pick_point(state, rng, features) if rng.random() < 0.5
                       else random_point(rng, state, features))
-            probe.send(f"step {rng.randint(2, 30)} {x1} {y1} 1", ticks=30)
-            probe.send(f"step {rng.randint(2, 40)} {x2} {y2} 1", ticks=40)
+            probe.send(f"step {rng.randint(2, 12)} {x1} {y1} 0", ticks=12)
+            probe.send(f"step {rng.randint(2, 20)} {x1} {y1} 1", ticks=20)
+            # Multi-tick interpolated motion exercises drag-hover (mouseEnter /
+            # mouseLeave) and `repeat while the mouseDown` minigame loops.
+            steps = rng.randint(4, 10)
+            for idx in range(1, steps + 1):
+                xi = round(x1 + (x2 - x1) * idx / steps)
+                yi = round(y1 + (y2 - y1) * idx / steps)
+                dt = rng.randint(2, 6)
+                probe.send(f"step {dt} {xi} {yi} 1", ticks=dt)
             probe.send(f"step {rng.randint(10, 120)} {x2} {y2} 0", ticks=120)
         elif action == "idle":
             x, y = random_point(rng, state, features)
@@ -830,6 +838,10 @@ def main(game, argv: list[str]) -> int:
         "--probe", type=Path, help="probe executable (default the web build's, director64 web)"
     )
     parser.add_argument(
+        "--date",
+        help="virtual calendar date YYYY-MM-DD for calendar-gated games (DIRECTOR64_PROBE_DATE)",
+    )
+    parser.add_argument(
         "--prelude",
         type=Path,
         action="append",
@@ -841,6 +853,11 @@ def main(game, argv: list[str]) -> int:
             args.actions <= 0 or args.jobs <= 0 or
             (args.episodes is not None and args.episodes <= 0)):
         parser.error("duration/timeouts must be finite and all limits must be positive")
+    if args.date is not None:
+        try:
+            datetime.strptime(args.date, "%Y-%m-%d")
+        except ValueError:
+            parser.error("--date must be a valid YYYY-MM-DD calendar date")
     if args.require_model_coverage and not args.model:
         parser.error("--require-model-coverage needs --model")
 
@@ -851,6 +868,8 @@ def main(game, argv: list[str]) -> int:
         "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1",
         "ASAN_OPTIONS": "halt_on_error=1:detect_leaks=1",
     }
+    if args.date is not None:
+        env["DIRECTOR64_PROBE_DATE"] = args.date
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     output = args.output or game.work / "fuzz" / stamp
     output.mkdir(parents=True, exist_ok=True)

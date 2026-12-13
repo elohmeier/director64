@@ -615,6 +615,21 @@ static bool user_print_call(dg_runtime_t *d, const char *name, unsigned argc,
   }
   if (dg_eq_full(name, "setmargins") && argc == 2)
     return user_rect(d, a[1], user_print_margin);
+  if (dg_eq_full(name, "getmargins")) {
+    *out = lv_rect(r, user_print_margin[0], user_print_margin[1],
+                   user_print_margin[2], user_print_margin[3]);
+    return true;
+  }
+  if (dg_eq_full(name, "getpaperwidth")) {
+    *out = lv_num(user_print_width);
+    return true;
+  }
+  if (dg_eq_full(name, "getpaperheight")) {
+    *out = lv_num(user_print_height);
+    return true;
+  }
+  if (dg_eq_full(name, "drawtext") && argc >= 3)
+    return true;
   if (dg_eq_full(name, "newpage")) {
     for (unsigned i = 0; i < 595u * 842u; i++)
       user_print_pixels[i] = UINT32_MAX;

@@ -63,6 +63,27 @@ def audio_interval(before: dict, after: dict, rules: dict) -> dict:
     return delta
 
 
+def video_interval(before: dict | None, after: dict | None, rules: dict) -> dict:
+    """Judge actual Android MediaCodec video decode progress across a step."""
+    if not before or not after:
+        raise ValueError("Android video decoder telemetry is missing")
+    delta = {key: int(after.get(key, 0)) - int(before.get(key, 0)) for key in ("fed", "decoded")}
+    if any(value < 0 for value in delta.values()):
+        raise ValueError("Android video decoder telemetry moved backwards")
+    checks = {
+        "min_decoded_frames": delta["decoded"] >= rules.get("min_decoded_frames", 1),
+        "min_fed_frames": delta["fed"] >= rules.get("min_fed_frames", 0),
+    }
+    failed = [key for key, passing in checks.items() if not passing]
+    if failed:
+        raise ValueError(
+            "Android video decode check failed ("
+            + ", ".join(failed)
+            + f"; fed={delta['fed']}, decoded={delta['decoded']})"
+        )
+    return delta | {"active": int(after.get("active", 0))}
+
+
 def replay_plan(data: dict) -> dict:
     """Reuse a recorded probe input stream, preserving checkpoint destinations."""
     commands = data.get("commands")
@@ -85,13 +106,15 @@ def validate_plan(plan: dict) -> None:
     if not isinstance(plan.get("steps"), list) or not plan["steps"]:
         raise ValueError("Android validation needs a journey with steps; for legacy journeys "
                          "run the host journey and pass its replay.json via --replay")
-    allowed = {"label", "command", "idle", "click", "sprite", "settle", "when", "wait", "ticks",
-               "expect", "android_key", "lifecycle", "sequence", "expect_android", "audio"}
+    allowed = {"label", "command", "idle", "click", "drag", "sprite", "settle", "when", "wait",
+               "ticks", "expect", "android_key", "lifecycle", "sequence", "expect_android",
+               "audio", "video"}
     labels = {"boot", "complete"}
     for step in plan["steps"]:
         if not isinstance(step, dict) or set(step) - allowed:
             raise ValueError(f"unknown Android journey action: {step}")
-        actions = set(step) & {"command", "idle", "click", "sprite", "android_key", "lifecycle"}
+        actions = set(step) & {"command", "idle", "click", "drag", "sprite", "android_key",
+                               "lifecycle"}
         if len(actions) > 1:
             raise ValueError("a journey step may contain only one input action")
         if "label" in step and not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", step["label"]):
@@ -108,6 +131,18 @@ def validate_plan(plan: dict) -> None:
         if "click" in step and (not isinstance(step["click"], list) or len(step["click"]) != 2
                                 or any(type(v) is not int for v in step["click"])):
             raise ValueError("click must contain two integer stage coordinates")
+        if "drag" in step:
+            drag = step["drag"]
+            if not isinstance(drag, dict) or set(drag) - {"from", "to", "steps"}:
+                raise ValueError("drag needs from, to and optional steps")
+            for endpoint in ("from", "to"):
+                pt = drag.get(endpoint)
+                if (not isinstance(pt, list) or len(pt) != 2
+                        or any(type(v) is not int for v in pt)):
+                    raise ValueError(f"drag {endpoint} must contain two integer stage coordinates")
+            if "steps" in drag and (type(drag["steps"]) is not int
+                                    or not 1 <= drag["steps"] <= 60):
+                raise ValueError("drag steps must be 1..60")
         if "command" in step:
             command = step["command"]
             if not isinstance(command, str) or "\n" in command or "\r" in command:
@@ -146,6 +181,12 @@ def validate_plan(plan: dict) -> None:
             } or any(type(v) not in (int, float) or not math.isfinite(v) or v < 0
                      for v in audio.values()):
                 raise ValueError("invalid Android audio signal rules")
+        if "video" in step:
+            video = step["video"]
+            if not isinstance(video, dict) or set(video) - {
+                "min_decoded_frames", "min_fed_frames"
+            } or any(type(v) is not int or v < 0 for v in video.values()):
+                raise ValueError("invalid Android video decode rules")
 
 
 class Adb:
@@ -202,6 +243,7 @@ class Session:
         self.checkpoints: list[dict] = []
         self.observations: list[dict] = []
         self.audio_intervals: list[dict] = []
+        self.video_intervals: list[dict] = []
         self.commands = output / "commands.jsonl"
         self.commands.touch()
         self.pids: set[str] = set()
@@ -404,6 +446,7 @@ class Session:
         observation = self.observe()
         for index, action in enumerate(plan["steps"]):
             before_audio = observation.get("audio")
+            before_video = observation.get("video")
             if "when" in action:
                 try:
                     journeys.expect(observation["state"], action["when"])
@@ -418,6 +461,18 @@ class Session:
                 self.pointer(12, *point, False)
                 self.pointer(4, *point, True)
                 observation = self.pointer(action.get("settle", 120), *point, False)
+            elif "drag" in action:
+                drag = action["drag"]
+                x1, y1 = drag["from"]
+                x2, y2 = drag["to"]
+                steps = drag.get("steps", 8)
+                self.pointer(6, x1, y1, False)
+                self.pointer(4, x1, y1, True)
+                for idx in range(1, steps + 1):
+                    xi = round(x1 + (x2 - x1) * idx / steps)
+                    yi = round(y1 + (y2 - y1) * idx / steps)
+                    self.pointer(3, xi, yi, True)
+                observation = self.pointer(action.get("settle", 120), x2, y2, False)
             elif "command" in action:
                 observation = self.command(action["command"])
             elif "android_key" in action:
@@ -470,6 +525,10 @@ class Session:
                 after_audio = self.observe().get("audio")
                 metrics = audio_interval(before_audio, after_audio, action["audio"])
                 self.audio_intervals.append({"step": index, **metrics})
+            if "video" in action:
+                after_video = self.observe().get("video")
+                metrics = video_interval(before_video, after_video, action["video"])
+                self.video_intervals.append({"step": index, **metrics})
 
 
 def run(game: GameSpec, plan: dict, adb: Adb, output: Path, *, install: bool = True,
@@ -520,6 +579,7 @@ def run(game: GameSpec, plan: dict, adb: Adb, output: Path, *, install: bool = T
         if session:
             report["checkpoints"] = session.checkpoints
             report["audio_signal_intervals"] = session.audio_intervals
+            report["video_decode_intervals"] = session.video_intervals
             report["process_ids"] = sorted(session.pids)
             (output / "observations.json").write_text(
                 json.dumps(session.observations, indent=2) + "\n")
@@ -538,7 +598,11 @@ def run(game: GameSpec, plan: dict, adb: Adb, output: Path, *, install: bool = T
                 pacing = android_pacing.analyze(own_log)
                 report["pacing"] = pacing
                 android_pacing.assert_pacing(pacing, min_windows=min_pacing_windows)
-                if re.search(r"FATAL EXCEPTION|Fatal signal|ANR in " + re.escape(package), own_log):
+                if re.search(
+                    r"FATAL EXCEPTION|Fatal signal|DIRECTOR64 GAME_STOPPED status=1|ANR in "
+                    + re.escape(package),
+                    own_log,
+                ):
                     raise ValueError("Android log contains a crash or ANR; inspect logcat.txt")
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 report["status"] = "failed"
@@ -594,6 +658,8 @@ def main(game: GameSpec, argv: list[str]) -> int:
                         help="require motion in a final five-frame sequence")
     parser.add_argument("--expect-audio", action="store_true",
                         help="require a non-silent final AAudio callback interval")
+    parser.add_argument("--expect-video", action="store_true",
+                        help="require decoded MediaCodec video frames in the final observation")
     args = parser.parse_args(argv)
     if not math.isfinite(args.timeout) or args.timeout <= 0 or args.min_pacing_windows < 1:
         parser.error("timeout must be finite and positive; minimum pacing windows must be positive")
@@ -611,12 +677,14 @@ def main(game: GameSpec, argv: list[str]) -> int:
             parser.error("journey name must be a safe directory name")
         if not item.get("steps"):
             continue
-        if args.expect_animation or args.expect_audio:
+        if args.expect_animation or args.expect_audio or args.expect_video:
             observation = {"idle": 120, "label": "android-output"}
             if args.expect_animation:
                 observation["sequence"] = {"seconds": 2, "frames": 5, "motion": True}
             if args.expect_audio:
                 observation["audio"] = {"min_rms": 0.00001, "min_nonzero_samples": 100}
+            if args.expect_video:
+                observation["video"] = {"min_decoded_frames": 1}
             item["steps"].append(observation)
         if args.exercise_lifecycle:
             item["steps"].extend([

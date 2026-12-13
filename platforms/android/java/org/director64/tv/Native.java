@@ -57,4 +57,7 @@ final class Native {
 
   /** Signal counters from the AAudio callback; null in production. */
   static native String validationAudio();
+
+  /** Decoder counters from MediaCodec video playback; null in production. */
+  static native String validationVideo();
 }

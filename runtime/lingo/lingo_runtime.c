@@ -2330,13 +2330,39 @@ static bool builtin(lv_runtime_t *r, const char *name, unsigned argc,
     return true;
   }
   if (ln == LN_RANDOM) {
-    if (dg_p_d10(&r->profile)) {
-      if (argc < 1) {
+    bool two_arg_allowed = dg_p_d7_up(&r->profile) || dg_p_d10(&r->profile);
+    if (two_arg_allowed) {
+      if (argc < 1 || argc > 2) {
         lv_fail(r, "builtin argument count");
         return true;
       }
     } else {
       ARITY(1);
+    }
+    uint32_t x = r->random_state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    r->random_state = x;
+    if (argc == 2) {
+      // D7+/D8.5 games (Löwenzahn 4..8, Adventskalender, Optik, Findus Ghosts)
+      // call random(low, high) inclusive, including negative/zero bounds and
+      // occasional reversed pairs like random(25, 20).
+      double a = ARG(0), b = ARG(1);
+      if (!isfinite(a) || !isfinite(b) || a < -2147483647.0 ||
+          a > 2147483647.0 || b < -2147483647.0 || b > 2147483647.0) {
+        lv_fail(r, "invalid random bound");
+        return true;
+      }
+      int64_t lo = (int64_t)trunc(a), hi = (int64_t)trunc(b);
+      if (lo > hi) {
+        int64_t tmp = lo;
+        lo = hi;
+        hi = tmp;
+      }
+      uint64_t span = (uint64_t)(hi - lo) + 1u;
+      *result = lv_num((double)(lo + (int64_t)((uint64_t)x % span)));
+      return true;
     }
     double bound = ARG(0);
     if (!isfinite(bound)) {
@@ -2350,11 +2376,6 @@ static bool builtin(lv_runtime_t *r, const char *name, unsigned argc,
       if (bound <= 0 || bound > 65535)
         bound = 65535;
     }
-    uint32_t x = r->random_state;
-    x ^= x << 13;
-    x ^= x >> 17;
-    x ^= x << 5;
-    r->random_state = x;
     if (bound < 1 || bound > 2147483647) {
       lv_fail(r, "invalid random bound");
       return true;

@@ -27,6 +27,7 @@ import tempfile
 import zlib
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from ..project import GameSpec, repository
@@ -129,6 +130,204 @@ def audit_conversion(model_path: Path) -> list[GlitchFinding]:
                 summary=f"{count}x {label}",
                 details={"approx_kind": kind, "detail": detail, "count": count, "sample": sample},
             )
+        )
+    return findings
+
+
+def _eval_stream_expr(expr: object, *, limit: int = 64) -> list[str] | None:
+    """Statically expand a bounded sound_playfile path expression into candidate strings."""
+    if not isinstance(expr, list) or not expr:
+        return None
+    tag = expr[0]
+    if tag == "string" and len(expr) == 2 and isinstance(expr[1], str):
+        return [expr[1]]
+    if tag == "number" and len(expr) == 2 and isinstance(expr[1], (int, float)):
+        val = expr[1]
+        return [str(int(val)) if val == int(val) else str(val)]
+    if tag == "binary" and len(expr) == 4 and expr[1] == "&":
+        left = _eval_stream_expr(expr[2], limit=limit)
+        right = _eval_stream_expr(expr[3], limit=limit)
+        if not left or not right or len(left) * len(right) > limit:
+            return None
+        return [a + b for a in left for b in right]
+    if (
+        tag == "call"
+        and len(expr) == 3
+        and isinstance(expr[1], str)
+        and expr[1].lower() == "random"
+    ):
+        args = expr[2]
+        if not isinstance(args, list):
+            return None
+        nums: list[int] = []
+        for arg in args:
+            if (isinstance(arg, list) and len(arg) == 2 and arg[0] == "number"
+                    and isinstance(arg[1], (int, float))):
+                nums.append(int(arg[1]))
+            else:
+                return None
+        if len(nums) == 1 and 1 <= nums[0] <= limit:
+            return [str(i) for i in range(1, nums[0] + 1)]
+        if len(nums) == 2:
+            lo, hi = min(nums[0], nums[1]), max(nums[0], nums[1])
+            if hi - lo + 1 <= limit:
+                return [str(i) for i in range(lo, hi + 1)]
+    return None
+
+
+def _resolve_virtual_stream(
+    raw: str,
+    movie_dir: list[str],
+    *,
+    stream_paths: bool,
+) -> str | None:
+    """Resolve an authored sound playFile path to its lowercase stream-pack key."""
+    path = raw.strip()
+    if not path:
+        return None
+    if stream_paths:
+        if path.startswith("@"):
+            parts = list(movie_dir)
+            rest = path[1:]
+            if rest.startswith((":", "/", "\\")):
+                rest = rest[1:]
+            # Consecutive ':' walk up one parent directory each (Director `@::...`).
+            while rest.startswith(":"):
+                if not parts:
+                    return None
+                parts.pop()
+                rest = rest[1:]
+            tokens = [t for t in rest.replace("\\", "/").replace(":", "/").split("/") if t]
+            if not tokens:
+                return None
+            parts.extend(tokens)
+            virtual = "/".join(parts)
+        else:
+            tokens = [t for t in path.replace("\\", "/").replace(":", "/").split("/") if t]
+            if not tokens:
+                return None
+            virtual = "/".join(tokens)
+    else:
+        tokens = [t for t in path.replace("\\", "/").replace(":", "/").split("/") if t]
+        if not tokens:
+            return None
+        virtual = f"{tokens[-2]}/{tokens[-1]}" if len(tokens) >= 2 else f"/{tokens[-1]}"
+    dot = virtual.rfind(".")
+    slash = virtual.rfind("/")
+    if dot > slash:
+        virtual = virtual[:dot]
+    return virtual.lower()
+
+
+def audit_program_streams(
+    program_path: Path,
+    streams_path: Path,
+    model_path: Path | None = None,
+    *,
+    media_root: str = "",
+    stream_paths: bool = False,
+    plan_path: Path | None = None,
+) -> list[GlitchFinding]:
+    """Statically verify expandable sound_playfile targets against streams.json."""
+    if not program_path.is_file() or not streams_path.is_file():
+        return []
+    program = json.loads(program_path.read_text(encoding="utf-8"))
+    streams = {k.lower() for k in json.loads(streams_path.read_text(encoding="utf-8"))}
+    movie_dirs: dict[str, list[str]] = {}
+    root_parts = [p.lower() for p in media_root.replace("\\", "/").split("/") if p]
+
+    def _register_dir(name: str, rel: str) -> None:
+        if not name or not rel:
+            return
+        norm = rel.replace("\\", "/")
+        if "/extracted/" in norm:
+            norm = norm.split("/extracted/", 1)[1]
+        parts = [p for p in norm.split("/") if p][:-1]
+        if root_parts and [p.lower() for p in parts[: len(root_parts)]] == root_parts:
+            parts = parts[len(root_parts) :]
+        if parts or name not in movie_dirs:
+            movie_dirs[name] = parts
+
+    if model_path and model_path.is_file():
+        model = json.loads(model_path.read_text(encoding="utf-8"))
+        for mv in model.get("movies", ()):
+            _register_dir(
+                str(mv.get("name", "")).upper(),
+                str(mv.get("sourceName") or mv.get("path") or mv.get("file") or ""),
+            )
+    if plan_path is None:
+        candidate_plan = program_path.parent / "conversion" / "analysis" / "dumps" / "plan.json"
+        if candidate_plan.is_file():
+            plan_path = candidate_plan
+    if plan_path and plan_path.is_file():
+        plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        for entry in plan.get("dumps", ()):
+            inp = str(entry.get("input", ""))
+            if inp:
+                _register_dir(Path(inp.replace("\\", "/")).name.upper(), inp)
+
+    findings: list[GlitchFinding] = []
+    seen: set[tuple[str, str]] = set()
+
+    def walk(node: object, movie: str, handler_name: str, member: int) -> None:
+        if isinstance(node, list):
+            for item in node:
+                walk(item, movie, handler_name, member)
+            return
+        if not isinstance(node, dict):
+            return
+        val = node.get("value")
+        if (
+            node.get("op") == "call"
+            and isinstance(val, list)
+            and len(val) == 3
+            and val[0] == "call"
+            and isinstance(val[1], str)
+            and val[1].lower() == "sound_playfile"
+            and isinstance(val[2], list)
+            and len(val[2]) >= 2
+        ):
+            candidates = _eval_stream_expr(val[2][1])
+            if candidates:
+                mdir = movie_dirs.get(movie.upper(), [])
+                missing: list[str] = []
+                for raw in candidates:
+                    resolved = _resolve_virtual_stream(raw, mdir, stream_paths=stream_paths)
+                    if resolved and resolved not in streams:
+                        missing.append(resolved)
+                if missing:
+                    key = (movie, missing[0])
+                    if key not in seen:
+                        seen.add(key)
+                        findings.append(
+                            GlitchFinding(
+                                kind="missing_stream",
+                                severity="warning",
+                                movie=movie,
+                                frame=0,
+                                context=f"static:{movie}:{member}:{handler_name}",
+                                summary=(
+                                    f"sound playFile target(s) missing from streams.json "
+                                    f"at line {node.get('line', 0)}: {', '.join(missing[:6])}"
+                                ),
+                                details={
+                                    "member": member,
+                                    "handler": handler_name,
+                                    "line": node.get("line", 0),
+                                    "missing": missing[:16],
+                                },
+                            )
+                        )
+        for v in node.values():
+            if isinstance(v, (dict, list)):
+                walk(v, movie, handler_name, member)
+
+    for handler in program.get("handlers", ()):
+        walk(
+            handler.get("body"),
+            str(handler.get("movie", "")),
+            str(handler.get("name", "")),
+            int(handler.get("member", 0)),
         )
     return findings
 
@@ -583,6 +782,8 @@ class ProbeSession:
         capture_dir: Path,
         width: int,
         height: int,
+        *,
+        date: str | None = None,
     ) -> None:
         self.site_dir = site_dir
         self.entry_movie = entry_movie
@@ -592,6 +793,8 @@ class ProbeSession:
         self.capture_dir.mkdir(parents=True, exist_ok=True)
         env = dict(os.environ)
         env["DIRECTOR64_PROBE_CAPTURE"] = str(self.capture_dir)
+        if date:
+            env["DIRECTOR64_PROBE_DATE"] = date
         # Spool stderr to an unlinked temp file instead of an undrained PIPE so
         # verbose native traces can never fill the 64 KiB pipe buffer and deadlock.
         self._stderr = tempfile.TemporaryFile(  # noqa: SIM115
@@ -937,6 +1140,7 @@ def scan_game(
     window_ticks: int = 36,
     explore: bool = True,
     max_rooms: int = 12,
+    date: str | None = None,
 ) -> dict:
     """Run the Layer-1 automated glitch scan against a built game web site."""
     site_dir = game.dist / "web"
@@ -954,8 +1158,22 @@ def scan_game(
     anomaly_dir = out_dir / "anomalies"
 
     findings: list[GlitchFinding] = []
-    # 1. Conversion audit
-    findings.extend(audit_conversion(game.work / "model.json"))
+    # 1. Conversion & static stream audit
+    model_path = game.work / "model.json"
+    findings.extend(audit_conversion(model_path))
+    findings.extend(
+        audit_program_streams(
+            game.work / "program.json",
+            game.work / "converted" / "streams.json",
+            model_path,
+            media_root=str(game.data.get("port", {}).get("media_root", "")),
+            stream_paths=bool(game.data.get("player", {}).get("stream_paths", False)),
+        )
+    )
+    total_movies = 0
+    if model_path.is_file():
+        model_meta = json.loads(model_path.read_text(encoding="utf-8"))
+        total_movies = len(model_meta.get("movies", ()))
 
     # 2. Collect authored journeys & visual routes
     routes: list[tuple[str, list[dict]]] = []
@@ -983,7 +1201,7 @@ def scan_game(
 
         # Run every authored journey / visual route with single-tick observation windows.
         for rname, steps in routes:
-            session = ProbeSession(site_dir, entry_movie, cap_dir, stage_w, stage_h)
+            session = ProbeSession(site_dir, entry_movie, cap_dir, stage_w, stage_h, date=date)
             try:
                 for idx, step in enumerate(steps):
                     lbl = step.get("label") or f"step{idx}"
@@ -1111,7 +1329,7 @@ def scan_game(
                 if len(base_path) >= 3:
                     continue
                 # Discover hotspots in base_movie.
-                disc = ProbeSession(site_dir, entry_movie, cap_dir, stage_w, stage_h)
+                disc = ProbeSession(site_dir, entry_movie, cap_dir, stage_w, stage_h, date=date)
                 try:
                     if _boot_to_path(disc, base_prelude, base_path) != base_movie:
                         continue
@@ -1123,7 +1341,9 @@ def scan_game(
                     if explored >= max_rooms or attempts >= max_attempts:
                         break
                     attempts += 1
-                    session = ProbeSession(site_dir, entry_movie, cap_dir, stage_w, stage_h)
+                    session = ProbeSession(
+                        site_dir, entry_movie, cap_dir, stage_w, stage_h, date=date
+                    )
                     try:
                         if _boot_to_path(session, base_prelude, base_path) != base_movie:
                             continue
@@ -1219,9 +1439,13 @@ def scan_game(
             seen_keys.add(key)
             deduped.append(f)
 
+    visited_sorted = sorted(m for m in visited_movies if m)
     report = {
         "game": game.slug,
-        "visited_movies": sorted(m for m in visited_movies if m),
+        "date": date,
+        "visited_movies": visited_sorted,
+        "total_movies": total_movies,
+        "coverage_ratio": round(len(visited_sorted) / total_movies, 4) if total_movies else None,
         "finding_count": len(deduped),
         "error_count": sum(1 for f in deduped if f.severity == "error"),
         "warning_count": sum(1 for f in deduped if f.severity == "warning"),
@@ -1239,11 +1463,20 @@ def main(game: GameSpec, argv: list[str] | None = None) -> int:
     parser.add_argument("--no-explore", action="store_true")
     parser.add_argument("--max-rooms", type=int, default=10)
     parser.add_argument(
+        "--date",
+        help="virtual calendar date YYYY-MM-DD (DIRECTOR64_PROBE_DATE)",
+    )
+    parser.add_argument(
         "--strict",
         action="store_true",
         help="exit non-zero if any error finding is reported",
     )
     args = parser.parse_args(argv)
+    if args.date is not None:
+        try:
+            datetime.strptime(args.date, "%Y-%m-%d")
+        except ValueError:
+            parser.error("--date must be a valid YYYY-MM-DD calendar date")
 
     report = scan_game(
         game,
@@ -1251,9 +1484,15 @@ def main(game: GameSpec, argv: list[str] | None = None) -> int:
         window_ticks=args.window_ticks,
         explore=not args.no_explore,
         max_rooms=args.max_rooms,
+        date=args.date,
+    )
+    cov = (
+        f"{len(report['visited_movies'])}/{report['total_movies']}"
+        if report.get("total_movies")
+        else str(len(report["visited_movies"]))
     )
     print(
-        f"{game.slug}: visited {len(report['visited_movies'])} movie(s) "
+        f"{game.slug}: visited {cov} movie(s) "
         f"({', '.join(report['visited_movies'])}) — "
         f"{report['error_count']} error(s), {report['warning_count']} warning(s)"
     )

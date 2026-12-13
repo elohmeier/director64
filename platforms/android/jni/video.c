@@ -4,6 +4,7 @@
 #include <android/log.h>
 #include <media/NdkImageReader.h>
 #include <media/NdkMediaCodec.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,8 +15,18 @@
 
 #define LOG(...)                                                               \
   __android_log_print(ANDROID_LOG_INFO, "director64", __VA_ARGS__)
+#define LOGE(...)                                                              \
+  __android_log_print(ANDROID_LOG_ERROR, "director64", __VA_ARGS__)
 
-enum { PLAYERS = 8, IMAGES = 4, PUMP_BUFFERS = 8 };
+enum {
+  PLAYERS = 8,
+  IMAGES = 4,
+  PUMP_BUFFERS = 8,
+  // Detect silent MediaCodec starvation (e.g. hardware decoder rejecting
+  // unsupported profiles without returning a dequeue error).
+  STARVE_FED_MIN = 15,
+  STARVE_PUMPS_MIN = 180
+};
 
 typedef struct {
   int64_t microseconds;
@@ -25,6 +36,7 @@ typedef struct {
 
 typedef struct {
   unsigned width, height;
+  uint32_t max_frame_size;
   const uint8_t *data;
   video_chunk_t *frames;
   unsigned count;
@@ -32,6 +44,7 @@ typedef struct {
   AImageReader *reader;
   const char *mime;
   int fed, wanted; // the last chunk given to the decoder; the frame wanted
+  unsigned fed_since_seek, starved_pumps;
   int64_t shown_at,
       floor_at; // Presented timestamp and the current seek boundary.
   uint32_t *pixels;
@@ -43,6 +56,7 @@ typedef struct {
 typedef struct {
   unsigned sprite;
   player_t *player;
+  char asset[64];
   char sound[64];
   unsigned serial;
   bool open, playing;
@@ -52,6 +66,9 @@ static const pack_t *pack;
 static entry_t entries[PLAYERS];
 static unsigned revision;
 static char failure[256];
+static atomic_uint_fast64_t stat_fed;
+static atomic_uint_fast64_t stat_decoded;
+static atomic_uint stat_active;
 const char *video_error(void) { return failure; }
 
 // The importer's container: a u32 header length, a JSON header {codec,
@@ -90,6 +107,8 @@ static bool parse(player_t *p, const uint8_t *bytes, uint32_t length) {
     ok = c->size && c->offset <= data_length &&
          c->size <= data_length - c->offset && c->microseconds >= 0 &&
          (!i || c->microseconds > p->frames[i - 1].microseconds);
+    if (ok && c->size > p->max_frame_size)
+      p->max_frame_size = c->size;
   }
   json_free(&json);
   return ok;
@@ -114,6 +133,12 @@ static bool configure(player_t *p) {
   AMediaFormat_setString(format, AMEDIAFORMAT_KEY_MIME, p->mime);
   AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_WIDTH, width);
   AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_HEIGHT, height);
+  int32_t max_input = p->max_frame_size > 65536u
+                          ? (int32_t)(p->max_frame_size <= (uint32_t)INT32_MAX
+                                          ? p->max_frame_size
+                                          : (uint32_t)INT32_MAX)
+                          : 65536;
+  AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_MAX_INPUT_SIZE, max_input);
   bool ok =
       AMediaCodec_configure(p->codec, format, window, NULL, 0) == AMEDIA_OK &&
       AMediaCodec_start(p->codec) == AMEDIA_OK;
@@ -377,6 +402,8 @@ static void pump(player_t *p) {
       return;
     }
     p->fed++;
+    p->fed_since_seek++;
+    atomic_fetch_add_explicit(&stat_fed, 1, memory_order_relaxed);
   }
   ssize_t newest = -1;
   int64_t newest_at = p->shown_at;
@@ -416,8 +443,19 @@ static void pump(player_t *p) {
     return;
   AImage *image = NULL;
   media_status_t acquired = AImageReader_acquireLatestImage(p->reader, &image);
-  if (acquired == AMEDIA_IMGREADER_NO_BUFFER_AVAILABLE)
+  if (acquired == AMEDIA_IMGREADER_NO_BUFFER_AVAILABLE) {
+    if (p->fed_since_seek >= STARVE_FED_MIN && p->shown_at < 0) {
+      p->starved_pumps++;
+      if (p->starved_pumps >= STARVE_PUMPS_MIN) {
+        LOGE("video decoder stalled: %u frames fed, 0 decoded (%s)",
+             p->fed_since_seek, p->mime ? p->mime : "unknown");
+        snprintf(failure, sizeof(failure),
+                 "Video decoder produced no output after %u fed frames (%s)",
+                 p->fed_since_seek, p->mime ? p->mime : "unknown");
+      }
+    }
     return;
+  }
   if (acquired != AMEDIA_OK || !image) {
     snprintf(failure, sizeof(failure), "Video image reader failed (%d)",
              acquired);
@@ -435,7 +473,9 @@ static void pump(player_t *p) {
         at > p->shown_at) {
       if (convert(p, image)) {
         p->shown_at = at;
+        p->starved_pumps = 0;
         p->frame_rev = ++revision;
+        atomic_fetch_add_explicit(&stat_decoded, 1, memory_order_relaxed);
       } else
         snprintf(failure, sizeof(failure),
                  "Invalid video image planes or allocation failure");
@@ -475,6 +515,8 @@ static void seek(player_t *p, double time600, bool discontinuity) {
         return;
       }
       p->fed = key - 1;
+      p->fed_since_seek = 0;
+      p->starved_pumps = 0;
       p->floor_at = p->frames[target].microseconds;
       p->shown_at = -1;
       free(p->pixels);
@@ -494,17 +536,29 @@ static entry_t *find(unsigned sprite) {
   return NULL;
 }
 
+static void refresh_active_count(void) {
+  unsigned count = 0;
+  for (unsigned i = 0; i < PLAYERS; i++)
+    if (entries[i].open && entries[i].player)
+      count++;
+  atomic_store_explicit(&stat_active, count, memory_order_relaxed);
+}
+
 static void close_entry(entry_t *e) {
   destroy(e->player);
   if (e->sound[0])
     audio_stop_video(e->sprite);
   memset(e, 0, sizeof(*e));
   revision++;
+  refresh_active_count();
 }
 
 void video_init(const pack_t *videos) {
   pack = videos;
   failure[0] = 0;
+  atomic_store_explicit(&stat_fed, 0, memory_order_relaxed);
+  atomic_store_explicit(&stat_decoded, 0, memory_order_relaxed);
+  atomic_store_explicit(&stat_active, 0, memory_order_relaxed);
 }
 
 void video_update(unsigned sprite, const char *asset, const char *sound,
@@ -514,6 +568,11 @@ void video_update(unsigned sprite, const char *asset, const char *sound,
     if (e)
       close_entry(e);
     return;
+  }
+  const char *next_sound = sound ? sound : "";
+  if (e && (strcmp(e->asset, asset) != 0 || strcmp(e->sound, next_sound) != 0)) {
+    close_entry(e);
+    e = NULL;
   }
   if (!e) {
     for (unsigned i = 0; i < PLAYERS && !e; i++)
@@ -528,19 +587,21 @@ void video_update(unsigned sprite, const char *asset, const char *sound,
     e->open = true;
     e->sprite = sprite;
     e->serial = UINT32_MAX;
-    snprintf(e->sound, sizeof(e->sound), "%s", sound ? sound : "");
+    snprintf(e->asset, sizeof(e->asset), "%s", asset);
+    snprintf(e->sound, sizeof(e->sound), "%s", next_sound);
     const pack_entry_t *entry = *asset ? pack_find(pack, asset) : NULL;
     if (entry) {
       e->player = create(pack_data(pack, entry), entry->length);
       if (!e->player) {
-        LOG("video %s could not be played", asset);
+        LOGE("video %s could not be played", asset);
         snprintf(failure, sizeof(failure), "Video %s could not be decoded",
                  asset);
       }
     } else if (*asset) {
-      LOG("missing video %s", asset);
+      LOGE("missing video %s", asset);
       snprintf(failure, sizeof(failure), "Missing video asset %s", asset);
     }
+    refresh_active_count();
   }
   if (e->player)
     seek(e->player, time600, e->serial != serial);
@@ -635,4 +696,13 @@ void video_close_all(void) {
   for (unsigned i = 0; i < PLAYERS; i++)
     if (entries[i].open)
       close_entry(&entries[i]);
+}
+
+void video_validation_report(char *out, size_t cap) {
+  unsigned active = atomic_load_explicit(&stat_active, memory_order_relaxed);
+  uint64_t fed = atomic_load_explicit(&stat_fed, memory_order_relaxed);
+  uint64_t decoded = atomic_load_explicit(&stat_decoded, memory_order_relaxed);
+  snprintf(out, cap,
+           "{\"active\":%u,\"fed\":%llu,\"decoded\":%llu}",
+           active, (unsigned long long)fed, (unsigned long long)decoded);
 }

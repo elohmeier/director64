@@ -236,6 +236,30 @@ static void random_and_keyed_spacing(void) {
     lv_call(&runtime, &runtime.frames[0], "random", 1, &arg);
     assert(runtime.failed && strstr(runtime.error, "invalid random bound"));
   }
+  // Two-argument random(low, high) inclusive: used across D7+/D8.5 games for
+  // audio suffix ranges (WINTERTO random(10, 14)), signed jitter (-3..3),
+  // zero-based ranges (0..5), and reversed pairs (25..20).
+  const int ranges[][2] = {{10, 14}, {-3, 3}, {0, 5}, {25, 20}, {7, 7}};
+  for (unsigned i = 0; i < sizeof(ranges) / sizeof(ranges[0]); i++) {
+    reset();
+    int lo = ranges[i][0] < ranges[i][1] ? ranges[i][0] : ranges[i][1];
+    int hi = ranges[i][0] < ranges[i][1] ? ranges[i][1] : ranges[i][0];
+    bool seen_lo = false, seen_hi = false;
+    lv_t pair[2] = {lv_num(ranges[i][0]), lv_num(ranges[i][1])};
+    for (unsigned j = 0; j < 200; j++) {
+      lv_t value = call("random", 2, pair);
+      assert(!runtime.failed);
+      double v = lv_numeric(value);
+      assert(v >= lo && v <= hi);
+      if ((int)v == lo) seen_lo = true;
+      if ((int)v == hi) seen_hi = true;
+    }
+    assert(seen_lo && seen_hi);
+  }
+  reset();
+  lv_t bad_pair[2] = {lv_num(1), lv_num(NAN)};
+  lv_call(&runtime, &runtime.frames[0], "random", 2, bad_pair);
+  assert(runtime.failed && strstr(runtime.error, "invalid random bound"));
   reset();
   lv_t spacing = lv_list(&runtime, 2,
       (lv_t[]){lv_text(&runtime, "br_50_0", true), lv_num(-19)}, true);

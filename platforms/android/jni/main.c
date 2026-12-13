@@ -1488,3 +1488,15 @@ JNIEXPORT jstring NATIVE(validationAudio)(JNIEnv *env, jclass cls) {
   return NULL;
 #endif
 }
+
+JNIEXPORT jstring NATIVE(validationVideo)(JNIEnv *env, jclass cls) {
+  (void)cls;
+#ifdef DIRECTOR64_ANDROID_VALIDATION
+  char snapshot[256];
+  video_validation_report(snapshot, sizeof(snapshot));
+  return (*env)->NewStringUTF(env, snapshot);
+#else
+  (void)env;
+  return NULL;
+#endif
+}
