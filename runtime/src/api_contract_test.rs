@@ -825,3 +825,113 @@ fn wave2_runtime_fixes_and_xtras() {
         dg_images_dispose(&mut *d);
     }
 }
+
+#[test]
+fn fileio_call_beats_same_named_parent_script_handler() {
+    use crate::c_abi::{
+        LV_CONTINUE, LV_FILE, LV_RETURN, lv_flow_t, lv_frame_t, lv_handler_t, lv_instance,
+        lv_invoke_expr, lv_run, lv_start_method,
+    };
+
+    static mut PARENT_RECURSED: bool = false;
+    static mut FILE_VAL: lv_t = 0;
+
+    unsafe extern "C" fn parent_readfile(r: *mut lv_runtime_t, f: *mut lv_frame_t) -> lv_flow_t {
+        unsafe {
+            if (*f).pc == 0 {
+                // First entry from caller: invoke `readfile(myFile)` where arg0 is LV_FILE.
+                (*f).pc = 1;
+                if *(*f).locals.add(1) == FILE_VAL {
+                    // Bug: we recursed into parent_readfile instead of dispatching to FileIO!
+                    PARENT_RECURSED = true;
+                    return LV_RETURN;
+                }
+                let args = [FILE_VAL];
+                let flow = lv_invoke_expr(r, f, c"readfile".as_ptr(), 1, args.as_ptr());
+                assert_eq!(flow, LV_CONTINUE);
+                return LV_RETURN;
+            }
+            LV_RETURN
+        }
+    }
+
+    unsafe {
+        let mut cast: dg_cast_t = core::mem::zeroed();
+        cast.name = c"Internal".as_ptr();
+        cast.file = 1;
+        cast.cast = 1;
+        let casts = [cast];
+
+        let mut h: lv_handler_t = core::mem::zeroed();
+        h.name = c"readfile".as_ptr();
+        h.member = 1;
+        h.cast = c"Internal".as_ptr();
+        h.kind = c"ParentScript".as_ptr();
+        h.arguments = 2;
+        h.locals = 2;
+        h.step = Some(parent_readfile);
+        let handlers = [h];
+
+        let mut code: lv_movie_t = core::mem::zeroed();
+        code.name = c"FILEIO_SHADOW.DXR".as_ptr();
+        code.count = 1;
+        code.handlers = handlers.as_ptr();
+
+        let mut m1: dg_member_t = core::mem::zeroed();
+        m1.id = (1 << 21) | (1 << 16) | 1;
+        m1.number = 1;
+        m1.cast = 1;
+        m1.type_ = 11; // script
+        m1.name = c"FileHelper".as_ptr();
+        m1.text = c"".as_ptr();
+        m1.asset = c"".as_ptr();
+        let members = [m1];
+        let frames = [dg_frame_t { first: 0, count: 0 }];
+
+        let mut movie: dg_movie_t = core::mem::zeroed();
+        movie.code = &code;
+        movie.id = 1;
+        movie.tempo = 15;
+        movie.cast_count = 1;
+        movie.casts = casts.as_ptr();
+        movie.member_count = 1;
+        movie.members = members.as_ptr();
+        movie.frame_count = 1;
+        movie.frames = frames.as_ptr();
+
+        let mut d = Box::<dg_runtime_t>::new(core::mem::zeroed());
+        let mut r = Box::<lv_runtime_t>::new(core::mem::zeroed());
+        let plat: dg_platform_t = core::mem::zeroed();
+        let mut prof: dg_profile_t = core::mem::zeroed();
+        prof.version = 850;
+        prof.extended_d6 = true;
+        prof.d85 = true;
+        dg_init_profile(
+            &mut *d,
+            &mut *r,
+            prof,
+            plat,
+            core::ptr::null_mut(),
+            core::ptr::null(),
+            0,
+            7,
+        );
+        assert!(dg_enter(&mut *d, &movie, 1, core::ptr::null(), 0));
+
+        // Allocate a FileIO handle (LV_FILE) and invoke parent_readfile on an instance.
+        d.files[0].used = true;
+        FILE_VAL = lv_make(LV_FILE, 0);
+        PARENT_RECURSED = false;
+
+        let script_val = lv_make(LV_SCRIPT, m1.id as i32);
+        let inst = lv_instance(&mut *r, script_val);
+        let arg = lv_text(&mut *r, c"save.txt".as_ptr(), false);
+        assert!(lv_start_method(&mut *r, inst, c"readfile".as_ptr(), 1, &arg));
+        while r.depth > 0 && !r.failed {
+            lv_run(&mut *r, 100);
+        }
+        assert!(!r.failed, "unexpected failure: {}", CStr::from_ptr(r.error.as_ptr()).to_string_lossy());
+        assert!(!PARENT_RECURSED, "readFile(LV_FILE) must dispatch to FileIO, not recurse into ParentScript::readfile");
+        dg_images_dispose(&mut *d);
+    }
+}

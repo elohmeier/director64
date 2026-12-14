@@ -5403,7 +5403,7 @@ unsafe fn invoke(
         (*r).result = result;
         return if yld { LV_YIELD } else { LV_CONTINUE };
     }
-    if argc != 0 && lv_type(*args) == LV_XTRA {
+    if argc != 0 && matches!(lv_type(*args), LV_XTRA | LV_FILE) {
         let mut result: lv_t = 0;
         let mut yld = false;
         if builtin(r, name, argc, args, &mut result, &mut yld) {
@@ -6517,7 +6517,12 @@ unsafe fn op_invoke_local(
         return LV_CONTINUE;
     }
     let handler = (*(*f).movie).handlers.add(entry as usize);
-    if argc != 0 && matches!(lv_type(*args), LV_INSTANCE | LV_SCRIPT | LV_XTRA) {
+    if argc != 0
+        && matches!(
+            lv_type(*args),
+            LV_INSTANCE | LV_SCRIPT | LV_XTRA | LV_FILE
+        )
+    {
         return invoke(r, f, (*handler).name, argc, args, expression, false);
     }
     if push(r, (*f).movie, handler, argc, args) {
