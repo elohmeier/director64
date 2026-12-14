@@ -1178,3 +1178,69 @@ def test_audit_dataflow_verify_runs_rust_verifier(tmp_path: Path) -> None:
     assert [(h.kind, h.details["line"], h.details["via_dataflow"]) for h in hits] == [
         ("unknown_typed_setter", 12, True)
     ]
+
+
+def test_detect_blank_stage_and_expanded_native_traces() -> None:
+    from director64.validate.scan import detect_blank_stage
+
+    w, h = 16, 16
+    solid = bytes([0, 0, 0, 255] * (w * h))
+    samples = [{"movie": "M.DXR", "frame": 5, "sprites": []} for _ in range(12)]
+    hits = detect_blank_stage([solid] * 12, samples, w, h, "room:active")
+    assert len(hits) == 1 and hits[0].kind == "blank_stage" and hits[0].severity == "error"
+
+    # A visible sprite or non-uniform frame suppresses blank_stage.
+    samples_with_sprite = [
+        {"movie": "M.DXR", "frame": 5, "sprites": [{"channel": 1, "visible": True}]}
+        for _ in range(12)
+    ]
+    assert detect_blank_stage([solid] * 12, samples_with_sprite, w, h, "room:active") == []
+
+    stderr = "\n".join(
+        [
+            "NATIVE_TRACE MOVIE_MISSING GONE.DXR",
+            "NATIVE_TRACE MISSING_SOUND intro.wav",
+            "NATIVE_TRACE VOID_PROPERTY_READ bogusProp",
+            "NATIVE_TRACE DATA_FILE_MISSING prefs.ini",
+        ]
+    )
+    traces = detect_native_traces(stderr, "journey:boot", movie="START.DXR", frame=1)
+    by_tok = {f.details["token"]: f.severity for f in traces}
+    assert by_tok == {
+        "MOVIE_MISSING": "error",
+        "MISSING_SOUND": "error",
+        "VOID_PROPERTY_READ": "warning",
+        "DATA_FILE_MISSING": "warning",
+    }
+
+
+def test_audit_profile_gating_allows_d5_quicktimepresent(tmp_path: Path) -> None:
+    model = tmp_path / "model.json"
+    program = tmp_path / "program.json"
+    model.write_text(
+        json.dumps({"movies": [{"name": "INTRO.DXR", "directorVersion": 500}]}),
+        encoding="utf-8",
+    )
+    program.write_text(
+        json.dumps(
+            {
+                "handlers": [
+                    {
+                        "movie": "INTRO.DXR",
+                        "member": 1,
+                        "name": "startMovie",
+                        "body": [
+                            {
+                                "line": 2,
+                                "op": "set",
+                                "target": ["variable", "ok"],
+                                "value": ["the", "quicktimepresent"],
+                            }
+                        ],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert audit_profile_gating(program, model) == []

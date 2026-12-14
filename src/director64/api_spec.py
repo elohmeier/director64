@@ -86,6 +86,7 @@ RECEIVER_KINDS: tuple[str, ...] = (
     "xtra_amplitude",
     "xtra_directimage",
     "xtra_fileio",
+    "xtra_filextra4",
     "xtra_glu32",
     "xtra_mui",
     "xtra_paintx",

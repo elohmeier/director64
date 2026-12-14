@@ -225,7 +225,7 @@ pub fn has_receiver_setters(recv: &str) -> bool {
 }
 
 pub fn has_receiver_methods(recv: &str) -> bool {
-    matches!(recv, "castlib" | "color" | "image" | "list" | "member" | "point" | "proplist" | "rect" | "sound" | "timeout" | "window" | "xtra_amplitude" | "xtra_directimage" | "xtra_fileio" | "xtra_glu32" | "xtra_mui" | "xtra_paintx" | "xtra_printomatic" | "xtra_sharpexport" | "xtra_xmlparser")
+    matches!(recv, "castlib" | "color" | "image" | "list" | "member" | "point" | "proplist" | "rect" | "sound" | "timeout" | "window" | "xtra_amplitude" | "xtra_directimage" | "xtra_fileio" | "xtra_filextra4" | "xtra_glu32" | "xtra_mui" | "xtra_paintx" | "xtra_printomatic" | "xtra_sharpexport" | "xtra_xmlparser")
 }
 
 pub fn receiver_get_gate(recv: &str, prop: &str) -> Option<Gate> {
@@ -749,6 +749,24 @@ pub fn receiver_method_spec(recv: &str, meth: &str) -> Option<(&'static [usize],
         ("xtra_fileio", "setposition") => Some((&[1], Gate::Any)),
         ("xtra_fileio", "status") => Some((&[0], Gate::Any)),
         ("xtra_fileio", "writestring") => Some((&[1], Gate::Any)),
+        ("xtra_filextra4", "fx_deletefile") => Some((&[1], Gate::D10)),
+        ("xtra_filextra4", "fx_errornumber") => Some((&[0], Gate::D10)),
+        ("xtra_filextra4", "fx_errorstring") => Some((&[0], Gate::D10)),
+        ("xtra_filextra4", "fx_filedelete") => Some((&[1], Gate::D10)),
+        ("xtra_filextra4", "fx_fileexists") => Some((&[1], Gate::D10)),
+        ("xtra_filextra4", "fx_filegetwritestate") => Some((&[1], Gate::D10)),
+        ("xtra_filextra4", "fx_fileopendialog") => Some((&[1, 2, 3, 4, 5], Gate::D10)),
+        ("xtra_filextra4", "fx_filesaveasdialog") => Some((&[2, 3, 4], Gate::D10)),
+        ("xtra_filextra4", "fx_filesetwritestate") => Some((&[2], Gate::D10)),
+        ("xtra_filextra4", "fx_foldercreate") => Some((&[1], Gate::D10)),
+        ("xtra_filextra4", "fx_folderexists") => Some((&[1], Gate::D10)),
+        ("xtra_filextra4", "fx_foldergetspecialpath") => Some((&[1], Gate::D10)),
+        ("xtra_filextra4", "fx_renamefile") => Some((&[2], Gate::D10)),
+        ("xtra_filextra4", "fx_volumegetfreebytes") => Some((&[1], Gate::D10)),
+        ("xtra_filextra4", "fx_volumeiscdrom") => Some((&[1], Gate::D10)),
+        ("xtra_filextra4", "fx_volumeisremovable") => Some((&[1], Gate::D10)),
+        ("xtra_filextra4", "fx_volumestolist") => Some((&[0], Gate::D10)),
+        ("xtra_filextra4", "new") => Some((&[0], Gate::D10)),
         ("xtra_glu32", "glucall") => Some((&[0], Gate::Any)),
         ("xtra_glu32", "glugeterrorstring") => Some((&[1], Gate::Any)),
         ("xtra_glu32", "glugetlasterror") => Some((&[0], Gate::Any)),

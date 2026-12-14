@@ -236,9 +236,9 @@ pub unsafe extern "C" fn dg_native_xtra_count(p: *const dg_profile_t) -> c_uint 
     unsafe {
         let pr = &*p;
         if dg_p_d85(pr) {
-            11
+            12
         } else if dg_p_d10(pr) {
-            8
+            9
         } else {
             2
         }
@@ -259,6 +259,7 @@ pub unsafe extern "C" fn dg_native_xtra_index(p: *const dg_profile_t, number: c_
                 6 => 9,
                 7 => 10,
                 8 => 11,
+                9 => 12,
                 _ => 0,
             };
         }
@@ -272,7 +273,7 @@ pub unsafe extern "C" fn dg_native_xtra_index(p: *const dg_profile_t, number: c_
 
 #[unsafe(no_mangle)]
 pub extern "C" fn dg_native_xtra_name(id: c_uint) -> *const c_char {
-    static NAMES: [&CStr; 12] = [
+    static NAMES: [&CStr; 13] = [
         c"",
         c"FileIO",
         c"Glu32",
@@ -285,6 +286,7 @@ pub extern "C" fn dg_native_xtra_name(id: c_uint) -> *const c_char {
         c"DirectImage",
         c"PaintX",
         c"KeyPoll",
+        c"FileXtra4",
     ];
     NAMES.get(id as usize).copied().unwrap_or(c"").as_ptr()
 }

@@ -1013,7 +1013,6 @@ def audit_profile_gating(
     d10 = version >= 850 or full_engine
     d85 = version == 850
     d8 = version == 800
-    d5 = version == 500
     program = json.loads(program_path.read_text(encoding="utf-8"))
     handlers = program.get("handlers", ())
     defined = {str(h.get("name", "")).lower() for h in handlers}
@@ -1047,28 +1046,20 @@ def audit_profile_gating(
             )
         )
 
+    spec = _api_spec.load()
+
     def walk(node: object, movie: str, handler_name: str, member: int, cur_line: int) -> None:
         if isinstance(node, dict):
             ln = int(node.get("line", cur_line)) if isinstance(node.get("line"), int) else cur_line
-            if node.get("op") == "set" and not d10:
+            if node.get("op") == "set":
                 tgt = node.get("target")
                 if isinstance(tgt, list) and len(tgt) == 2 and tgt[0] == "the" and isinstance(
                     tgt[1], str
                 ):
                     prop = tgt[1].lower()
-                    if prop in D10_ONLY_THE_SET and not (d5 and prop == "actorlist"):
-                        record(
-                            movie,
-                            member,
-                            handler_name,
-                            ln,
-                            f"set:the:{prop}",
-                            f"`set the {prop}` requires D10/full_engine (profile ver={version})",
-                        )
-                    if (
-                        prop in ("mousedownscript", "keydownscript", "keyupscript")
-                        and not extended
-                        and not (d5 and prop == "mousedownscript")
+                    gate = spec.the_set.get(prop)
+                    if gate and not _api_spec.gate_allows(
+                        gate, version=version, extended=extended, full_engine=full_engine
                     ):
                         record(
                             movie,
@@ -1076,8 +1067,17 @@ def audit_profile_gating(
                             handler_name,
                             ln,
                             f"set:the:{prop}",
-                            f"`set the {prop}` requires extended_d6 (profile ver={version})",
+                            f"`set the {prop}` requires {gate} (profile ver={version})",
                         )
+                # Walk only value (avoid treating `set the <prop>` target as a `the.get` read).
+                val = node.get("value")
+                if isinstance(val, (dict, list)):
+                    walk(val, movie, handler_name, member, ln)
+                if isinstance(tgt, (dict, list)) and not (
+                    isinstance(tgt, list) and len(tgt) == 2 and tgt[0] == "the"
+                ):
+                    walk(tgt, movie, handler_name, member, ln)
+                return
             for v in node.values():
                 if isinstance(v, (dict, list)):
                     walk(v, movie, handler_name, member, ln)
@@ -1086,17 +1086,9 @@ def audit_profile_gating(
             tag = node[0]
             if tag == "the" and len(node) == 2 and isinstance(node[1], str):
                 prop = node[1].lower()
-                if not d85 and prop in D85_ONLY_THE_GET:
-                    record(
-                        movie,
-                        member,
-                        handler_name,
-                        cur_line,
-                        f"get:the:{prop}",
-                        f"`the {prop}` requires D8.5 profile (profile ver={version})",
-                    )
-                elif not d10 and prop in D10_ONLY_THE_GET and not (
-                    d5 and prop in ("actorlist", "rollover")
+                gate = spec.the_get.get(prop)
+                if gate and not _api_spec.gate_allows(
+                    gate, version=version, extended=extended, full_engine=full_engine
                 ):
                     record(
                         movie,
@@ -1104,7 +1096,7 @@ def audit_profile_gating(
                         handler_name,
                         cur_line,
                         f"get:the:{prop}",
-                        f"`the {prop}` requires D10/full_engine (profile ver={version})",
+                        f"`the {prop}` requires {gate} (profile ver={version})",
                     )
             elif tag == "get" and len(node) == 3 and isinstance(node[1], str):
                 prop = node[1].lower()
@@ -1518,6 +1510,7 @@ def detect_pixel_flicker(
                 and h0 != h1
                 and d1 <= 2
                 and samples[i0].get("movie") == samples[i1].get("movie") == samples[i2].get("movie")
+                and samples[i0].get("frame") == samples[i1].get("frame") == samples[i2].get("frame")
             ):
                 aba += 1
         if aba >= 3:
@@ -1705,6 +1698,49 @@ def detect_revisit_leaks(
     return findings
 
 
+def detect_blank_stage(
+    raw_frames: list[bytes],
+    samples: list[dict],
+    width: int,
+    height: int,
+    context: str,
+) -> list[GlitchFinding]:
+    """Detect a permanently blank solid-color stage across an entire settled window."""
+    if len(raw_frames) < 12 or width <= 0 or height <= 0:
+        return []
+    # Only flag windows where movie and frame stay settled with zero visible sprites.
+    m0 = samples[0].get("movie", "")
+    f0 = int(samples[0].get("frame", 0))
+    if any(s.get("movie", "") != m0 or int(s.get("frame", 0)) != f0 for s in samples):
+        return []
+    if any(any(sp.get("visible", True) for sp in s.get("sprites", ())) for s in samples):
+        return []
+    # Verify first, middle, and last frame are uniform single-color RGB.
+    stride = max(1, (width * height) // 512)
+    for idx in (0, len(raw_frames) // 2, len(raw_frames) - 1):
+        raw = raw_frames[idx]
+        if len(raw) < 4:
+            return []
+        rgb0 = raw[0:3]
+        for px in range(0, len(raw) - 3, stride * 4):
+            if raw[px : px + 3] != rgb0:
+                return []
+    return [
+        GlitchFinding(
+            kind="blank_stage",
+            severity="error",
+            movie=m0,
+            frame=f0,
+            context=context,
+            summary=(
+                f"stage stayed blank (solid RGB {tuple(raw_frames[0][0:3])}, 0 visible sprites) "
+                f"for {len(raw_frames)} ticks on {m0} f{f0}"
+            ),
+            details={"ticks": len(raw_frames), "rgb": list(raw_frames[0][0:3])},
+        )
+    ]
+
+
 NATIVE_TRACE_ANOMALY_PREFIXES: tuple[str, ...] = (
     "LABEL_UNKNOWN ",
     "BEHAVIOR_MEMBER_ABSENT ",
@@ -1716,8 +1752,20 @@ NATIVE_TRACE_ANOMALY_PREFIXES: tuple[str, ...] = (
     "TEXT_TARGET_DISAPPEARED",
     "FLASH_FORMAT_RANGE_PENDING",
     "SCORE_PALETTE_UNAVAILABLE ",
+    "VOID_PROPERTY_READ",
     "VOID_PROPERTY_WRITE",
     "SOUND_PLAY_EMPTY",
+    "SCORE_SOUND_EMPTY",
+    "MOVIE_MISSING ",
+    "DATA_FILE_MISSING ",
+    "MISSING_SOUND ",
+    "DEBUG_ALERT ",
+    "OPEN_FILE_PENDING ",
+)
+
+NATIVE_TRACE_ERROR_PREFIXES: tuple[str, ...] = (
+    "MOVIE_MISSING ",
+    "MISSING_SOUND ",
 )
 
 
@@ -1797,10 +1845,15 @@ def detect_native_traces(
     out: list[GlitchFinding] = []
     for msg, count in counts.most_common():
         token = msg.split(" ", 1)[0]
+        sev = (
+            "error"
+            if any(msg.startswith(prefix) for prefix in NATIVE_TRACE_ERROR_PREFIXES)
+            else "warning"
+        )
         out.append(
             GlitchFinding(
                 kind="runtime_trace_anomaly",
-                severity="warning",
+                severity=sev,
                 movie=movie,
                 frame=frame,
                 context=context,
@@ -1996,6 +2049,9 @@ class ProbeSession:
         )
         findings.extend(
             detect_transition_flashes(raw_frames, samples, self.width, self.height, context)
+        )
+        findings.extend(
+            detect_blank_stage(raw_frames, samples, self.width, self.height, context)
         )
 
         if findings and anomaly_dir is not None:
@@ -2416,6 +2472,9 @@ def scan_game(
                         if not room_movie or room_movie in explored_movies:
                             findings.extend(session.runtime_failures)
                             findings.extend(session.script_error_findings())
+                            findings.extend(
+                                session.native_trace_findings(f"explore/{base_movie}/{hlabel}")
+                            )
                             continue
                         explored_movies.add(room_movie)
                         visited_movies.add(room_movie)

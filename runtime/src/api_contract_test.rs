@@ -732,6 +732,13 @@ fn wave2_runtime_fixes_and_xtras() {
         let kp_name = lv_get(&mut *r, core::ptr::null_mut(), c"name".as_ptr(), kp);
         assert_eq!(CStr::from_ptr(lv_cstr(&mut *r, kp_name)).to_bytes(), b"KeyPoll");
 
+        let fx4_x = invoke(c"xtra", &[lv_text(&mut *r, c"FileXtra4".as_ptr(), false)]);
+        let fx4 = invoke(c"new", &[fx4_x]);
+        let fx4_name = lv_get(&mut *r, core::ptr::null_mut(), c"name".as_ptr(), fx4);
+        assert_eq!(CStr::from_ptr(lv_cstr(&mut *r, fx4_name)).to_bytes(), b"FileXtra4");
+        assert_eq!(lv_integer(&mut *r, invoke(c"fx_errornumber", &[fx4])), 0);
+        assert_eq!(lv_integer(&mut *r, invoke(c"fx_folderexists", &[fx4, lv_text(&mut *r, c"C:\\".as_ptr(), false)])), 1);
+
         // 2. the marker
         d.frame = 3;
         let mk = lv_get(&mut *r, core::ptr::null_mut(), c"marker".as_ptr(), 0);

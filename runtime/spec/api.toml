@@ -930,6 +930,26 @@ setposition = [1]
 status = [0]
 writestring = [1]
 
+[receiver.xtra_filextra4.methods]
+fx_deletefile = { arity = [1], gate = "d10" }
+fx_errornumber = { arity = [0], gate = "d10" }
+fx_errorstring = { arity = [0], gate = "d10" }
+fx_filedelete = { arity = [1], gate = "d10" }
+fx_fileexists = { arity = [1], gate = "d10" }
+fx_filegetwritestate = { arity = [1], gate = "d10" }
+fx_fileopendialog = { arity = [1, 2, 3, 4, 5], gate = "d10" }
+fx_filesaveasdialog = { arity = [2, 3, 4], gate = "d10" }
+fx_filesetwritestate = { arity = [2], gate = "d10" }
+fx_foldercreate = { arity = [1], gate = "d10" }
+fx_folderexists = { arity = [1], gate = "d10" }
+fx_foldergetspecialpath = { arity = [1], gate = "d10" }
+fx_renamefile = { arity = [2], gate = "d10" }
+fx_volumegetfreebytes = { arity = [1], gate = "d10" }
+fx_volumeiscdrom = { arity = [1], gate = "d10" }
+fx_volumeisremovable = { arity = [1], gate = "d10" }
+fx_volumestolist = { arity = [0], gate = "d10" }
+new = { arity = [0], gate = "d10" }
+
 [receiver.xtra_printomatic.methods]
 append = [1, 2]
 dojobsetup = [0]

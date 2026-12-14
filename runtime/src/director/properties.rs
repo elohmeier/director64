@@ -1323,7 +1323,14 @@ pub unsafe extern "C" fn dg_get_value(
         }
         if d85 && otype == LV_VOID {
             if let Some(trace) = (*d).platform.trace {
-                trace((*d).context, c"VOID_PROPERTY_READ".as_ptr());
+                let nb = cstr_bytes(name);
+                let trimmed = &nb[..nb.len().min(64)];
+                let mut buf = Vec::with_capacity(19 + trimmed.len());
+                buf.extend_from_slice(b"VOID_PROPERTY_READ ");
+                buf.extend_from_slice(trimmed);
+                let mut text = [0 as c_char; 96];
+                write_c_buf(&mut text, &buf);
+                trace((*d).context, text.as_ptr());
             }
             return 0;
         }
@@ -2177,7 +2184,14 @@ pub unsafe extern "C" fn dg_set_value(
         }
         if d85 && otype == LV_VOID {
             if let Some(trace) = (*d).platform.trace {
-                trace((*d).context, c"VOID_PROPERTY_WRITE".as_ptr());
+                let nb = cstr_bytes(name);
+                let trimmed = &nb[..nb.len().min(64)];
+                let mut buf = Vec::with_capacity(20 + trimmed.len());
+                buf.extend_from_slice(b"VOID_PROPERTY_WRITE ");
+                buf.extend_from_slice(trimmed);
+                let mut text = [0 as c_char; 96];
+                write_c_buf(&mut text, &buf);
+                trace((*d).context, text.as_ptr());
             }
             return;
         }
@@ -3481,10 +3495,12 @@ pub unsafe extern "C" fn dg_call_value(
                     10
                 } else if d10 && cstr_eq_ci(xtra, b"keypoll") {
                     11
+                } else if d10 && cstr_eq_ci(xtra, b"filextra4") {
+                    12
                 } else {
                     0
                 };
-                if id < 1 || id > if d10 { 11 } else { 2 } {
+                if id < 1 || id > if d10 { 12 } else { 2 } {
                     id = 0;
                 }
                 if id == 0 {
@@ -3527,7 +3543,7 @@ pub unsafe extern "C" fn dg_call_value(
             }
             if ln == LN_NEW && argc == 1 && lv_type(args[0]) == LV_XTRA {
                 let xid = lv_id(args[0]);
-                if d10 && matches!(xid, 7 | 8 | 9 | 10 | 11) {
+                if d10 && matches!(xid, 7 | 8 | 9 | 10 | 11 | 12) {
                     *out = args[0];
                     return true;
                 }

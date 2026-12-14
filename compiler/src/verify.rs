@@ -54,6 +54,7 @@ pub enum AbsType {
 fn xtra_receiver_kind(name: &str) -> Option<&'static str> {
     match name.to_ascii_lowercase().as_str() {
         "fileio" => Some("xtra_fileio"),
+        "filextra4" => Some("xtra_filextra4"),
         "printomatic" => Some("xtra_printomatic"),
         "sharpexport" => Some("xtra_sharpexport"),
         "directimage" => Some("xtra_directimage"),
