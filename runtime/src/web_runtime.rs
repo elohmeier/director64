@@ -899,7 +899,9 @@ unsafe extern "C" fn sound_busy(_ctx: *mut c_void, channel: c_uint) -> bool {
         if (*st).sound_paused[ch] || ticks < (*st).busy_until[ch] {
             return true;
         }
-        if (*st).sound_is_stream[ch] {
+        if (*st).sound_is_stream[ch]
+            || (!(*st).sound_loops[ch].looping && (*st).busy_until[ch] > (*st).sound_started[ch])
+        {
             if let Some(pos_fn) = (*st).host.sound_position {
                 if ticks < (*st).busy_until[ch].wrapping_add(120)
                     && pos_fn((*st).host.ctx, channel) >= 0

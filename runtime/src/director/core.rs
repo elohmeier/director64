@@ -4104,14 +4104,36 @@ unsafe fn d6_idle(d: *mut dg_runtime_t) -> bool {
     }
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn dg_stop_sounds(d: *mut dg_runtime_t) {
+unsafe fn stop_sounds_filtered(
+    d: *mut dg_runtime_t,
+    shared: *const *const dg_movie_t,
+    count: c_uint,
+) {
     unsafe {
         let modern = dg_p_modern(&(*d).profile);
         let d10 = dg_p_d10(&(*d).profile);
         let d85 = dg_p_d85(&(*d).profile);
         let sound_max = dg_p_sound_channels(&(*d).profile) as usize;
+        let can_preserve = d10 && (*d).linked_parent.is_null() && !shared.is_null() && count != 0;
+        let shared_slice = if can_preserve {
+            core::slice::from_raw_parts(shared, count as usize)
+        } else {
+            &[]
+        };
         for ch in 0..sound_max {
+            if can_preserve && (*d).sound_puppet[ch] && (*d).sounds[ch] != 0 {
+                let file = (*d).sounds[ch] >> crate::c_abi::DG_ID_FILE_SHIFT;
+                let in_shared = shared_slice
+                    .iter()
+                    .any(|&m| !m.is_null() && u32::from((*m).id) == file);
+                let still_busy = (*d)
+                    .platform
+                    .sound_busy
+                    .is_none_or(|f| f((*d).context, ch as u32));
+                if in_shared && still_busy {
+                    continue;
+                }
+            }
             if modern {
                 dg_cancel_fade(d, ch as u32);
             }
@@ -4133,6 +4155,13 @@ pub unsafe extern "C" fn dg_stop_sounds(d: *mut dg_runtime_t) {
                 (*d).sound_queue_count[ch] = 0;
             }
         }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dg_stop_sounds(d: *mut dg_runtime_t) {
+    unsafe {
+        stop_sounds_filtered(d, core::ptr::null(), 0);
     }
 }
 
@@ -4198,7 +4227,7 @@ pub unsafe extern "C" fn dg_enter(
             linked_reset(d);
             dg_flash_dispose(d);
         }
-        dg_stop_sounds(d);
+        stop_sounds_filtered(d, shared, count);
         (*d).movie = movie;
         (*d).transition_active = false;
         (*d).palette_active = false;

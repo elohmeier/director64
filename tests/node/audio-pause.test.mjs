@@ -203,3 +203,25 @@ test("first-use Opus decoding cannot consume a short one-shot cue", async () => 
   assert.equal(ctx.sources.length, 1);
   assert.equal(ctx.sources[0].offset, 0);
 });
+
+test("unpaused non-looping decode within 0.5 s and playStream preserve onset", async () => {
+  const {audio, entry, ctx} = engine();
+  let ready;
+  audio.load = () => null;
+  audio.whenLoaded = () => new Promise((resolve) => { ready = resolve; });
+  audio.play(0, "voiceover", false, 0, 0);
+  ctx.currentTime = 0.18;
+  ready(entry);
+  await Promise.resolve();
+  assert.equal(ctx.sources.length, 1);
+  assert.equal(ctx.sources[0].offset, 0);
+
+  let streamReady;
+  ctx.decodeAudioData = () => new Promise((resolve) => { streamReady = resolve; });
+  audio.playStream(1, new Uint8Array([0xff, 0xfb, 0x90, 0x00]));
+  ctx.currentTime = 0.45;
+  streamReady({duration: 12});
+  await Promise.resolve();
+  assert.equal(ctx.sources.length, 2);
+  assert.equal(ctx.sources[1].offset, 0);
+});

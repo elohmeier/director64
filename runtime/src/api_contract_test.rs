@@ -935,3 +935,142 @@ fn fileio_call_beats_same_named_parent_script_handler() {
         dg_images_dispose(&mut *d);
     }
 }
+
+#[test]
+fn d85_shared_cast_puppet_sound_survives_movie_switch() {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    static STOPS_CH0: AtomicU32 = AtomicU32::new(0);
+    static STOPS_CH1: AtomicU32 = AtomicU32::new(0);
+    static BUSY_MASK: AtomicU32 = AtomicU32::new(0);
+
+    unsafe extern "C" fn on_sound(_ctx: *mut c_void, ch: u32, m: *const dg_member_t) {
+        if m.is_null() {
+            if ch == 0 {
+                STOPS_CH0.fetch_add(1, Ordering::SeqCst);
+            } else if ch == 1 {
+                STOPS_CH1.fetch_add(1, Ordering::SeqCst);
+            }
+            BUSY_MASK.fetch_and(!(1 << ch), Ordering::SeqCst);
+        } else {
+            BUSY_MASK.fetch_or(1 << ch, Ordering::SeqCst);
+        }
+    }
+    unsafe extern "C" fn on_busy(_ctx: *mut c_void, ch: u32) -> bool {
+        (BUSY_MASK.load(Ordering::SeqCst) & (1 << ch)) != 0
+    }
+
+    unsafe {
+        STOPS_CH0.store(0, Ordering::SeqCst);
+        STOPS_CH1.store(0, Ordering::SeqCst);
+        BUSY_MASK.store(0, Ordering::SeqCst);
+
+        // Shared external sound cast (file id 2) + movie A (id 1) + movie B (id 3).
+        let mut ext_cast: dg_cast_t = core::mem::zeroed();
+        ext_cast.name = c"GlobSound".as_ptr();
+        ext_cast.file = 2;
+        ext_cast.cast = 1;
+        let mut int_cast_a: dg_cast_t = core::mem::zeroed();
+        int_cast_a.name = c"Internal".as_ptr();
+        int_cast_a.file = 1;
+        int_cast_a.cast = 1;
+        let mut int_cast_b: dg_cast_t = core::mem::zeroed();
+        int_cast_b.name = c"Internal".as_ptr();
+        int_cast_b.file = 3;
+        int_cast_b.cast = 1;
+        let casts_a = [int_cast_a, ext_cast];
+        let casts_b = [int_cast_b, ext_cast];
+
+        let mut ext_sound: dg_member_t = core::mem::zeroed();
+        ext_sound.id = (2 << 21) | (1 << 16) | 1;
+        ext_sound.number = 1;
+        ext_sound.cast = 1;
+        ext_sound.type_ = 6;
+        ext_sound.name = c"titel_abspann".as_ptr();
+        ext_sound.asset = c"theme.ogg".as_ptr();
+        ext_sound.rate = 22050;
+        ext_sound.samples = 441000;
+        let ext_members = [ext_sound];
+
+        let mut int_sound: dg_member_t = core::mem::zeroed();
+        int_sound.id = (1 << 21) | (1 << 16) | 1;
+        int_sound.number = 1;
+        int_sound.cast = 1;
+        int_sound.type_ = 6;
+        int_sound.name = c"local_sfx".as_ptr();
+        int_sound.asset = c"local.ogg".as_ptr();
+        int_sound.rate = 22050;
+        int_sound.samples = 22050;
+        let a_members = [int_sound];
+
+        let frames = [dg_frame_t { first: 0, count: 0 }];
+        let mut code_a: lv_movie_t = core::mem::zeroed();
+        code_a.name = c"VORSPANN.DXR".as_ptr();
+        let mut code_b: lv_movie_t = core::mem::zeroed();
+        code_b.name = c"LOGIN.DXR".as_ptr();
+        let mut code_ext: lv_movie_t = core::mem::zeroed();
+        code_ext.name = c"GLOBSOUN.CXT".as_ptr();
+
+        let mut shared_cast_movie: dg_movie_t = core::mem::zeroed();
+        shared_cast_movie.code = &code_ext;
+        shared_cast_movie.id = 2;
+        shared_cast_movie.member_count = 1;
+        shared_cast_movie.members = ext_members.as_ptr();
+
+        let mut movie_a: dg_movie_t = core::mem::zeroed();
+        movie_a.code = &code_a;
+        movie_a.id = 1;
+        movie_a.tempo = 15;
+        movie_a.cast_count = 2;
+        movie_a.casts = casts_a.as_ptr();
+        movie_a.member_count = 1;
+        movie_a.members = a_members.as_ptr();
+        movie_a.frame_count = 1;
+        movie_a.frames = frames.as_ptr();
+
+        let mut movie_b: dg_movie_t = core::mem::zeroed();
+        movie_b.code = &code_b;
+        movie_b.id = 3;
+        movie_b.tempo = 10;
+        movie_b.cast_count = 2;
+        movie_b.casts = casts_b.as_ptr();
+        movie_b.frame_count = 1;
+        movie_b.frames = frames.as_ptr();
+
+        let shared_list = [&shared_cast_movie as *const dg_movie_t];
+
+        let mut d = Box::<dg_runtime_t>::new(core::mem::zeroed());
+        let mut r = Box::<lv_runtime_t>::new(core::mem::zeroed());
+        let mut plat: dg_platform_t = core::mem::zeroed();
+        plat.sound = Some(on_sound);
+        plat.sound_busy = Some(on_busy);
+        let mut prof: dg_profile_t = core::mem::zeroed();
+        prof.version = 850;
+        prof.extended_d6 = true;
+        prof.d85 = true;
+        dg_init_profile(&mut *d, &mut *r, prof, plat, core::ptr::null_mut(), core::ptr::null(), 0, 7);
+        assert!(dg_enter(&mut *d, &movie_a, 1, shared_list.as_ptr(), 1));
+
+        // Puppet ch 1 with shared external cast sound, ch 2 with internal movie_a sound.
+        let mut out: lv_t = 0;
+        let mut yld = false;
+        let call = r.services.call.unwrap();
+        let args0 = [lv_num(1.0), lv_text(&mut *r, c"titel_abspann".as_ptr(), false)];
+        assert!(call(&mut *r, c"puppetsound".as_ptr(), 2, args0.as_ptr(), &mut out, &mut yld));
+        let args1 = [lv_num(2.0), lv_text(&mut *r, c"local_sfx".as_ptr(), false)];
+        assert!(call(&mut *r, c"puppetsound".as_ptr(), 2, args1.as_ptr(), &mut out, &mut yld));
+        assert_eq!(d.sounds[0], ext_sound.id);
+        assert_eq!(d.sounds[1], int_sound.id);
+
+        // Switch to movie_b (which also links GLOBSOUN.CXT):
+        // ch 1 (shared cast) MUST keep playing; ch 2 (movie_a internal cast) MUST stop!
+        assert!(dg_enter(&mut *d, &movie_b, 1, shared_list.as_ptr(), 1));
+        assert_eq!(STOPS_CH0.load(Ordering::SeqCst), 0, "shared external puppetSound must survive go to movie");
+        assert_eq!(STOPS_CH1.load(Ordering::SeqCst), 1, "outgoing internal-cast sound must stop on go to movie");
+        assert_eq!(d.sounds[0], ext_sound.id);
+        assert!(d.sound_puppet[0]);
+        assert_eq!(d.sounds[1], 0);
+        assert!(!d.sound_puppet[1]);
+
+        dg_images_dispose(&mut *d);
+    }
+}

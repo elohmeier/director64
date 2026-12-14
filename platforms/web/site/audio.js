@@ -123,7 +123,7 @@ export function readOpusHeader(bytes) {
 export async function decodeOpusSound(context, bytes) {
   return decodeOpusPackets(context, readOpusHeader(bytes));
 }
-export async function decodeOggOpusSound(context, bytes) {
+function parseOggOpus(bytes) {
   const info = oggOpusInfo(bytes), packets = [];
   let partial = [], at = 0;
   while (at < bytes.length) {
@@ -150,9 +150,25 @@ export async function decodeOggOpusSound(context, bytes) {
     chunks.push([(i - 2) * 20000, offset, packets[i].length]);
     data.set(packets[i], offset); offset += packets[i].length;
   }
-  return decodeOpusPackets(context, {codec: "opus", sampleRate: 48000, channels: packets[0][9],
-    frames: Math.round(info.frames * 48000 / info.rate), sourceRate: info.rate,
-    sourceFrames: info.frames, descriptionBytes: packets[0], chunks, data}, true);
+  return {
+    codec: "opus", sampleRate: 48000, channels: packets[0][9],
+    frames: Math.round(info.frames * 48000 / info.rate),
+    sourceRate: info.rate, sourceFrames: info.frames,
+    descriptionBytes: packets[0], chunks, data,
+  };
+}
+export async function decodeOggOpusSound(context, bytes) {
+  return decodeOpusPackets(context, parseOggOpus(bytes), true);
+}
+const OGG_PRIME_PACKETS = 35; // 700 ms decoded -> 600 ms exact prime window
+const OGG_PRIME_FRAMES = 28800; // 0.600 s at 48 kHz
+async function decodeOggOpusPrefix(context, parsed) {
+  const prefix = {
+    ...parsed,
+    frames: Math.min(parsed.frames, OGG_PRIME_FRAMES),
+    chunks: parsed.chunks.slice(0, OGG_PRIME_PACKETS),
+  };
+  return decodeOpusPackets(context, prefix, true);
 }
 async function decodeOpusPackets(context, sound, strict = false) {
   const planes = Array.from({length: sound.channels}, () => []);
@@ -207,11 +223,13 @@ export class AudioEngine {
     this.output.connect(this.context.destination);
     this.gains = [];
     this.voices = [];
+    this.primeVoices = [];
     for (let i = 0; i < channelCount; i++) {
       const gain = this.context.createGain();
       gain.connect(this.master);
       this.gains.push(gain);
       this.voices.push(null);
+      this.primeVoices.push(null);
     }
     this.pending = [];
     this.paused = [];
@@ -289,7 +307,9 @@ export class AudioEngine {
       if (this.pending[channel] !== token) return;
       this.pending[channel] = null;
       const late = Math.max(0, (token.pausedAt ?? this.context.currentTime) - token.requested - token.held);
-      start(ready, preserveOnset && ready.frames < ready.rate ? 0 : late);
+      const keepStart = preserveOnset &&
+        (ready.frames < ready.rate || (late < 0.5 && token.held === 0 && token.pausedAt == null));
+      start(ready, keepStart ? 0 : late);
     }, (error) => {
       if (this.pending[channel] !== token) return;
       this.pending[channel] = null;
@@ -297,9 +317,119 @@ export class AudioEngine {
       console.warn(error);
     });
   }
+  playProgressiveOgg(channel, bytes, fullPromise, looping, loopStart, loopEnd) {
+    let parsed;
+    try {
+      parsed = parseOggOpus(bytes);
+    } catch {
+      return false;
+    }
+    if (parsed.chunks.length <= OGG_PRIME_PACKETS || parsed.frames <= OGG_PRIME_FRAMES) {
+      return false;
+    }
+    const bounds = looping ? loopBounds(loopStart, loopEnd, parsed.sourceFrames) : null;
+    const primeSec = OGG_PRIME_FRAMES / 48000;
+    if (bounds && bounds.end / parsed.sourceRate <= primeSec + 0.1) {
+      return false;
+    }
+    const token = {requested: this.context.currentTime, pausedAt: null, held: 0, primed: false};
+    this.pending[channel] = token;
+    const finishLoop = (buffer, rate, frames) => {
+      const b = looping ? loopBounds(loopStart, loopEnd, frames) : null;
+      const start = b ? b.start / rate : 0;
+      const end = b ? b.end / rate : buffer.duration;
+      const released = this.loopReleased[channel];
+      return {start, end, looping: looping && released == null};
+    };
+    decodeOggOpusPrefix(this.context, parsed).then(({buffer: primeBuffer}) => {
+      if (this.pending[channel] !== token) return;
+      token.primed = true;
+      const state = {
+        buffer: primeBuffer, offset: 0, looping: false,
+        loopStart: 0, loopEnd: primeBuffer.duration, primeToken: token,
+      };
+      this.playback[channel] = state;
+      if (!this.paused[channel]) this.startChannel(channel);
+    }, () => {
+      // Prefix decode failure falls through to fullPromise below.
+    });
+    fullPromise.then((ready) => {
+      const {buffer, rate, frames} = ready;
+      const loopCfg = finishLoop(buffer, rate, frames);
+      const state = this.playback[channel];
+      if (this.pending[channel] !== token && state?.primeToken !== token) return;
+      this.pending[channel] = null;
+      if (!token.primed || !state || state.primeToken !== token) {
+        const late = Math.max(0, (token.pausedAt ?? this.context.currentTime) - token.requested - token.held);
+        const offset = token.held === 0 && token.pausedAt == null && late < 0.5 ? 0 : late;
+        this.playback[channel] = {
+          buffer, offset, looping: loopCfg.looping,
+          loopStart: loopCfg.start, loopEnd: loopCfg.end,
+        };
+        if (!this.paused[channel]) this.startChannel(channel);
+        return;
+      }
+      state.primeToken = null;
+      state.buffer = buffer;
+      state.looping = loopCfg.looping;
+      state.loopStart = loopCfg.start;
+      state.loopEnd = loopCfg.end;
+      if (this.paused[channel]) return;
+      const primeVoice = this.voices[channel];
+      if (!primeVoice) {
+        const now = this.context.currentTime;
+        state.offset = Math.max(0, state.offset + (now - (state.startedAt ?? now)));
+        this.startChannel(channel);
+        return;
+      }
+      const joinAt = (state.startedAt ?? this.context.currentTime) + (primeSec - state.offset);
+      const now = this.context.currentTime;
+      if (joinAt > now + 0.005) {
+        const next = this.context.createBufferSource();
+        next.buffer = buffer;
+        next.loop = loopCfg.looping;
+        next.loopStart = loopCfg.start;
+        next.loopEnd = loopCfg.end;
+        next.connect(this.gains[channel]);
+        next.onended = () => {
+          if (this.voices[channel] === next) {
+            this.voices[channel] = null;
+            this.playback[channel] = null;
+          }
+          next.disconnect();
+        };
+        primeVoice.onended = () => {
+          if (this.primeVoices[channel] === primeVoice) this.primeVoices[channel] = null;
+          primeVoice.disconnect();
+        };
+        this.primeVoices[channel] = primeVoice;
+        this.voices[channel] = next;
+        next.start(joinAt, primeSec);
+      } else {
+        state.offset = Math.max(0, state.offset + (now - (state.startedAt ?? now)));
+        this.stopSource(channel);
+        this.startChannel(channel);
+      }
+    }, (error) => {
+      if (this.pending[channel] !== token && this.playback[channel]?.primeToken !== token) return;
+      this.pending[channel] = null;
+      this.stopSource(channel);
+      this.playback[channel] = null;
+      this.errors.push(String(error));
+      console.warn(error);
+    });
+    return true;
+  }
   play(channel, name, looping, loopStart, loopEnd) {
     this.stop(channel);
     if (!name || channel >= this.voices.length) return;
+    if (!this.buffers.has(name) && typeof AudioDecoder !== "undefined") {
+      const bytes = this.lookup(name);
+      if (bytes && isOggOpus(bytes)) {
+        const full = this.whenLoaded(name);
+        if (this.playProgressiveOgg(channel, bytes, full, looping, loopStart, loopEnd)) return;
+      }
+    }
     this.whenReady(channel, name, ({buffer, rate, frames}, offset) => {
       const bounds = looping ? loopBounds(loopStart, loopEnd, frames) : null;
       const start = bounds ? bounds.start / rate : 0;
@@ -316,18 +446,38 @@ export class AudioEngine {
     }, !looping);
   }
   // A playFile stream (the streams pack): WAV starts at once, as members do;
-  // MP3 decodes in the browser first and starts when ready, unless the
-  // channel has moved on meanwhile. The runtime holds the channel busy for
-  // the stream's recorded length either way.
+  // Ogg Opus streams prime the first 600 ms for instant start, while MP3 decodes
+  // in the browser first without chopping the opening syllable.
   playStream(channel, bytes) {
     this.stop(channel);
     if (!bytes || channel >= this.voices.length) return;
+    if (isOggOpus(bytes) && typeof AudioDecoder !== "undefined") {
+      const full = decodeOggOpusSound(this.context, bytes);
+      if (this.playProgressiveOgg(channel, bytes, full, false, 0, 0)) return;
+      const token = {requested: this.context.currentTime, pausedAt: null, held: 0};
+      this.pending[channel] = token;
+      full.then(({buffer}) => {
+        if (this.pending[channel] !== token) return;
+        this.pending[channel] = null;
+        const late = Math.max(0, (token.pausedAt ?? this.context.currentTime) - token.requested - token.held);
+        const offset = token.held === 0 && token.pausedAt == null ? 0 : late;
+        this.playback[channel] = {buffer, offset, looping: false, loopStart: 0, loopEnd: buffer.duration};
+        if (!this.paused[channel]) this.startChannel(channel);
+      }, (error) => {
+        if (this.pending[channel] !== token) return;
+        this.pending[channel] = null;
+        this.errors.push(String(error));
+        console.warn(error);
+      });
+      return;
+    }
     const token = {requested: this.context.currentTime, pausedAt: null, held: 0};
     this.pending[channel] = token;
     const start = (buffer) => {
       if (this.pending[channel] !== token) return;
       this.pending[channel] = null;
-      const offset = Math.max(0, (token.pausedAt ?? this.context.currentTime) - token.requested - token.held);
+      const late = Math.max(0, (token.pausedAt ?? this.context.currentTime) - token.requested - token.held);
+      const offset = token.held === 0 && token.pausedAt == null ? 0 : late;
       this.playback[channel] = {buffer, offset, looping: false, loopStart: 0, loopEnd: buffer.duration};
       if (!this.paused[channel]) this.startChannel(channel);
     };
@@ -401,11 +551,18 @@ export class AudioEngine {
     }
   }
   stopSource(channel) {
+    const prime = this.primeVoices[channel];
+    this.primeVoices[channel] = null;
+    if (prime) {
+      prime.onended = null;
+      try { prime.stop(); } catch {}
+      prime.disconnect();
+    }
     const voice = this.voices[channel];
     this.voices[channel] = null;
     if (voice) {
       voice.onended = null;
-      voice.stop();
+      try { voice.stop(); } catch {}
       voice.disconnect();
     }
   }

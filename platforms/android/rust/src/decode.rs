@@ -826,6 +826,237 @@ pub unsafe extern "C" fn opus_source(
     }
 }
 
+// ---- In-process Ogg Opus decoding (zero-IPC, progressive) ----
+
+/// Returns true when `data` begins with an Ogg page containing an `OpusHead` packet.
+pub fn is_ogg_opus_slice(data: &[u8]) -> bool {
+    data.len() >= 47 && &data[0..4] == b"OggS" && &data[28..36] == b"OpusHead"
+}
+
+pub unsafe fn is_ogg_opus(data: *const u8, length: usize) -> bool {
+    if data.is_null() || length < 47 {
+        return false;
+    }
+    is_ogg_opus_slice(unsafe { core::slice::from_raw_parts(data, length) })
+}
+
+struct OggPacketIter<'a> {
+    data: &'a [u8],
+    page_at: usize,
+    seg_table_at: usize,
+    seg_idx: usize,
+    seg_count: usize,
+    body_at: usize,
+    partial: Vec<u8>,
+}
+
+impl<'a> OggPacketIter<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Self {
+            data,
+            page_at: 0,
+            seg_table_at: 0,
+            seg_idx: 0,
+            seg_count: 0,
+            body_at: 0,
+            partial: Vec::new(),
+        }
+    }
+
+    fn next_packet(&mut self) -> Result<Option<Vec<u8>>, &'static str> {
+        loop {
+            if self.seg_idx >= self.seg_count {
+                if self.page_at >= self.data.len() {
+                    if !self.partial.is_empty() {
+                        return Err("truncated Ogg Opus packet");
+                    }
+                    return Ok(None);
+                }
+                if self.data.len() - self.page_at < 27
+                    || &self.data[self.page_at..self.page_at + 4] != b"OggS"
+                {
+                    return Err("invalid Ogg page header");
+                }
+                let segs = self.data[self.page_at + 26] as usize;
+                let seg_table = self.page_at + 27;
+                let body = seg_table + segs;
+                if body > self.data.len() {
+                    return Err("truncated Ogg segment table");
+                }
+                let mut body_len = 0usize;
+                for &s in &self.data[seg_table..body] {
+                    body_len += s as usize;
+                }
+                if body_len > self.data.len() - body {
+                    return Err("truncated Ogg page body");
+                }
+                self.seg_table_at = seg_table;
+                self.seg_idx = 0;
+                self.seg_count = segs;
+                self.body_at = body;
+                self.page_at = body + body_len;
+            }
+            let len = self.data[self.seg_table_at + self.seg_idx] as usize;
+            self.seg_idx += 1;
+            let chunk_start = self.body_at;
+            let chunk_end = chunk_start + len;
+            self.body_at = chunk_end;
+            self.partial.extend_from_slice(&self.data[chunk_start..chunk_end]);
+            if len < 255 {
+                let pkt = core::mem::take(&mut self.partial);
+                return Ok(Some(pkt));
+            }
+        }
+    }
+}
+
+/// Progressive in-process Ogg Opus decoder yielding 48 kHz signed 16-bit PCM frames.
+pub struct OggOpusDecoder<'a> {
+    iter: OggPacketIter<'a>,
+    decoder: fabric_opus::MultistreamDecoder,
+    in_channels: usize,
+    pub out_channels: u32,
+    pub source_rate: u32,
+    pub total_frames: u32,
+    skip_remaining: usize,
+    gain: f32,
+    written: u32,
+    decoded_any: bool,
+}
+
+impl<'a> OggOpusDecoder<'a> {
+    pub fn open(data: &'a [u8]) -> Result<Self, &'static str> {
+        if !is_ogg_opus_slice(data) {
+            return Err("not Ogg Opus");
+        }
+        let mut iter = OggPacketIter::new(data);
+        let head_pkt = iter
+            .next_packet()?
+            .ok_or("missing OpusHead packet")?;
+        let head = fabric_opus::OpusHead::parse(&head_pkt).map_err(|_| "invalid OpusHead")?;
+        let decoder =
+            fabric_opus::MultistreamDecoder::new(&head).map_err(|_| "unsupported Opus layout")?;
+        let in_channels = decoder.channels();
+        if in_channels == 0 {
+            return Err("zero-channel Opus stream");
+        }
+        let out_channels = (in_channels as u32).min(2);
+        let (source_rate, total_frames) = if let Some((sr, sf)) = opus_source_slice(data) {
+            let frames_48k = ((u64::from(sf) * 48000 + u64::from(sr) / 2) / u64::from(sr))
+                .min(u64::from(u32::MAX)) as u32;
+            (sr, frames_48k.max(1))
+        } else {
+            let dur_s = ogg_opus_duration(data);
+            let frames_48k = (dur_s * 48000.0).round().max(1.0) as u32;
+            (48000, frames_48k)
+        };
+        // Skip optional OpusTags packet (packet 1 in RFC 7845).
+        let _tags = iter.next_packet()?;
+        let gain = if head.output_gain != 0 {
+            head.gain()
+        } else {
+            1.0
+        };
+        Ok(Self {
+            iter,
+            decoder,
+            in_channels,
+            out_channels,
+            source_rate,
+            total_frames,
+            skip_remaining: usize::from(head.pre_skip),
+            gain,
+            written: 0,
+            decoded_any: false,
+        })
+    }
+
+    pub fn written_frames(&self) -> u32 {
+        self.written
+    }
+
+    /// Decode packets directly into `pcm` (sized `total_frames * out_channels`)
+    /// until at least `target_frames` have been written or the stream ends.
+    /// Returns `Ok(true)` if more packets remain, `Ok(false)` at EOS.
+    pub unsafe fn decode_into(
+        &mut self,
+        pcm: *mut i16,
+        target_frames: u32,
+    ) -> Result<bool, &'static str> {
+        let out_ch = self.out_channels as usize;
+        let in_ch = self.in_channels;
+        let cap = self.total_frames;
+        let apply_gain = (self.gain - 1.0).abs() > 1e-7;
+        while self.written < target_frames.min(cap) {
+            let Some(pkt) = self.iter.next_packet()? else {
+                return if self.decoded_any || self.total_frames == 0 {
+                    Ok(false)
+                } else {
+                    Err("empty Ogg Opus stream")
+                };
+            };
+            if pkt.starts_with(b"OpusTags") || pkt.starts_with(b"OpusHead") {
+                continue;
+            }
+            let samples = self
+                .decoder
+                .decode(&pkt)
+                .map_err(|_| "corrupt Opus packet")?;
+            self.decoded_any = true;
+            let frame_count = samples.len() / in_ch;
+            let skip = self.skip_remaining.min(frame_count);
+            self.skip_remaining -= skip;
+            let usable = frame_count - skip;
+            let take = usable.min((cap - self.written) as usize);
+            for i in 0..take {
+                let src_base = (skip + i) * in_ch;
+                let dst_base = (self.written as usize + i) * out_ch;
+                for c in 0..out_ch {
+                    let mut v = samples[src_base + c];
+                    if apply_gain {
+                        v *= self.gain;
+                    }
+                    let s = (v * 32767.0f32).clamp(-32768.0, 32767.0) as i16;
+                    unsafe {
+                        *pcm.add(dst_base + c) = s;
+                    }
+                }
+            }
+            self.written += take as u32;
+            if self.written >= cap {
+                return Ok(false);
+            }
+        }
+        Ok(self.written < cap)
+    }
+}
+
+/// Full synchronous Ogg Opus decode into a 48 kHz `sound_t` (no Binder IPC).
+pub fn decode_ogg_opus_full(data: &[u8]) -> Result<(*mut sound_t, u32), &'static str> {
+    let mut dec = OggOpusDecoder::open(data)?;
+    let sound = new_sound(dec.out_channels, 48000, dec.total_frames);
+    if sound.is_null() {
+        return Err("could not allocate Opus PCM buffer");
+    }
+    let pcm = unsafe { (*sound).pcm };
+    match unsafe { dec.decode_into(pcm, dec.total_frames) } {
+        Ok(_) => {
+            if dec.written < dec.total_frames {
+                unsafe {
+                    (*sound).frames = dec.written;
+                }
+            }
+            Ok((sound, dec.source_rate))
+        }
+        Err(e) => {
+            unsafe {
+                sound_release(sound);
+            }
+            Err(e)
+        }
+    }
+}
+
 // ---- WAV parsing & decoding ----
 
 #[unsafe(no_mangle)]
@@ -1881,5 +2112,65 @@ mod tests {
             &["D64_SOURCE_RATE=22050", "D64_SOURCE_FRAMES=99999999999"],
         );
         assert_eq!(opus_source_slice(&overflow), None);
+    }
+
+    #[test]
+    fn ogg_opus_progressive_decoder_matches_full_decode() {
+        // 120 ms 440 Hz sine wave encoded as Ogg Opus (6 packets, pre_skip=312, granule=6072 -> 5760 frames @ 48 kHz).
+        const OGG_440HZ: &[u8] = &[
+            79, 103, 103, 83, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 132, 77, 65, 116, 0, 0, 0, 0, 29,
+            239, 158, 183, 1, 19, 79, 112, 117, 115, 72, 101, 97, 100, 1, 1, 56, 1, 128, 187, 0,
+            0, 0, 0, 0, 79, 103, 103, 83, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 132, 77, 65, 116, 1, 0,
+            0, 0, 8, 173, 183, 141, 1, 62, 79, 112, 117, 115, 84, 97, 103, 115, 13, 0, 0, 0, 76,
+            97, 118, 102, 54, 50, 46, 49, 50, 46, 49, 48, 51, 1, 0, 0, 0, 29, 0, 0, 0, 101, 110,
+            99, 111, 100, 101, 114, 61, 76, 97, 118, 99, 54, 50, 46, 50, 56, 46, 49, 48, 51, 32,
+            108, 105, 98, 111, 112, 117, 115, 79, 103, 103, 83, 0, 4, 184, 23, 0, 0, 0, 0, 0, 0,
+            132, 77, 65, 116, 2, 0, 0, 0, 191, 253, 101, 36, 7, 69, 59, 50, 55, 50, 50, 32, 120,
+            130, 1, 183, 108, 71, 36, 234, 2, 70, 111, 250, 182, 3, 140, 129, 52, 214, 232, 94,
+            1, 235, 27, 177, 94, 239, 201, 120, 24, 242, 10, 179, 33, 65, 204, 209, 166, 159,
+            225, 138, 155, 134, 157, 107, 129, 234, 4, 158, 235, 64, 138, 43, 71, 80, 40, 9, 208,
+            70, 83, 0, 116, 77, 182, 159, 122, 195, 244, 0, 249, 120, 163, 63, 247, 172, 152,
+            133, 3, 92, 38, 10, 87, 159, 138, 242, 141, 61, 108, 133, 76, 192, 19, 234, 65, 182,
+            97, 231, 119, 251, 119, 20, 204, 88, 117, 175, 53, 18, 199, 247, 11, 33, 5, 120, 91,
+            225, 70, 120, 178, 245, 226, 125, 143, 181, 120, 250, 105, 41, 211, 203, 120, 155,
+            163, 18, 81, 69, 0, 172, 227, 81, 155, 115, 33, 188, 239, 145, 135, 253, 198, 134,
+            36, 102, 52, 73, 200, 183, 216, 96, 236, 174, 25, 13, 122, 134, 200, 146, 14, 95,
+            133, 149, 73, 130, 133, 221, 70, 62, 246, 148, 41, 139, 120, 155, 163, 17, 180, 28,
+            191, 82, 40, 129, 123, 57, 150, 185, 100, 125, 174, 112, 23, 212, 222, 223, 112, 86,
+            149, 57, 16, 91, 21, 15, 206, 209, 74, 18, 18, 195, 207, 66, 15, 151, 80, 44, 166,
+            245, 105, 87, 205, 247, 211, 91, 206, 181, 68, 149, 2, 120, 155, 163, 95, 117, 156,
+            252, 73, 51, 191, 113, 173, 143, 118, 124, 217, 0, 199, 97, 40, 66, 252, 204, 89,
+            219, 122, 229, 46, 136, 78, 192, 143, 94, 28, 118, 221, 133, 126, 19, 112, 59, 217,
+            48, 22, 121, 185, 93, 201, 2, 157, 120, 155, 163, 23, 75, 221, 182, 148, 155, 4, 201,
+            241, 181, 122, 102, 222, 15, 216, 99, 35, 36, 118, 240, 29, 213, 13, 41, 110, 74, 19,
+            125, 173, 73, 155, 105, 207, 74, 92, 219, 176, 223, 219, 25, 59, 253, 116, 152, 131,
+            234, 164, 120, 6, 106, 230, 131, 249, 76, 84, 28, 222, 169, 95, 254, 104, 248, 185,
+            225, 51, 114, 193, 21, 113, 72, 170, 128, 164, 46, 66, 245, 83, 1, 126,
+        ];
+        assert!(is_ogg_opus_slice(OGG_440HZ));
+        let mut dec = OggOpusDecoder::open(OGG_440HZ).expect("open valid Ogg Opus");
+        assert_eq!(dec.out_channels, 1);
+        assert_eq!(dec.total_frames, 5760);
+
+        let mut prog_pcm = vec![0i16; dec.total_frames as usize];
+        let more = unsafe { dec.decode_into(prog_pcm.as_mut_ptr(), 1920) }.expect("prime chunk");
+        assert!(more, "should have remaining packets after 40 ms prime");
+        assert!(dec.written_frames() >= 1920 && dec.written_frames() < 5760);
+        let more = unsafe { dec.decode_into(prog_pcm.as_mut_ptr(), dec.total_frames) }
+            .expect("rest of stream");
+        assert!(!more);
+        assert_eq!(dec.written_frames(), 5760);
+
+        let peak = prog_pcm.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+        assert!(peak > 3000, "expected audible 440 Hz tone, got peak={peak}");
+
+        let (full, sr) = decode_ogg_opus_full(OGG_440HZ).expect("full decode");
+        assert_eq!(sr, 48000);
+        unsafe {
+            assert_eq!((*full).frames, 5760);
+            let full_slice = core::slice::from_raw_parts((*full).pcm, 5760);
+            assert_eq!(full_slice, prog_pcm.as_slice());
+            sound_release(full);
+        }
     }
 }

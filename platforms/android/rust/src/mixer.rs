@@ -10,7 +10,7 @@
 use core::ffi::{CStr, c_char, c_int, c_uint, c_void};
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, Ordering};
-use std::sync::{Condvar, LazyLock, Mutex};
+use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::thread::JoinHandle;
 
 use director64_runtime::c_abi::{
@@ -19,17 +19,9 @@ use director64_runtime::c_abi::{
 
 // ---- ABI-matching foreign types (packs.h, decode.h, AAudio.h) ----
 
+pub use crate::decode::sound_t;
 pub use crate::packs::{pack_entry_t, pack_t};
 use crate::packs::pack_find;
-
-#[repr(C)]
-pub struct sound_t {
-    pub pcm: *mut i16,
-    pub frames: u32,
-    pub channels: c_uint,
-    pub rate: c_uint,
-    pub references: AtomicI32,
-}
 
 #[repr(C)]
 pub struct AAudioStream {
@@ -835,9 +827,28 @@ const JOBS: usize = 80;
 const WORKERS: usize = 4;
 const CACHE_BYTES: usize = 48 * 1024 * 1024;
 
+struct ProgressiveSound {
+    sound: *mut sound_t,
+    ready: AtomicU32,
+    done: AtomicBool,
+    cancelled: AtomicBool,
+}
+
+unsafe impl Send for ProgressiveSound {}
+unsafe impl Sync for ProgressiveSound {}
+
+impl Drop for ProgressiveSound {
+    fn drop(&mut self) {
+        unsafe {
+            sound_release(self.sound);
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Voice {
     sound: *mut sound_t,
+    progressive: Option<Arc<ProgressiveSound>>,
     position: f64,
     rate: f64,
     rendered_at: f64,
@@ -865,6 +876,7 @@ impl Default for Voice {
     fn default() -> Self {
         Self {
             sound: ptr::null_mut(),
+            progressive: None,
             position: 0.0,
             rate: 1.0,
             rendered_at: 0.0,
@@ -997,6 +1009,7 @@ impl MixerState {
 struct CachedEntry {
     name: String,
     sound: *mut sound_t,
+    source_rate: u32,
     last: u32,
 }
 
@@ -1096,6 +1109,7 @@ unsafe extern "C" fn render(
     }
 
     let mut finished = [ptr::null_mut::<sound_t>(); VOICES];
+    let mut finished_prog: [Option<Arc<ProgressiveSound>>; VOICES] = core::array::from_fn(|_| None);
     let mut finished_count = 0usize;
     let out_rate = OUTPUT_RATE.load(Ordering::SeqCst);
 
@@ -1148,8 +1162,17 @@ unsafe extern "C" fn render(
                     continue;
                 }
                 let step = voice.rate * (s_rate as f64) / (out_rate as f64);
+                let (avail_frames, stream_done) = if let Some(ref prog) = voice.progressive {
+                    let done = prog.done.load(Ordering::Acquire);
+                    let ready = prog.ready.load(Ordering::Acquire).min(s_frames);
+                    (ready, done)
+                } else {
+                    (s_frames, true)
+                };
                 let end = if voice.looping {
                     voice.loop_end
+                } else if stream_done {
+                    avail_frames as f64
                 } else {
                     s_frames as f64
                 };
@@ -1157,21 +1180,30 @@ unsafe extern "C" fn render(
                     if voice.position >= end {
                         if !voice.looping || voice.loop_end <= voice.loop_start {
                             voice.sound = ptr::null_mut();
+                            finished_prog[finished_count] = voice.progressive.take();
                             finished[finished_count] = sound;
                             finished_count += 1;
+                            break;
+                        }
+                        if !stream_done && (voice.position as u32) >= avail_frames {
                             break;
                         }
                         voice.position -= voice.loop_end - voice.loop_start;
                     }
                     let at = voice.position as u32;
-                    if at >= s_frames || ch == 0 {
+                    if ch == 0 || (at >= avail_frames && stream_done) {
                         voice.sound = ptr::null_mut();
+                        finished_prog[finished_count] = voice.progressive.take();
                         finished[finished_count] = sound;
                         finished_count += 1;
                         break;
                     }
+                    if at >= avail_frames {
+                        // Progressive decode still filling ahead of playhead; hold position.
+                        break;
+                    }
                     let frac = (voice.position - (at as f64)) as f32;
-                    let next = if at + 1 < s_frames { at + 1 } else { at };
+                    let next = if at + 1 < avail_frames { at + 1 } else { at };
                     let a0 = *pcm.add((at as usize) * ch) as f32;
                     let l = a0 + (*pcm.add((next as usize) * ch) as f32 - a0) * frac;
                     let r = if ch == 2 {
@@ -1191,6 +1223,7 @@ unsafe extern "C" fn render(
         }
     }
 
+    drop(finished_prog);
     for sound in &finished[..finished_count] {
         unsafe {
             sound_release(*sound);
@@ -1337,21 +1370,29 @@ fn cache_key_for(name: &str, stream_entry: bool) -> String {
     }
 }
 
-fn cached(key: &str) -> *mut sound_t {
+fn cached_with_rate(key: &str) -> (*mut sound_t, u32) {
     let mut cache = CACHE.lock().unwrap();
-    let mut found = ptr::null_mut();
+    let mut found = (ptr::null_mut(), 0u32);
     for i in 0..cache.entries.len() {
         if cache.entries[i].name == key {
             cache.clock = cache.clock.wrapping_add(1);
             cache.entries[i].last = cache.clock;
-            found = unsafe { sound_retain(cache.entries[i].sound) };
+            found = (
+                unsafe { sound_retain(cache.entries[i].sound) },
+                cache.entries[i].source_rate,
+            );
             break;
         }
     }
     found
 }
 
-fn keep(key: &str, sound: *mut sound_t) {
+#[cfg(test)]
+fn cached(key: &str) -> *mut sound_t {
+    cached_with_rate(key).0
+}
+
+fn keep(key: &str, sound: *mut sound_t, source_rate: u32) {
     let mut evicted: Vec<*mut sound_t> = Vec::new();
     {
         let mut cache = CACHE.lock().unwrap();
@@ -1367,6 +1408,7 @@ fn keep(key: &str, sound: *mut sound_t) {
         cache.entries.push(CachedEntry {
             name: key.to_owned(),
             sound: unsafe { sound_retain(sound) },
+            source_rate,
             last: clock,
         });
         cache.bytes += unsafe { sound_bytes(sound) };
@@ -1393,17 +1435,24 @@ fn keep(key: &str, sound: *mut sound_t) {
 
 /// Starts a voice `offset` seconds in. Called with `MIXER` locked; returns any
 /// replaced sound to be released outside `MIXER`.
+#[allow(clippy::too_many_arguments)]
 fn start_voice(
     state: &mut MixerState,
     v: usize,
     sound: *mut sound_t,
+    progressive: Option<Arc<ProgressiveSound>>,
+    source_rate: u32,
     looping: bool,
     loop_start: u32,
     loop_end: u32,
     offset: f64,
-) -> *mut sound_t {
+) -> (*mut sound_t, Option<Arc<ProgressiveSound>>) {
     let voice = &mut state.voices[v];
     let replaced = voice.sound;
+    let replaced_prog = voice.progressive.take();
+    if let Some(ref p) = replaced_prog {
+        p.cancelled.store(true, Ordering::Relaxed);
+    }
     voice.sound = ptr::null_mut();
     voice.pending = 0;
     unsafe {
@@ -1416,19 +1465,28 @@ fn start_voice(
             };
             if offset >= duration {
                 sound_release(sound);
-                return replaced;
+                return (replaced, replaced_prog);
             }
             voice.position = offset * ((*sound).rate as f64);
             voice.rate = 1.0;
             voice.sound = sound;
-            return replaced;
+            return (replaced, replaced_prog);
         }
+        let (eff_loop_start, eff_loop_end) = if source_rate != 0 && source_rate != (*sound).rate {
+            let scale = f64::from((*sound).rate) / f64::from(source_rate);
+            (
+                (f64::from(loop_start) * scale).round() as u32,
+                (f64::from(loop_end) * scale).round() as u32,
+            )
+        } else {
+            (loop_start, loop_end)
+        };
         let at = audio_start_position(
             (*sound).frames,
             (*sound).rate,
             looping,
-            loop_start,
-            loop_end,
+            eff_loop_start,
+            eff_loop_end,
             offset,
             voice.release_offset,
         );
@@ -1437,19 +1495,20 @@ fn start_voice(
         voice.loop_end = at.loop_end;
         if !at.looping && at.position >= ((*sound).frames as f64) {
             sound_release(sound);
-            return replaced;
+            return (replaced, replaced_prog);
         }
         voice.position = at.position;
         voice.rendered_at = 0.0;
         if voice.rate <= 0.0 {
             voice.rate = 1.0;
         }
+        voice.progressive = progressive;
         voice.sound = sound;
-        replaced
+        (replaced, replaced_prog)
     }
 }
 
-fn stop_voice(state: &mut MixerState, v: usize) -> *mut sound_t {
+fn stop_voice(state: &mut MixerState, v: usize) -> (*mut sound_t, Option<Arc<ProgressiveSound>>) {
     let voice = &mut state.voices[v];
     voice.pending = 0;
     voice.paused = false;
@@ -1458,6 +1517,10 @@ fn stop_voice(state: &mut MixerState, v: usize) -> *mut sound_t {
     voice.release_offset = -1.0;
     let old = voice.sound;
     voice.sound = ptr::null_mut();
+    let old_prog = voice.progressive.take();
+    if let Some(ref p) = old_prog {
+        p.cancelled.store(true, Ordering::Relaxed);
+    }
     voice.envelopes.clear();
     voice.event = dg_flash_sound_event_t {
         frame: 0,
@@ -1470,7 +1533,7 @@ fn stop_voice(state: &mut MixerState, v: usize) -> *mut sound_t {
         envelopes: ptr::null(),
     };
     voice.flash = false;
-    old
+    (old, old_prog)
 }
 
 /// Pick the highest-priority still-pending job: drop stale cancelled jobs
@@ -1509,12 +1572,141 @@ fn decoder_loop() {
             };
             if p.is_null() { -1 } else { (*p).fd }
         };
+        let initial_offset_s = guard.voices[job.voice].pending_offset;
         drop(guard);
 
         let key = cache_key_for(&job.name, job.stream);
-        let mut sound = cached(&key);
+        let (mut sound, mut source_rate) = cached_with_rate(&key);
         let mut decode_error_buf = [0 as c_char; 160];
         let mut decode_error_str = String::from("could not decode sound");
+
+        // Fast zero-IPC progressive in-process Ogg Opus path:
+        // Decodes the first ~100 ms (5 packets) in < 1 ms and immediately
+        // starts AAudio playback while filling the rest of the PCM buffer.
+        if sound.is_null()
+            && !job.bytes.is_null()
+            && unsafe { crate::decode::is_ogg_opus(job.bytes, job.length as usize) }
+        {
+            let slice = unsafe { core::slice::from_raw_parts(job.bytes, job.length as usize) };
+            match crate::decode::OggOpusDecoder::open(slice) {
+                Ok(mut dec) => {
+                    let s = crate::decode::new_sound(dec.out_channels, 48000, dec.total_frames);
+                    if s.is_null() {
+                        decode_error_str = String::from("could not allocate Opus PCM buffer");
+                    } else {
+                        let pcm = unsafe { (*s).pcm };
+                        let total = dec.total_frames;
+                        let sr = dec.source_rate;
+                        let start_frames = if initial_offset_s > 0.0 {
+                            (initial_offset_s * 48000.0) as u32
+                        } else {
+                            0
+                        };
+                        // Flash voices need full buffer upfront; channels/video prime ~100 ms.
+                        let prime_target = if job.voice >= CHANNELS + VIDEO_VOICES {
+                            total
+                        } else {
+                            start_frames.saturating_add(4800).min(total)
+                        };
+                        match unsafe { dec.decode_into(pcm, prime_target) } {
+                            Ok(mut more) => {
+                                let prog = Arc::new(ProgressiveSound {
+                                    sound: unsafe { sound_retain(s) },
+                                    ready: AtomicU32::new(dec.written_frames()),
+                                    done: AtomicBool::new(!more),
+                                    cancelled: AtomicBool::new(false),
+                                });
+                                let (mut replaced, mut replaced_prog) = (ptr::null_mut(), None);
+                                let mut attached = false;
+                                guard = MIXER.lock().unwrap();
+                                if guard.voices[job.voice].pending == job.token {
+                                    let stamp = guard.active_now();
+                                    let mut position =
+                                        pending_position(&guard.voices[job.voice], stamp);
+                                    if job.voice < CHANNELS
+                                        && !job.looping
+                                        && (job.stream
+                                            || total < 48000
+                                            || (position < 0.5
+                                                && guard.voices[job.voice].paused_total == 0.0))
+                                    {
+                                        position = 0.0;
+                                    }
+                                    let retained = unsafe { sound_retain(s) };
+                                    let res = start_voice(
+                                        &mut guard,
+                                        job.voice,
+                                        retained,
+                                        Some(Arc::clone(&prog)),
+                                        sr,
+                                        job.looping,
+                                        job.loop_start,
+                                        job.loop_end,
+                                        position,
+                                    );
+                                    replaced = res.0;
+                                    replaced_prog = res.1;
+                                    attached = true;
+                                }
+                                drop(guard);
+                                drop(replaced_prog);
+                                unsafe {
+                                    sound_release(replaced);
+                                }
+
+                                let mut ok = true;
+                                if attached {
+                                    while more && !prog.cancelled.load(Ordering::Relaxed) {
+                                        let next_target =
+                                            dec.written_frames().saturating_add(9600).min(total);
+                                        match unsafe { dec.decode_into(pcm, next_target) } {
+                                            Ok(m) => {
+                                                more = m;
+                                                prog.ready
+                                                    .store(dec.written_frames(), Ordering::Release);
+                                            }
+                                            Err(e) => {
+                                                ok = false;
+                                                platform::log_info(&format!(
+                                                    "progressive Opus decode error {}: {e}",
+                                                    job.name
+                                                ));
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    prog.ready.store(dec.written_frames(), Ordering::Release);
+                                    prog.done.store(true, Ordering::Release);
+                                    if ok
+                                        && !more
+                                        && !prog.cancelled.load(Ordering::Relaxed)
+                                        && dec.written_frames() == total
+                                    {
+                                        keep(&key, s, sr);
+                                    }
+                                }
+                                drop(prog);
+                                unsafe {
+                                    sound_release(s);
+                                }
+                                guard = MIXER.lock().unwrap();
+                                continue;
+                            }
+                            Err(e) => {
+                                decode_error_str = e.to_owned();
+                                unsafe {
+                                    sound_release(s);
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    decode_error_str = e.to_owned();
+                }
+            }
+        }
+
         if sound.is_null() {
             unsafe {
                 if !job.bytes.is_null() && platform::call_is_wav(job.bytes, job.length as usize) {
@@ -1548,11 +1740,12 @@ fn decoder_loop() {
             if sound.is_null() {
                 platform::log_info(&format!("could not decode {}", job.name));
             } else {
-                keep(&key, sound);
+                source_rate = unsafe { (*sound).rate };
+                keep(&key, sound, source_rate);
             }
         }
 
-        let mut replaced = ptr::null_mut();
+        let (mut replaced, mut replaced_prog) = (ptr::null_mut(), None);
         guard = MIXER.lock().unwrap();
         if sound.is_null() && guard.voices[job.voice].pending == job.token {
             guard.fail(&decode_error_str, &job.name);
@@ -1573,18 +1766,23 @@ fn decoder_loop() {
                 position = 0.0;
             }
             let retained = unsafe { sound_retain(sound) };
-            replaced = start_voice(
+            let res = start_voice(
                 &mut guard,
                 job.voice,
                 retained,
+                None,
+                source_rate,
                 job.looping,
                 job.loop_start,
                 job.loop_end,
                 position,
             );
+            replaced = res.0;
+            replaced_prog = res.1;
         }
         drop(guard);
 
+        drop(replaced_prog);
         unsafe {
             sound_release(replaced);
             sound_release(sound);
@@ -1608,14 +1806,16 @@ fn play_entry(
     loop_start: u32,
     loop_end: u32,
     offset: f64,
-    hit: *mut sound_t,
-) -> *mut sound_t {
-    if !hit.is_null() {
-        return start_voice(state, v, hit, looping, loop_start, loop_end, offset);
+    hit: (*mut sound_t, u32),
+) -> (*mut sound_t, Option<Arc<ProgressiveSound>>) {
+    if !hit.0.is_null() {
+        return start_voice(
+            state, v, hit.0, None, hit.1, looping, loop_start, loop_end, offset,
+        );
     }
     if state.jobs.len() == JOBS {
         state.fail("audio decode queue full", name);
-        return ptr::null_mut();
+        return (ptr::null_mut(), None);
     }
     state.tokens = state.tokens.wrapping_add(1);
     if state.tokens == 0 {
@@ -1649,7 +1849,7 @@ fn play_entry(
         name: name.to_owned(),
     });
     WAKE.notify_one();
-    ptr::null_mut()
+    (ptr::null_mut(), None)
 }
 
 fn video_voice(state: &mut MixerState, sprite: c_uint, claim: bool) -> Option<usize> {
@@ -1788,17 +1988,22 @@ pub unsafe extern "C" fn audio_shutdown() {
         let _ = h.join();
     }
     let mut to_release = Vec::new();
+    let mut to_drop_prog = Vec::new();
     {
         let mut state = MIXER.lock().unwrap();
         for i in 0..VOICES {
-            let s = stop_voice(&mut state, i);
+            let (s, p) = stop_voice(&mut state, i);
             if !s.is_null() {
                 to_release.push(s);
+            }
+            if let Some(p) = p {
+                to_drop_prog.push(p);
             }
         }
         state.video_sprite = [0; VIDEO_VOICES];
         state.flash_ids = [0; FLASH_VOICES];
     }
+    drop(to_drop_prog);
     {
         let mut cache = CACHE.lock().unwrap();
         for entry in cache.entries.drain(..) {
@@ -1833,12 +2038,14 @@ pub unsafe extern "C" fn audio_play(
     };
     let mut hit = name_str
         .as_deref()
-        .map(|s| cached(&cache_key_for(s, false)))
-        .unwrap_or(ptr::null_mut());
-    let (stopped, replaced);
+        .map(|s| cached_with_rate(&cache_key_for(s, false)))
+        .unwrap_or((ptr::null_mut(), 0));
+    let (stopped, stopped_prog, replaced, replaced_prog);
     {
         let mut state = MIXER.lock().unwrap();
-        stopped = stop_voice(&mut state, ch);
+        let st = stop_voice(&mut state, ch);
+        stopped = st.0;
+        stopped_prog = st.1;
         let sound_pack = state.sound_pack;
         let entry = if !name.is_null() && !sound_pack.is_null() {
             unsafe { pack_find(sound_pack, name) }
@@ -1847,7 +2054,7 @@ pub unsafe extern "C" fn audio_play(
         };
         if !entry.is_null() {
             let n = name_str.as_deref().unwrap_or("");
-            replaced = play_entry(
+            let rep = play_entry(
                 &mut state,
                 ch,
                 sound_pack,
@@ -1860,19 +2067,24 @@ pub unsafe extern "C" fn audio_play(
                 0.0,
                 hit,
             );
-            hit = ptr::null_mut();
+            replaced = rep.0;
+            replaced_prog = rep.1;
+            hit = (ptr::null_mut(), 0);
         } else {
             replaced = ptr::null_mut();
+            replaced_prog = None;
             if let Some(n) = name_str.as_deref() {
                 platform::log_info(&format!("missing sound {n}"));
                 state.fail("missing sound", n);
             }
         }
     }
+    drop(stopped_prog);
+    drop(replaced_prog);
     unsafe {
         sound_release(stopped);
         sound_release(replaced);
-        sound_release(hit);
+        sound_release(hit.0);
     }
 }
 
@@ -1889,12 +2101,14 @@ pub unsafe extern "C" fn audio_play_stream(channel: c_uint, name: *const c_char)
     };
     let mut hit = name_str
         .as_deref()
-        .map(|s| cached(&cache_key_for(s, true)))
-        .unwrap_or(ptr::null_mut());
-    let (stopped, replaced, extra);
+        .map(|s| cached_with_rate(&cache_key_for(s, true)))
+        .unwrap_or((ptr::null_mut(), 0));
+    let (stopped, stopped_prog, replaced, replaced_prog, extra);
     {
         let mut state = MIXER.lock().unwrap();
-        stopped = stop_voice(&mut state, ch);
+        let st = stop_voice(&mut state, ch);
+        stopped = st.0;
+        stopped_prog = st.1;
         let stream_pack = state.stream_pack;
         let entry = if !name.is_null() && !stream_pack.is_null() {
             unsafe { pack_find(stream_pack, name) }
@@ -1904,7 +2118,7 @@ pub unsafe extern "C" fn audio_play_stream(channel: c_uint, name: *const c_char)
         if !entry.is_null() {
             extra = unsafe { (*entry).extra };
             let n = name_str.as_deref().unwrap_or("");
-            replaced = play_entry(
+            let rep = play_entry(
                 &mut state,
                 ch,
                 stream_pack,
@@ -1917,20 +2131,25 @@ pub unsafe extern "C" fn audio_play_stream(channel: c_uint, name: *const c_char)
                 0.0,
                 hit,
             );
-            hit = ptr::null_mut();
+            replaced = rep.0;
+            replaced_prog = rep.1;
+            hit = (ptr::null_mut(), 0);
         } else {
             extra = 0;
             replaced = ptr::null_mut();
+            replaced_prog = None;
             if let Some(n) = name_str.as_deref() {
                 platform::log_info(&format!("missing stream {n}"));
                 state.fail("missing sound stream", n);
             }
         }
     }
+    drop(stopped_prog);
+    drop(replaced_prog);
     unsafe {
         sound_release(stopped);
         sound_release(replaced);
-        sound_release(hit);
+        sound_release(hit.0);
     }
     extra
 }
@@ -1953,10 +2172,11 @@ pub unsafe extern "C" fn audio_stop(channel: c_uint) {
     if ch >= CHANNELS {
         return;
     }
-    let old = {
+    let (old, old_prog) = {
         let mut state = MIXER.lock().unwrap();
         stop_voice(&mut state, ch)
     };
+    drop(old_prog);
     unsafe {
         sound_release(old);
     }
@@ -1995,13 +2215,14 @@ pub unsafe extern "C" fn audio_position_ms(channel: c_uint) -> i32 {
         return -1;
     }
     let mut latency = 0.0;
+    let mut have_ts = false;
     let s = STREAM.load(Ordering::SeqCst);
     let out_rate = OUTPUT_RATE.load(Ordering::SeqCst);
     if !s.is_null() && out_rate > 0 {
         unsafe {
             let mut ts_frame = 0i64;
             let mut ts_ns = 0i64;
-            let have_ts =
+            have_ts =
                 platform::stream_get_timestamp(s, libc::CLOCK_MONOTONIC, &mut ts_frame, &mut ts_ns)
                     == AAUDIO_OK;
             let written = platform::stream_get_frames_written(s);
@@ -2024,11 +2245,15 @@ pub unsafe extern "C" fn audio_position_ms(channel: c_uint) -> i32 {
     } else {
         unsafe { (*voice.sound).rate }
     };
+    // When AAudio provides hardware presentation timestamps, `latency = written_at - now`
+    // already shrinks as `now` advances; adding `(now - rendered_at)` on top would
+    // double-count inter-burst elapsed time. Only interpolate in the constant-buffer fallback.
+    let interp_anchor = if have_ts { 0.0 } else { voice.rendered_at };
     audio_presented_ms(
         voice.position,
         sound_rate,
         voice.rate,
-        voice.rendered_at,
+        interp_anchor,
         state.active_now(),
         latency,
         voice.paused || SUSPENDED.load(Ordering::SeqCst),
@@ -2053,17 +2278,22 @@ pub unsafe extern "C" fn audio_volume(volume: f32) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn audio_stop_all() {
     let mut to_release = Vec::new();
+    let mut to_drop_prog = Vec::new();
     {
         let mut state = MIXER.lock().unwrap();
         for i in 0..VOICES {
-            let s = stop_voice(&mut state, i);
+            let (s, p) = stop_voice(&mut state, i);
             if !s.is_null() {
                 to_release.push(s);
+            }
+            if let Some(p) = p {
+                to_drop_prog.push(p);
             }
         }
         state.video_sprite = [0; VIDEO_VOICES];
         state.flash_ids = [0; FLASH_VOICES];
     }
+    drop(to_drop_prog);
     for s in to_release {
         unsafe {
             sound_release(s);
@@ -2099,10 +2329,12 @@ pub unsafe extern "C" fn audio_play_video(sprite: c_uint, name: *const c_char, o
     };
     let mut hit = name_str
         .as_deref()
-        .map(|s| cached(&cache_key_for(s, false)))
-        .unwrap_or(ptr::null_mut());
+        .map(|s| cached_with_rate(&cache_key_for(s, false)))
+        .unwrap_or((ptr::null_mut(), 0));
     let mut stopped = ptr::null_mut();
+    let mut stopped_prog = None;
     let mut replaced = ptr::null_mut();
+    let mut replaced_prog = None;
     {
         let mut state = MIXER.lock().unwrap();
         let v = video_voice(&mut state, sprite, true);
@@ -2113,10 +2345,12 @@ pub unsafe extern "C" fn audio_play_video(sprite: c_uint, name: *const c_char, o
             ptr::null()
         };
         if let Some(idx) = v {
-            stopped = stop_voice(&mut state, idx);
+            let st = stop_voice(&mut state, idx);
+            stopped = st.0;
+            stopped_prog = st.1;
             if !entry.is_null() {
                 let n = name_str.as_deref().unwrap_or("");
-                replaced = play_entry(
+                let rep = play_entry(
                     &mut state,
                     idx,
                     sound_pack,
@@ -2129,14 +2363,18 @@ pub unsafe extern "C" fn audio_play_video(sprite: c_uint, name: *const c_char, o
                     offset,
                     hit,
                 );
-                hit = ptr::null_mut();
+                replaced = rep.0;
+                replaced_prog = rep.1;
+                hit = (ptr::null_mut(), 0);
             }
         }
     }
+    drop(stopped_prog);
+    drop(replaced_prog);
     unsafe {
         sound_release(stopped);
         sound_release(replaced);
-        sound_release(hit);
+        sound_release(hit.0);
     }
 }
 
@@ -2157,16 +2395,17 @@ pub unsafe extern "C" fn audio_video_rate(sprite: c_uint, rate: f64, gain: f32) 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn audio_stop_video(sprite: c_uint) {
-    let old = {
+    let (old, old_prog) = {
         let mut state = MIXER.lock().unwrap();
         if let Some(v) = video_voice(&mut state, sprite, false) {
             let s = stop_voice(&mut state, v);
             state.video_sprite[v - CHANNELS] = 0;
             s
         } else {
-            ptr::null_mut()
+            (ptr::null_mut(), None)
         }
     };
+    drop(old_prog);
     unsafe {
         sound_release(old);
     }
@@ -2185,17 +2424,21 @@ pub unsafe extern "C" fn audio_flash_update(id: u32, request: *const dg_flash_au
     };
     let mut hit = asset_info
         .as_ref()
-        .map(|(s, _)| cached(&cache_key_for(s, false)))
-        .unwrap_or(ptr::null_mut());
+        .map(|(s, _)| cached_with_rate(&cache_key_for(s, false)))
+        .unwrap_or((ptr::null_mut(), 0));
 
     let mut stopped = ptr::null_mut();
+    let mut stopped_prog = None;
     let mut replaced = ptr::null_mut();
+    let mut replaced_prog = None;
     {
         let mut state = MIXER.lock().unwrap();
         let mut slot = state.flash_ids.iter().position(|&x| x == id);
         if request.is_null() {
             if let Some(s) = slot {
-                stopped = stop_voice(&mut state, CHANNELS + VIDEO_VOICES + s);
+                let st = stop_voice(&mut state, CHANNELS + VIDEO_VOICES + s);
+                stopped = st.0;
+                stopped_prog = st.1;
                 state.flash_ids[s] = 0;
             }
         } else {
@@ -2221,7 +2464,9 @@ pub unsafe extern "C" fn audio_flash_update(id: u32, request: *const dg_flash_au
                         state.fail("missing Flash event sound", asset_name);
                         ok = false;
                     } else {
-                        stopped = stop_voice(&mut state, index);
+                        let st = stop_voice(&mut state, index);
+                        stopped = st.0;
+                        stopped_prog = st.1;
                         state.flash_ids[s] = id;
                         unsafe {
                             let req = &*request;
@@ -2249,7 +2494,7 @@ pub unsafe extern "C" fn audio_flash_update(id: u32, request: *const dg_flash_au
                             } else {
                                 0.0
                             };
-                            replaced = play_entry(
+                            let rep = play_entry(
                                 &mut state,
                                 index,
                                 sound_pack,
@@ -2262,7 +2507,9 @@ pub unsafe extern "C" fn audio_flash_update(id: u32, request: *const dg_flash_au
                                 offset,
                                 hit,
                             );
-                            hit = ptr::null_mut();
+                            replaced = rep.0;
+                            replaced_prog = rep.1;
+                            hit = (ptr::null_mut(), 0);
                         }
                     }
                 }
@@ -2277,10 +2524,12 @@ pub unsafe extern "C" fn audio_flash_update(id: u32, request: *const dg_flash_au
             }
         }
     }
+    drop(stopped_prog);
+    drop(replaced_prog);
     unsafe {
         sound_release(stopped);
         sound_release(replaced);
-        sound_release(hit);
+        sound_release(hit.0);
     }
 }
 
@@ -2432,12 +2681,16 @@ mod tests {
         DISCONNECTED.store(false, Ordering::SeqCst);
         store_master(1.0);
         let mut to_release = Vec::new();
+        let mut to_drop_prog = Vec::new();
         {
             let mut state = MIXER.lock().unwrap();
             for i in 0..VOICES {
-                let s = stop_voice(&mut state, i);
+                let (s, p) = stop_voice(&mut state, i);
                 if !s.is_null() {
                     to_release.push(s);
+                }
+                if let Some(p) = p {
+                    to_drop_prog.push(p);
                 }
                 state.voices[i] = Voice::default();
                 state.gains[i] = 1.0;
@@ -2848,5 +3101,69 @@ mod tests {
 
         STREAM.store(ptr::null_mut(), Ordering::SeqCst);
         platform::set_aaudio_shims(None);
+    }
+
+    #[test]
+    fn hardware_timestamp_position_does_not_double_count_inter_burst_time() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        reset_mixer_and_cache();
+
+        static FAKE_NOW_MS: AtomicI32 = AtomicI32::new(10_000);
+        fn fake_now() -> f64 {
+            f64::from(FAKE_NOW_MS.load(Ordering::SeqCst)) / 1000.0
+        }
+        unsafe fn fake_ts(
+            _s: *mut AAudioStream,
+            _clock: libc::clockid_t,
+            frame: *mut i64,
+            ns: *mut i64,
+        ) -> aaudio_result_t {
+            unsafe {
+                *frame = 48_000;
+                *ns = 10_000_000_000; // 10.000 s
+            }
+            AAUDIO_OK
+        }
+        unsafe fn fake_written(_s: *mut AAudioStream) -> i64 {
+            // 1920 frames (40 ms) ahead of frame 48_000 => written_at = 10.040 s
+            49_920
+        }
+        unsafe fn fake_buf(_s: *mut AAudioStream) -> i32 {
+            1920
+        }
+
+        platform::set_clock_shim(Some(fake_now));
+        platform::set_aaudio_shims(Some(platform::AAudioShims {
+            stream_get_timestamp: fake_ts,
+            stream_get_frames_written: fake_written,
+            stream_get_buffer_size_in_frames: fake_buf,
+            ..platform::AAudioShims::default()
+        }));
+
+        let s = alloc_test_sound(48_000, 1, 96_000, 0);
+        OUTPUT_RATE.store(48_000, Ordering::SeqCst);
+        STREAM.store(1usize as *mut AAudioStream, Ordering::SeqCst);
+        {
+            let mut state = MIXER.lock().unwrap();
+            state.voices[0].sound = s;
+            state.voices[0].position = 48_000.0; // mixed up to 1.000 s
+            state.voices[0].rate = 1.0;
+            state.voices[0].rendered_at = 10.000;
+        }
+
+        // At t = 10.000 s: latency = 40 ms => presented = 960 ms.
+        FAKE_NOW_MS.store(10_000, Ordering::SeqCst);
+        let p0 = unsafe { audio_position_ms(0) };
+        assert!((p0 - 960).abs() <= 1, "at t=10.000 expected 960ms, got {p0}");
+
+        // 20 ms later (t = 10.020 s, before next burst): must advance by +20 ms (to 980 ms),
+        // NOT +40 ms (which happened when interp_s double-counted against hardware timestamp latency).
+        FAKE_NOW_MS.store(10_020, Ordering::SeqCst);
+        let p1 = unsafe { audio_position_ms(0) };
+        assert!((p1 - 980).abs() <= 1, "at t=10.020 expected 980ms, got {p1}");
+
+        reset_mixer_and_cache();
+        platform::set_aaudio_shims(None);
+        platform::set_clock_shim(None);
     }
 }

@@ -15,6 +15,7 @@ android-validation = []
 
 [dependencies]
 director64-runtime = { path = "../../../runtime" }
+fabric_opus = "0.1.3"
 jni-sys = "0.3"
 libc = "0.2"
 miniz_oxide = "0.8"
