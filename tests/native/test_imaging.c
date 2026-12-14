@@ -361,6 +361,7 @@ int main(void) {
     lv_t m1 = lv_make(LV_MEMBER, DG_ID(1, 1, 1));
     lv_t im1 = lv_get(&values, NULL, "image", m1);
     assert(!values.failed && lv_type(im1) == LV_IMAGE);
+    assert(lv_type(lv_get(&values, NULL, "paletteref", im1)) == LV_SYMBOL);
     assert(pixel(im1, 1, 0) == 0x010000);
     lv_t ml = lv_get(&values, NULL, "markerlist", (lv_t){0});
     assert(!values.failed && lv_type(ml) == LV_PROPLIST);

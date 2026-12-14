@@ -8,20 +8,23 @@ use core::ffi::{c_char, c_int, c_uint, c_void};
 use crate::c_abi::{
     DG_AMP_ROOT, DG_BEHAVIOR_ROOT, DG_FIELD_TEXT_ROOT, DG_FILES, DG_FLASH_OBJECTS, DG_FLASH_ROOT,
     DG_SOUND_CHANNELS, DG_SOUND_QUEUE, DG_SPRITES, DG_TIMEOUT_ROOT, DG_TIMEOUTS, LN__LEVEL0,
-    LN__ROOT, LN_ABBRDATE, LN_ACTORLIST, LN_ALERTHOOK, LN_ALIGNMENT, LN_AMPVALUE,
-    LN_APPLICATIONNAME, LN_BAACTIVEWINDOW, LN_BAADMINISTRATOR, LN_BACOPYFILE,
-    LN_BACOPYFILEPROGRESS, LN_BACPUINFO, LN_BACREATEFOLDER, LN_BADELETEFILE, LN_BADISABLEMOUSE,
-    LN_BADISKINFO, LN_BAFILEAGE, LN_BAFILEEXISTS, LN_BAFILELIST, LN_BAFILEPERMISSIONS,
-    LN_BAFINDDRIVE, LN_BAFINDWINDOW, LN_BAFLUSHINI, LN_BAFOLDEREXIST, LN_BAFOLDEREXISTS,
-    LN_BAFOLDERLIST, LN_BAFREECURSOR, LN_BAGETFILENAME, LN_BAGETVOLUME, LN_BAMSGBOX,
-    LN_BAMULTIDISPLAYINFO, LN_BAOPENFILE, LN_BAPLACECURSOR, LN_BAPROMPT, LN_BAREADBINFILE,
-    LN_BAREADFILE, LN_BAREADINI, LN_BAREADREGSTRING, LN_BAREGISTER, LN_BARENAMEFILE,
-    LN_BARESTRICTCURSOR, LN_BASCREENINFO, LN_BASETDISPLAY, LN_BASETDISPLAYEX,
-    LN_BASETFILEATTRIBUTES, LN_BASETFILEPERMISSIONS, LN_BASETWALLPAPER, LN_BASTAGEHANDLE,
-    LN_BASYSFOLDER, LN_BASYSTEMTIME, LN_BAVERSION, LN_BAWINDOWINFO, LN_BAWINHANDLE, LN_BAWRITEFILE,
-    LN_BAWRITEINI, LN_BLUE, LN_CHUNKFORECOLOR, LN_CLOSE, LN_COPYFILE, LN_CUEPOINTNAMES,
+    LN__ROOT, LN_ABBRDATE, LN_ACTIVEXCONTROLQUERY, LN_ACTORLIST, LN_ALERTHOOK, LN_ALIGNMENT,
+    LN_AMPVALUE, LN_APPLICATIONNAME, LN_BAACTIVEWINDOW, LN_BAADMINISTRATOR, LN_BACOPYFILE,
+    LN_BACOPYFILEPROGRESS, LN_BACPUINFO, LN_BACREATEFOLDER, LN_BADELETEFILE, LN_BADELETEFOLDER,
+    LN_BADISABLEMOUSE, LN_BADISKINFO, LN_BAFILEAGE, LN_BAFILEATTRIBUTES, LN_BAFILEEXISTS,
+    LN_BAFILELIST, LN_BAFILEPERMISSIONS, LN_BAFINDDRIVE, LN_BAFINDWINDOW, LN_BAFLUSHINI,
+    LN_BAFOLDEREXIST, LN_BAFOLDEREXISTS, LN_BAFOLDERLIST, LN_BAFREECURSOR, LN_BAGETFILENAME,
+    LN_BAGETVOLUME, LN_BAMSGBOX, LN_BAMULTIDISPLAYINFO, LN_BAOPENFILE, LN_BAPLACECURSOR,
+    LN_BAPRINTFILE, LN_BAPROMPT, LN_BAREADBINFILE, LN_BAREADFILE, LN_BAREADINI, LN_BAREADREGSTRING,
+    LN_BAREGISTER, LN_BARENAMEFILE, LN_BARESTRICTCURSOR, LN_BASCREENINFO, LN_BASETDISPLAY,
+    LN_BASETDISPLAYEX, LN_BASETFILEATTRIBUTES, LN_BASETFILEPERMISSIONS, LN_BASETMULTIDISPLAY,
+    LN_BASETWALLPAPER, LN_BASHELL, LN_BASTAGEHANDLE, LN_BASYSFOLDER, LN_BASYSTEMTIME, LN_BAVERSION,
+    LN_BAWINDOWINFO, LN_BAWINHANDLE, LN_BAWRITEFILE, LN_BAWRITEINI, LN_BAWRITEREGSTRING,
+    LN_BAXCOPY, LN_BAXDELETE, LN_BLUE, LN_CHUNKFORECOLOR, LN_CLOSE, LN_COLORTYPE, LN_COPYFILE,
+    LN_CUEPOINTNAMES,
     LN_CUEPOINTTIMES, LN_CURRENTTIME, LN_DATE, LN_DEBUGPLAYBACKENABLED, LN_DESKTOPRECTLIST,
-    LN_DISTANCETO, LN_DRAWRECT, LN_DURATION, LN_EDITABLE, LN_ENDFRAME, LN_FILENAME, LN_FINDLABEL,
+    LN_DISTANCETO, LN_DOSGETDISPLAY, LN_DOSGETDISPLAYMODE, LN_DOSREGISTER, LN_DOSSETDISPLAY,
+    LN_DRAWRECT, LN_DURATION, LN_EDITABLE, LN_ENDFRAME, LN_FILENAME, LN_FINDLABEL,
     LN_FLUSHINPUTEVENTS, LN_FORGET, LN_FRAME, LN_FRAMECOUNT, LN_FRAMESOUND1, LN_FRAMESOUND2,
     LN_FRAMETEMPO, LN_FREEBLOCK, LN_FREEBYTES, LN_FX_ERRORNUMBER, LN_FX_ERRORSTRING,
     LN_FX_FILEDELETE, LN_FX_FILEEXISTS, LN_FX_FILEGETWRITESTATE, LN_FX_FILEOPENDIALOG,
@@ -30,14 +33,15 @@ use crate::c_abi::{
     LN_FX_VOLUMEISREMOVABLE, LN_FX_VOLUMESTOLIST, LN_GETERROR, LN_GETFLASHPROPERTY, LN_GETNETTEXT,
     LN_GETOSDIRECTORY, LN_GETPLAYLIST, LN_GETPREFERENCES, LN_GETSECTION, LN_GETTEXTFORMAT,
     LN_GETVARIABLE, LN_GLOBALS, LN_GOTOANDPLAY, LN_GOTOANDSTOP, LN_GOTOFRAME, LN_GOTONETPAGE,
-    LN_GREEN, LN_HALT, LN_HANDLERS, LN_HILITE, LN_HYPERLINKS, LN_IDLEHANDLERPERIOD, LN_INFLATE,
+    LN_GREEN, LN_HALT, LN_HANDLERS, LN_HILITE, LN_HYPERLINKS, LN_IDLEHANDLERPERIOD, LN_IMAGE,
+    LN_INFLATE,
     LN_INSTALLMENU, LN_ISBUSY, LN_JS_CLEARGARBAGE, LN_JS_INT2HEX, LN_LABEL, LN_LASTCHANNEL,
     LN_LASTFRAME, LN_LINEHEIGHT, LN_LINEPOSTOLOCV, LN_LOADPROPSFROMDISK, LN_LOCTOCHARPOS,
     LN_LOCVTOLINEPOS, LN_LONGTIME, LN_MAPSTAGETOMEMBER, LN_MEDIABUSY, LN_MEMORYSIZE, LN_MENU,
     LN_MILLISECONDS, LN_MODAL, LN_MOUSEOVERBUTTON, LN_MOVE, LN_MOVETOFRONT, LN_MOVIERATE,
-    LN_MOVIETIME, LN_NAME, LN_NETDONE, LN_NETERROR, LN_NETTEXTRESULT, LN_NEW, LN_NUMBEROFCASTLIBS,
+    LN_MOVIETIME, LN_MT_CHANGERES, LN_MT_GETDISPLAYSETTINGS, LN_NAME, LN_NETDONE, LN_NETERROR, LN_NETTEXTRESULT, LN_NEW, LN_NUMBEROFCASTLIBS,
     LN_NUMBEROFMEMBERS, LN_OPEN, LN_PALETTEINDEX, LN_PARAM, LN_PARAMCOUNT, LN_PARSESTRING,
-    LN_PAUSE, LN_PERIOD, LN_PERSISTENT, LN_PLATFORM, LN_PLAY, LN_PLAYING, LN_PLAYNEXT,
+    LN_PAUSE, LN_PERIOD, LN_PERSISTENT, LN_PICTURE, LN_PLATFORM, LN_PLAY, LN_PLAYING, LN_PLAYNEXT,
     LN_POINTTOCHAR, LN_POINTTOLINE, LN_POINTTOWORD, LN_POSTNETTEXT, LN_PRELOAD, LN_PRELOADCAST,
     LN_PRELOADMEMBER, LN_PRELOADNETTHING, LN_PRINTFROM, LN_QUEUE, LN_QUICKTIMEVERSION,
     LN_RANDOMSEED, LN_READ, LN_RECT, LN_RED, LN_REGISTER, LN_RESOLUTION, LN_REWIND, LN_ROLLOVER,
@@ -2056,6 +2060,58 @@ pub unsafe extern "C" fn d10_get(
             };
             return true;
         }
+        if otype == LV_SPRITE && ln == LN_DURATION {
+            let s = dg_sprite(d, owner);
+            let m = if !s.is_null() && (*s).value.type_ != 0 {
+                dg_member(d, (*s).value.member)
+            } else {
+                core::ptr::null()
+            };
+            if dg_is_video(m) {
+                *out = lv_num(if (*m).source_xtra == 3 {
+                    (f64::from((*m).samples) * 10.0 / 6.0).floor()
+                } else {
+                    (f64::from((*m).samples) / 10.0).floor()
+                });
+                return true;
+            }
+            if !m.is_null() && (*m).type_ == 6 {
+                *out = lv_num(if (*m).rate != 0 {
+                    (f64::from((*m).samples) * 1000.0 / f64::from((*m).rate)).floor()
+                } else {
+                    0.0
+                });
+                return true;
+            }
+            *out = lv_num(0.0);
+            return true;
+        }
+        if otype == LV_MEMBER && ln == LN_SELECTION {
+            let elems = [lv_num(f64::from((*d).sel_start)), lv_num(f64::from((*d).sel_end))];
+            *out = lv_list(r, 2, elems.as_ptr(), false);
+            return true;
+        }
+        if otype == LV_SPRITE && ln == LN_EDITABLE {
+            let ch = lv_id(owner);
+            let ed = if ch >= 0 && (ch as u32) < DG_SPRITES {
+                let ov = (*d).sprite_editable[ch as usize];
+                if ov != 0 {
+                    ov > 0
+                } else {
+                    let s = dg_sprite(d, owner);
+                    let m = if !s.is_null() && (*s).value.type_ != 0 {
+                        dg_member(d, (*s).value.member)
+                    } else {
+                        core::ptr::null()
+                    };
+                    !m.is_null() && (*m).editable
+                }
+            } else {
+                false
+            };
+            *out = lv_num(if ed { 1.0 } else { 0.0 });
+            return true;
+        }
         if otype == LV_MEMBER && matches!(ln, LN_DURATION | LN_VIDEOWIDTH | LN_VIDEOHEIGHT) {
             let m = dg_member(d, lv_id(owner) as u32);
             if dg_is_video(m) {
@@ -2172,6 +2228,10 @@ pub unsafe extern "C" fn d10_get(
         }
         if otype == LV_COLOR && ln == LN_PALETTEINDEX {
             *out = lv_num(f64::from(d85_nearest_index(d, lv_id(owner) as u32) as i32));
+            return true;
+        }
+        if otype == LV_COLOR && ln == LN_COLORTYPE {
+            *out = lv_symbol(r, c"rgb".as_ptr());
             return true;
         }
         if otype == LV_MEMBER && matches!(ln, LN_CUEPOINTTIMES | LN_CUEPOINTNAMES) {
@@ -2377,6 +2437,22 @@ pub unsafe extern "C" fn d10_get(
                 }
                 LN_SCORESELECTION => {
                     *out = lv_list(r, 0, core::ptr::null(), false);
+                    return true;
+                }
+                LN_ALERTHOOK => {
+                    *out = 0;
+                    return true;
+                }
+                LN_DEBUGPLAYBACKENABLED => {
+                    *out = lv_num(0.0);
+                    return true;
+                }
+                LN_RANDOMSEED => {
+                    *out = lv_num(f64::from((*r).random_state));
+                    return true;
+                }
+                LN_SOUNDKEEPDEVICE | LN_USEFASTQUADS => {
+                    *out = lv_num(1.0);
                     return true;
                 }
                 LN_FRAMESOUND1 | LN_FRAMESOUND2 => {
@@ -2745,6 +2821,10 @@ pub unsafe extern "C" fn d10_get(
                 *out = lv_text(r, c"".as_ptr(), false);
                 true
             }
+            LN_PICTURE | LN_IMAGE => {
+                *out = lv_make(LV_IMAGE, 0);
+                true
+            }
             LN_CLOSE => {
                 (*d).window_open = false;
                 (*d).window_visible = false;
@@ -2822,10 +2902,14 @@ pub unsafe extern "C" fn d10_set(
                     (*d).idle_handler_period = lv_integer(r, value);
                     return true;
                 }
+                LN_RANDOMSEED => {
+                    let s = lv_integer(r, value) as u32;
+                    (*r).random_state = if s != 0 { s } else { 1 };
+                    return true;
+                }
                 LN_DEBUGPLAYBACKENABLED
                 | LN_SOUNDDEVICE
                 | LN_SOUNDKEEPDEVICE
-                | LN_RANDOMSEED
                 | LN_USEFASTQUADS
                 | LN_SCORESELECTION => return true,
                 LN_TIMEOUTLENGTH => {
@@ -3066,6 +3150,22 @@ pub unsafe extern "C" fn d10_set(
             return true;
         }
         if otype == LV_MEMBER && ln == LN_SELECTION {
+            return true;
+        }
+        if otype == LV_COLOR
+            && matches!(
+                ln,
+                LN_RED | LN_GREEN | LN_BLUE | LN_PALETTEINDEX | LN_COLORTYPE
+            )
+        {
+            return true;
+        }
+        if otype == LV_SPRITE && ln == LN_FRAME {
+            let args = [owner, value];
+            let mut ignored: lv_t = 0;
+            if !linked_call(d, c"gotoframe".as_ptr(), 2, args.as_ptr(), &mut ignored) {
+                let _ = d10_call(d, c"sprite_go".as_ptr(), 2, args.as_ptr(), &mut ignored);
+            }
             return true;
         }
         if otype == LV_SPRITE
@@ -5077,13 +5177,66 @@ pub unsafe extern "C" fn d10_call(
                 | LN_BAWINHANDLE
                 | LN_BASETDISPLAY
                 | LN_BASETDISPLAYEX
+                | LN_BASETMULTIDISPLAY
                 | LN_BAACTIVEWINDOW
+                | LN_BAWRITEREGSTRING
+                | LN_BADELETEFOLDER
+                | LN_DOSREGISTER
+                | LN_DOSSETDISPLAY
+                | LN_MT_CHANGERES
         ) {
             *out = lv_num(1.0);
             return true;
         }
-        if ln == LN_BAFINDWINDOW {
+        if matches!(
+            ln,
+            LN_BAFINDWINDOW
+                | LN_BAFILEATTRIBUTES
+                | LN_BAPRINTFILE
+                | LN_BASHELL
+                | LN_BAXCOPY
+                | LN_BAXDELETE
+                | LN_ACTIVEXCONTROLQUERY
+        ) {
             *out = lv_num(0.0);
+            return true;
+        }
+        if ln == LN_DOSGETDISPLAY || ln == LN_MT_GETDISPLAYSETTINGS {
+            let sw = if (*d).profile.stage_width != 0 {
+                f64::from((*d).profile.stage_width)
+            } else {
+                800.0
+            };
+            let sh = if (*d).profile.stage_height != 0 {
+                f64::from((*d).profile.stage_height)
+            } else {
+                600.0
+            };
+            let mode = if ln == LN_DOSGETDISPLAY {
+                [lv_num(sw), lv_num(sh), lv_num(32.0), lv_num(60.0)]
+            } else {
+                [lv_num(sw), lv_num(sh), lv_num(60.0), lv_num(32.0)]
+            };
+            *out = lv_list(r, 4, mode.as_ptr(), false);
+            return true;
+        }
+        if ln == LN_DOSGETDISPLAYMODE && argc >= 1 {
+            if lv_integer(r, args[0]) == 1 {
+                let sw = if (*d).profile.stage_width != 0 {
+                    f64::from((*d).profile.stage_width)
+                } else {
+                    800.0
+                };
+                let sh = if (*d).profile.stage_height != 0 {
+                    f64::from((*d).profile.stage_height)
+                } else {
+                    600.0
+                };
+                let mode = [lv_num(sw), lv_num(sh), lv_num(32.0), lv_num(60.0)];
+                *out = lv_list(r, 4, mode.as_ptr(), false);
+            } else {
+                *out = lv_list(r, 0, core::ptr::null(), false);
+            }
             return true;
         }
         if ln == LN_BACPUINFO && argc == 1 {

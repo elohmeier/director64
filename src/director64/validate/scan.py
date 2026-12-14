@@ -1716,7 +1716,67 @@ NATIVE_TRACE_ANOMALY_PREFIXES: tuple[str, ...] = (
     "TEXT_TARGET_DISAPPEARED",
     "FLASH_FORMAT_RANGE_PENDING",
     "SCORE_PALETTE_UNAVAILABLE ",
+    "VOID_PROPERTY_WRITE",
+    "SOUND_PLAY_EMPTY",
 )
+
+
+def _find_aot_compiler() -> Path | None:
+    root = repository()
+    for rel in (
+        "compiler/target/release/director64-aot",
+        "compiler/target/debug/director64-aot",
+    ):
+        cand = root / rel
+        if cand.is_file():
+            return cand
+    return None
+
+
+def audit_dataflow_verify(
+    program_path: Path, model_path: Path | None = None
+) -> tuple[list[GlitchFinding], dict | None]:
+    """Run the Rust whole-script dataflow verifier (`director64-aot verify`)."""
+    if not program_path.is_file() or not model_path or not model_path.is_file():
+        return [], None
+    compiler = _find_aot_compiler()
+    if compiler is None:
+        return [], None
+    proc = subprocess.run(
+        [str(compiler), "verify", str(program_path), str(model_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return [], None
+    report = json.loads(proc.stdout)
+    findings: list[GlitchFinding] = []
+    for item in report.get("findings", ()):
+        movie = str(item.get("movie", ""))
+        member = int(item.get("member", 0))
+        handler = str(item.get("handler", ""))
+        line = int(item.get("line", 0))
+        kind = str(item.get("kind", "dataflow_error"))
+        detail = str(item.get("detail", ""))
+        via_df = bool(item.get("via_dataflow", False))
+        findings.append(
+            GlitchFinding(
+                kind=kind,
+                severity="error",
+                movie=movie,
+                frame=0,
+                context=f"verify:{movie}:{member}:{handler}",
+                summary=detail,
+                details={
+                    "member": member,
+                    "handler": handler,
+                    "line": line,
+                    "via_dataflow": via_df,
+                },
+            )
+        )
+    return findings, report.get("obligations")
 
 
 def detect_native_traces(
@@ -2165,6 +2225,8 @@ def scan_game(
     findings.extend(audit_typed_members_and_methods(program_path))
     findings.extend(audit_member_constructors(program_path, model_path))
     findings.extend(audit_profile_gating(program_path, model_path))
+    df_findings, proof_obligations = audit_dataflow_verify(program_path, model_path)
+    findings.extend(df_findings)
     total_movies = 0
     if model_path.is_file():
         model_meta = json.loads(model_path.read_text(encoding="utf-8"))
@@ -2446,6 +2508,7 @@ def scan_game(
         "finding_count": len(deduped),
         "error_count": sum(1 for f in deduped if f.severity == "error"),
         "warning_count": sum(1 for f in deduped if f.severity == "warning"),
+        "proof_obligations": proof_obligations,
         "findings": [f.to_dict() for f in deduped],
         "visits": visits,
     }

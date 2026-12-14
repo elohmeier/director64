@@ -3,6 +3,7 @@ _root
 abbrdate
 abort
 abs
+activexcontrolquery
 actorlist
 add
 addat
@@ -33,9 +34,11 @@ bacopyfileprogress
 bacpuinfo
 bacreatefolder
 badeletefile
+badeletefolder
 badisablemouse
 badiskinfo
 bafileage
+bafileattributes
 bafileexists
 bafilelist
 bafilepermissions
@@ -52,6 +55,7 @@ bamsgbox
 bamultidisplayinfo
 baopenfile
 baplacecursor
+baprintfile
 baprompt
 bareadbinfile
 bareadfile
@@ -65,7 +69,9 @@ basetdisplay
 basetdisplayex
 basetfileattributes
 basetfilepermissions
+basetmultidisplay
 basetwallpaper
+bashell
 bastagehandle
 basysfolder
 basystemtime
@@ -74,7 +80,11 @@ bawindowinfo
 bawinhandle
 bawritefile
 bawriteini
+bawriteregstring
+baxcopy
+baxdelete
 beep
+bgallkeys
 bgcolor
 bitand
 bitdepth
@@ -118,6 +128,7 @@ closexlib
 color
 colordepth
 colorqd
+colortype
 commanddown
 comments
 constrainh
@@ -160,6 +171,7 @@ desktoprectlist
 digitalvideotimescale
 directoryexists
 directorytolist
+directtostage
 displayopen
 displaysave
 dispose
@@ -169,6 +181,10 @@ do
 dojobsetup
 dontpassevent
 dopagesetup
+dosgetdisplay
+dosgetdisplaymode
+dosregister
+dossetdisplay
 doubleclick
 draw
 drawline
@@ -346,6 +362,7 @@ left
 length
 line
 linecount
+linedirection
 lineheight
 linepostolocv
 linesize
@@ -401,6 +418,8 @@ moviename
 moviepath
 movierate
 movietime
+mt_changeres
+mt_getdisplaysettings
 name
 netdone
 neterror
@@ -520,6 +539,7 @@ scoreselection
 script
 scriptingxtralist
 scriptinstancelist
+scriptsenabled
 scripttype
 scroll
 scrollbyline
@@ -532,6 +552,7 @@ selend
 selstart
 sendallsprites
 sendsprite
+set_color_prop
 setalpha
 setaprop
 setat
@@ -558,6 +579,7 @@ settextsize
 settextstyle
 setvariable
 shape
+shapetype
 shiftdown
 shortdate
 shorttime
@@ -669,3 +691,4 @@ writestring
 xmlerror
 xtra
 xtralist
+zoombox

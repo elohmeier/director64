@@ -33,7 +33,8 @@ use crate::c_abi::{
     LN_INTEGERP, LN_INTERSECT, LN_INTERSECTS, LN_ITEMDELIMITER, LN_LENGTH, LN_LIST, LN_LISTP,
     LN_LOG, LN_MAP, LN_MAX, LN_MAXINTEGER, LN_MEMBER, LN_MIN, LN_NEW, LN_NOTHING, LN_NUMTOCHAR,
     LN_OBJECTP, LN_OFFSET, LN_PI, LN_POINT, LN_POWER, LN_RANDOM, LN_RECT, LN_RESULT, LN_RGB,
-    LN_SAVE, LN_SCRIPT, LN_SETAPROP, LN_SETAT, LN_SETPROP, LN_SIN, LN_SORT, LN_SQRT, LN_STRING,
+    LN_SAVE, LN_SCRIPT, LN_SET_COLOR_PROP, LN_SETAPROP, LN_SETAT, LN_SETPROP, LN_SIN, LN_SORT,
+    LN_SQRT, LN_STRING,
     LN_STRINGP,
     LN_SYMBOL, LN_SYMBOLP, LN_TAN, LN_TEXT, LN_TEXT_RANGE, LN_UNION, LN_VALUE, LN_VOIDP, LN_WIDTH,
     LN_XTRA, LV_BYTES, LV_CALL, LV_CALL_SLOTS, LV_CASTLIB, LV_COLOR, LV_CONTINUE,
@@ -4780,6 +4781,36 @@ unsafe fn builtin(
     if ln == LN_CHARS {
         arity!(3);
         *result = lv_chunk(r, c"char".as_ptr(), *args, *args.add(1), *args.add(2));
+        return true;
+    }
+    if ln == LN_SET_COLOR_PROP && argc == 3 {
+        let owner = *args;
+        let prop = lv_cstr(r, *args.add(1));
+        let val = *args.add(2);
+        if lv_type(owner) == LV_COLOR {
+            let mut rgb = (lv_id(owner) as u32) & 0x00ff_ffff;
+            let comp = lv_integer(r, val).clamp(0, 255) as u32;
+            if equal_text_bytes(prop, b"red") {
+                rgb = (rgb & 0x0000_ffff) | (comp << 16);
+            } else if equal_text_bytes(prop, b"green") {
+                rgb = (rgb & 0x00ff_00ff) | (comp << 8);
+            } else if equal_text_bytes(prop, b"blue") {
+                rgb = (rgb & 0x00ff_ff00) | comp;
+            } else if equal_text_bytes(prop, b"paletteindex") {
+                let mut pal_val: lv_t = 0;
+                let mut yld = false;
+                if let Some(call_fn) = (*r).services.call
+                    && call_fn(r, c"paletteindex".as_ptr(), 1, &val, &mut pal_val, &mut yld)
+                    && lv_type(pal_val) == LV_COLOR
+                {
+                    rgb = (lv_id(pal_val) as u32) & 0x00ff_ffff;
+                }
+            }
+            *result = lv_make(LV_COLOR, rgb as i32);
+            return true;
+        }
+        lv_set(r, ptr::null_mut(), prop, owner, val);
+        *result = owner;
         return true;
     }
     if ln == LN_HEXSTRING && argc == 1 && lv_type(*args) == LV_COLOR {

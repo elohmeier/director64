@@ -9,7 +9,8 @@ use core::ffi::{c_char, c_int, c_uint};
 use crate::c_abi::{
     DG_SPRITES, LN_ADDVERTEX, LN_BITDEPTH, LN_CENTERREGPOINT, LN_COPYPIXELS, LN_COPYTOCLIPBOARD,
     LN_CROP, LN_DEPTH, LN_DRAW, LN_DUPLICATE, LN_EXTRACTALPHA, LN_FILL, LN_FILLCOLOR, LN_FLOODFILL,
-    LN_GETPIXEL, LN_HEIGHT, LN_IMAGE, LN_PASTECLIPBOARDINTO, LN_PICTURE, LN_RECT, LN_REGPOINT,
+    LN_GETPIXEL, LN_HEIGHT, LN_IMAGE, LN_PALETTEREF, LN_PASTECLIPBOARDINTO, LN_PICTURE, LN_RECT,
+    LN_REGPOINT,
     LN_SETALPHA, LN_SETPIXEL, LN_STROKECOLOR, LN_TRIMWHITESPACE, LN_USEALPHA, LN_VERTEXLIST,
     LN_WIDTH, LV_COLOR, LV_IMAGE, LV_LIST, LV_MEMBER, LV_NUMBER, LV_PROPLIST, LV_SYMBOL, LV_VOID,
     dg_cast_t, dg_image_entry_t, dg_imaging_t, dg_loaded, dg_member, dg_member_t, dg_pixel_image_t,
@@ -973,6 +974,7 @@ unsafe fn imaging_bytes(d: *const dg_runtime_t) -> usize {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn dg_images_dispose(d: *mut dg_runtime_t) {
     unsafe {
+        crate::director::core::dg_member_overrides_clear(d);
         let store = imaging_store(d);
         if store.is_null() {
             return;
@@ -2264,6 +2266,18 @@ pub unsafe extern "C" fn dg_imaging_get(
             *out = lv_num(f64::from(depth as i32));
             return true;
         }
+        if otype == LV_MEMBER && ln == LN_USEALPHA {
+            let id = lv_id(owner) as u32;
+            let live = dg_imaging_member(d, id);
+            let m = dg_member(d, id);
+            let use_alpha = if !live.is_null() {
+                (*live).image.use_alpha
+            } else {
+                !m.is_null() && (*m).palette_count == 0
+            };
+            *out = lv_num(if use_alpha { 1.0 } else { 0.0 });
+            return true;
+        }
         if otype == LV_MEMBER && (ln == LN_IMAGE || ln == LN_PICTURE) {
             *out = imaging_value(dg_imaging_read(d, lv_id(owner) as u32));
             return true;
@@ -2306,7 +2320,7 @@ pub unsafe extern "C" fn dg_imaging_get(
             *out = lv_num(f64::from((*p).image.depth as i32));
         } else if cstr_eq_ci(name, b"alphadepth") {
             *out = lv_num(if (*p).image.use_alpha { 8.0 } else { 0.0 });
-        } else if cstr_eq_ci(name, b"palette") {
+        } else if cstr_eq_ci(name, b"palette") || ln == LN_PALETTEREF {
             *out = lv_symbol(
                 (*d).values,
                 if (*p).image.grayscale {

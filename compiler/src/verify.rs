@@ -19,7 +19,7 @@ use crate::api_spec_gen::{
     self, Gate, builtin_call_spec, builtin_method_spec, gated_call_gate, has_receiver_methods,
     has_receiver_setters, is_known_receiver, is_receiver_authoring_only, is_the_get_authoring_only,
     is_the_set_authoring_only, member_ctor_spec, receiver_get_gate, receiver_method_spec,
-    receiver_set_gate, the_get_gate, the_set_gate,
+    receiver_set_gate, the_get_gate, the_set_gate, xtra_call_gate,
 };
 use crate::ast::{Expr, Handler, Program, Stmt, StmtKind};
 use crate::scene::Profile;
@@ -35,8 +35,11 @@ pub enum AbsType {
     PropList,
     CastLib,
     Color,
+    Date,
     Image,
     Member,
+    Point,
+    Rect,
     Script,
     Sound,
     Sprite,
@@ -44,7 +47,33 @@ pub enum AbsType {
     Timeout,
     Window,
     Xtra,
+    XtraInst(&'static str),
     Top,
+}
+
+fn xtra_receiver_kind(name: &str) -> Option<&'static str> {
+    match name.to_ascii_lowercase().as_str() {
+        "fileio" => Some("xtra_fileio"),
+        "printomatic" => Some("xtra_printomatic"),
+        "sharpexport" => Some("xtra_sharpexport"),
+        "directimage" => Some("xtra_directimage"),
+        "mui" => Some("xtra_mui"),
+        "paintx" => Some("xtra_paintx"),
+        "xmlparser" => Some("xtra_xmlparser"),
+        "glu32" => Some("xtra_glu32"),
+        "amplitude" => Some("xtra_amplitude"),
+        _ => None,
+    }
+}
+
+fn is_xtra_prefix(name: &str) -> bool {
+    name.starts_with("ba")
+        || name.starts_with("fx_")
+        || name.starts_with("dos")
+        || name.starts_with("mt_")
+        || name.starts_with("glu")
+        || name.starts_with("amp")
+        || name.starts_with("bgall")
 }
 
 impl AbsType {
@@ -60,8 +89,13 @@ impl AbsType {
         match self {
             Self::CastLib => Some("castlib"),
             Self::Color => Some("color"),
+            Self::Date => Some("date"),
             Self::Image => Some("image"),
+            Self::List => Some("list"),
             Self::Member => Some("member"),
+            Self::Point => Some("point"),
+            Self::PropList => Some("proplist"),
+            Self::Rect => Some("rect"),
             Self::Script => Some("script"),
             Self::Sound => Some("sound"),
             Self::Sprite => Some("sprite"),
@@ -69,6 +103,7 @@ impl AbsType {
             Self::Timeout => Some("timeout"),
             Self::Window => Some("window"),
             Self::Xtra => Some("xtra"),
+            Self::XtraInst(kind) => Some(kind),
             _ => None,
         }
     }
@@ -171,6 +206,20 @@ fn join_env(a: &Env, b: &Env) -> Env {
     out
 }
 
+struct ScopeCtx<'a> {
+    script_props: &'a Env,
+    globals: &'a Env,
+    returns: &'a Env,
+}
+
+fn is_void_expr(expr: &Expr) -> bool {
+    match expr {
+        Expr::Var(v) => v.eq_ignore_ascii_case("void"),
+        Expr::Call(n, args) => n.eq_ignore_ascii_case("void") && args.is_empty(),
+        _ => false,
+    }
+}
+
 fn syntax_receiver(expr: &Expr) -> AbsType {
     match expr {
         Expr::Reference { kind, .. } => AbsType::from_reference_kind(&kind.to_ascii_lowercase()),
@@ -182,15 +231,27 @@ fn syntax_receiver(expr: &Expr) -> AbsType {
             "castlib" => AbsType::CastLib,
             "script" => AbsType::Script,
             "timeout" => AbsType::Timeout,
-            "xtra" => AbsType::Xtra,
-            "rgb" | "paletteindex" => AbsType::Color,
+            "xtra" => match args.first() {
+                Some(Expr::Str(s)) | Some(Expr::Sym(s)) => {
+                    xtra_receiver_kind(s).map_or(AbsType::Xtra, AbsType::XtraInst)
+                }
+                _ => AbsType::Xtra,
+            },
+            "rgb" | "paletteindex" | "color" => AbsType::Color,
             "image" => AbsType::Image,
+            "point" => AbsType::Point,
+            "rect" => AbsType::Rect,
+            "date" => AbsType::Date,
             "new" => match args.first() {
                 Some(Expr::Sym(sym))
                     if member_ctor_spec(&sym.to_ascii_lowercase()).is_some() =>
                 {
                     AbsType::Member
                 }
+                Some(first) => match syntax_receiver(first) {
+                    AbsType::XtraInst(kind) => AbsType::XtraInst(kind),
+                    _ => AbsType::Top,
+                },
                 _ => AbsType::Top,
             },
             _ => AbsType::Top,
@@ -200,12 +261,18 @@ fn syntax_receiver(expr: &Expr) -> AbsType {
             "script" => AbsType::Script,
             _ => AbsType::Top,
         },
-        Expr::The(prop) if prop.eq_ignore_ascii_case("stage") => AbsType::Stage,
+        Expr::The(prop) => match prop.to_ascii_lowercase().as_str() {
+            "stage" => AbsType::Stage,
+            "mouseloc" | "clickloc" => AbsType::Point,
+            "systemdate" => AbsType::Date,
+            "mousemember" => AbsType::Member,
+            _ => AbsType::Top,
+        },
         _ => AbsType::Top,
     }
 }
 
-fn eval_type(expr: &Expr, env: &Env) -> (AbsType, bool) {
+fn eval_type(expr: &Expr, env: &Env, ctx: &ScopeCtx<'_>) -> (AbsType, bool) {
     // Returns (inferred_type, resolved_via_dataflow).
     let direct = syntax_receiver(expr);
     if direct != AbsType::Top {
@@ -218,32 +285,79 @@ fn eval_type(expr: &Expr, env: &Env) -> (AbsType, bool) {
         Expr::List(_) => (AbsType::List, false),
         Expr::PropList(_) => (AbsType::PropList, false),
         Expr::Var(name) => {
+            let key = name.to_ascii_lowercase();
             let t = env
+                .get(&key)
+                .or_else(|| ctx.script_props.get(&key))
+                .or_else(|| ctx.globals.get(&key))
+                .copied()
+                .unwrap_or(AbsType::Top);
+            (t, t.receiver_name().is_some())
+        }
+        Expr::Call(name, _) => {
+            let t = ctx
+                .returns
                 .get(&name.to_ascii_lowercase())
                 .copied()
                 .unwrap_or(AbsType::Top);
             (t, t.receiver_name().is_some())
         }
         Expr::Get(prop, recv) => {
-            let (rt, _) = eval_type(recv, env);
-            match (rt, prop.to_ascii_lowercase().as_str()) {
+            let plow = prop.to_ascii_lowercase();
+            if matches!(recv.as_ref(), Expr::Var(v) if v.eq_ignore_ascii_case("me")) {
+                let t = ctx.script_props.get(&plow).copied().unwrap_or(AbsType::Top);
+                return (t, t.receiver_name().is_some());
+            }
+            let (rt, _) = eval_type(recv, env, ctx);
+            match (rt, plow.as_str()) {
                 (AbsType::Sprite | AbsType::Sound, "member") => (AbsType::Member, true),
-                (AbsType::Member | AbsType::Stage | AbsType::Image, "image" | "picture") => {
-                    (AbsType::Image, false)
-                }
+                (
+                    AbsType::Member | AbsType::Stage | AbsType::Window | AbsType::Image,
+                    "image" | "picture",
+                ) => (AbsType::Image, false),
+                (
+                    AbsType::Sprite
+                    | AbsType::Member
+                    | AbsType::Image
+                    | AbsType::Stage
+                    | AbsType::Window,
+                    "rect" | "defaultrect" | "drawrect" | "sourcerect" | "flashrect",
+                ) => (AbsType::Rect, true),
+                (
+                    AbsType::Sprite | AbsType::Member | AbsType::Image,
+                    "loc" | "regpoint" | "originpoint",
+                ) => (AbsType::Point, true),
+                (
+                    AbsType::Sprite | AbsType::Member,
+                    "color" | "bgcolor" | "fillcolor" | "strokecolor",
+                ) => (AbsType::Color, true),
                 _ => (AbsType::Top, false),
             }
         }
         Expr::Method { name, receiver, .. } => {
-            let (rt, _) = eval_type(receiver, env);
-            if rt == AbsType::Image {
-                match name.to_ascii_lowercase().as_str() {
+            let (rt, _) = eval_type(receiver, env, ctx);
+            let mlow = name.to_ascii_lowercase();
+            match (rt, mlow.as_str()) {
+                (
+                    AbsType::Image,
                     "crop" | "duplicate" | "extractalpha" | "createmask" | "creatematte"
-                    | "trimwhitespace" => return (AbsType::Image, true),
-                    _ => {}
+                    | "trimwhitespace",
+                ) => (AbsType::Image, true),
+                (AbsType::Member, "duplicate") => (AbsType::Member, true),
+                (AbsType::Member, "charpostoloc") => (AbsType::Point, true),
+                (
+                    AbsType::Rect,
+                    "duplicate" | "inflate" | "offset" | "intersect" | "union" | "map",
+                ) => (AbsType::Rect, true),
+                (AbsType::Point, "duplicate" | "map") => (AbsType::Point, true),
+                (AbsType::List, "duplicate") => (AbsType::List, true),
+                (AbsType::PropList, "duplicate") => (AbsType::PropList, true),
+                (AbsType::XtraInst(kind), "new") => (AbsType::XtraInst(kind), false),
+                _ => {
+                    let t = ctx.returns.get(&mlow).copied().unwrap_or(AbsType::Top);
+                    (t, t.receiver_name().is_some())
                 }
             }
-            (AbsType::Top, false)
         }
         _ => (AbsType::Top, false),
     }
@@ -255,12 +369,21 @@ fn stmts_use_flash_avm(stmts: &[Stmt]) -> bool {
             Expr::Method { name, receiver, args } => {
                 matches!(
                     name.to_ascii_lowercase().as_str(),
-                    "newobject" | "setvariable" | "getvariable"
+                    "newobject"
+                        | "setvariable"
+                        | "getvariable"
+                        | "gotoframe"
+                        | "setflashproperty"
+                        | "getflashproperty"
+                        | "settextformat"
+                        | "gettextformat"
                 ) || expr_uses(receiver)
                     || args.iter().any(expr_uses)
             }
+            Expr::Get(prop, e) => {
+                matches!(prop.to_ascii_lowercase().as_str(), "_root" | "_level0") || expr_uses(e)
+            }
             Expr::Unary(_, e)
-            | Expr::Get(_, e)
             | Expr::LastChunk(_, e)
             | Expr::Property { value: e, .. } => expr_uses(e),
             Expr::Binary(_, a, b) | Expr::Index(a, b) => expr_uses(a) || expr_uses(b),
@@ -412,7 +535,24 @@ impl<'a> Checker<'a> {
         if recv == "sprite" && self.defined_props.contains(prop) {
             return;
         }
-        if is_set && recv == "sprite" && flash_avm {
+        // Flash sprites route arbitrary ActionScript child clip/variable names
+        // (e.g. `sprite.ball_mc`, `sprite.my_txt`, `sprite.hs_array`) through
+        // `d10_flash_get`/`d10_flash_set` at runtime on D10/full_engine.
+        let d10 = self.profile.version >= 850 || self.profile.full_engine;
+        if recv == "sprite" && flash_avm && d10 {
+            let known_gate = if is_set {
+                receiver_set_gate(recv, prop)
+            } else {
+                receiver_get_gate(recv, prop)
+            };
+            if let Some(gate) = known_gate {
+                self.obligations.checked_sites += 1;
+                if via_dataflow {
+                    self.obligations.dataflow_resolved_sites += 1;
+                }
+                let kind = if is_set { "set" } else { "get" };
+                self.check_gate(h, line, gate, &format!("{kind}:{recv}.{prop}"), via_dataflow);
+            }
             return;
         }
         self.obligations.checked_sites += 1;
@@ -467,6 +607,7 @@ impl<'a> Checker<'a> {
         line: i64,
         expr: &Expr,
         env: &Env,
+        ctx: &ScopeCtx<'_>,
         is_set_target: bool,
         flash_avm: bool,
         skip_typed: bool,
@@ -527,12 +668,26 @@ impl<'a> Checker<'a> {
                         );
                     }
                 }
-                self.check_expr(h, line, value, env, false, flash_avm, skip_typed);
+                self.check_expr(h, line, value, env, ctx, false, flash_avm, skip_typed);
             }
             Expr::Get(name, recv_expr) => {
                 let prop = name.to_ascii_lowercase();
+                // `x.chars.count` / `.words.count` / `.items.count` / `.lines.count`
+                // lowers directly to `LB_CHUNK_COUNT` in `compiler.rs`.
+                if !is_set_target
+                    && prop == "count"
+                    && let Expr::Get(inner, source) = recv_expr.as_ref()
+                    && matches!(
+                        inner.to_ascii_lowercase().as_str(),
+                        "chars" | "words" | "items" | "lines"
+                    )
+                {
+                    self.obligations.checked_sites += 1;
+                    self.check_expr(h, line, source, env, ctx, false, flash_avm, skip_typed);
+                    return;
+                }
                 if !skip_typed {
-                    let (rt, via_df) = eval_type(recv_expr, env);
+                    let (rt, via_df) = eval_type(recv_expr, env, ctx);
                     if let Some(recv) = rt.receiver_name() {
                         self.check_typed_prop(
                             h,
@@ -562,12 +717,12 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
-                self.check_expr(h, line, recv_expr, env, false, flash_avm, skip_typed);
+                self.check_expr(h, line, recv_expr, env, ctx, false, flash_avm, skip_typed);
             }
             Expr::Method { name, receiver, args } => {
                 let meth = name.to_ascii_lowercase();
                 let argc = args.len();
-                let (rt, via_df) = eval_type(receiver, env);
+                let (rt, via_df) = eval_type(receiver, env, ctx);
                 if !skip_typed {
                     if let Some(recv) = rt.receiver_name() {
                         if has_receiver_methods(recv) {
@@ -598,16 +753,28 @@ impl<'a> Checker<'a> {
                                     );
                                 }
                                 None => {
-                                    self.record(
-                                        h,
-                                        line,
-                                        "unknown_typed_method",
-                                        format!("{recv}.{meth}()"),
-                                        format!(
-                                            "unsupported {recv}.{meth}({argc}) method at line {line}"
-                                        ),
-                                        via_df,
-                                    );
+                                    if recv.starts_with("xtra_")
+                                        && let Some(gate) = xtra_call_gate(&meth)
+                                    {
+                                        self.check_gate(
+                                            h,
+                                            line,
+                                            gate,
+                                            &format!("method:{recv}.{meth}"),
+                                            via_df,
+                                        );
+                                    } else {
+                                        self.record(
+                                            h,
+                                            line,
+                                            "unknown_typed_method",
+                                            format!("{recv}.{meth}()"),
+                                            format!(
+                                                "unsupported {recv}.{meth}({argc}) method at line {line}"
+                                            ),
+                                            via_df,
+                                        );
+                                    }
                                 }
                             }
                         }
@@ -637,9 +804,9 @@ impl<'a> Checker<'a> {
                         self.check_gate(h, line, gate, &format!("method:.{meth}"), false);
                     }
                 }
-                self.check_expr(h, line, receiver, env, false, flash_avm, skip_typed);
+                self.check_expr(h, line, receiver, env, ctx, false, flash_avm, skip_typed);
                 for arg in args {
-                    self.check_expr(h, line, arg, env, false, flash_avm, skip_typed);
+                    self.check_expr(h, line, arg, env, ctx, false, flash_avm, skip_typed);
                 }
             }
             Expr::Call(raw, args) => {
@@ -672,6 +839,57 @@ impl<'a> Checker<'a> {
                     }
                 }
                 if !self.defined_handlers.contains(&fn_name) {
+                    // Classic Xtra instance function-call syntax: `method(xtraInst, args...)`.
+                    if fn_name != "new"
+                        && builtin_call_spec(&fn_name).is_none()
+                        && let Some(first) = args.first()
+                    {
+                        let (ft, via_df) = eval_type(first, env, ctx);
+                        if let AbsType::XtraInst(xkind) = ft
+                            && has_receiver_methods(xkind)
+                        {
+                            let method_argc = argc - 1;
+                            self.obligations.checked_sites += 1;
+                            if via_df {
+                                self.obligations.dataflow_resolved_sites += 1;
+                            }
+                            match receiver_method_spec(xkind, &fn_name) {
+                                Some((allowed, gate)) => {
+                                    if !allowed.contains(&method_argc) {
+                                        self.record(
+                                            h,
+                                            line,
+                                            "typed_method_arity",
+                                            format!("{xkind}.{fn_name}({method_argc})"),
+                                            format!(
+                                                "{xkind}.{fn_name}() called with {method_argc} arg(s) at line {line} (runtime allows {allowed:?})"
+                                            ),
+                                            via_df,
+                                        );
+                                    }
+                                    self.check_gate(
+                                        h,
+                                        line,
+                                        gate,
+                                        &format!("xtra_call:{xkind}.{fn_name}"),
+                                        via_df,
+                                    );
+                                }
+                                None => {
+                                    self.record(
+                                        h,
+                                        line,
+                                        "unknown_typed_method",
+                                        format!("{xkind}.{fn_name}()"),
+                                        format!(
+                                            "unsupported {xkind}.{fn_name}({method_argc}) method at line {line}"
+                                        ),
+                                        via_df,
+                                    );
+                                }
+                            }
+                        }
+                    }
                     if let Some((allowed, gate)) = builtin_call_spec(&fn_name) {
                         self.obligations.checked_sites += 1;
                         if !allowed.contains(&argc) {
@@ -691,49 +909,64 @@ impl<'a> Checker<'a> {
                     if let Some(gate) = gated_call_gate(&fn_name) {
                         self.check_gate(h, line, gate, &format!("call:{fn_name}"), false);
                     }
+                    if let Some(gate) = xtra_call_gate(&fn_name) {
+                        self.obligations.checked_sites += 1;
+                        self.check_gate(h, line, gate, &format!("xtra:{fn_name}"), false);
+                    } else if is_xtra_prefix(&fn_name) && builtin_call_spec(&fn_name).is_none() {
+                        self.record(
+                            h,
+                            line,
+                            "unknown_xtra_call",
+                            format!("xtra:{fn_name}"),
+                            format!("unsupported Xtra function `{fn_name}()` at line {line}"),
+                            false,
+                        );
+                    }
                 }
                 for arg in args {
-                    self.check_expr(h, line, arg, env, false, flash_avm, skip_typed);
+                    self.check_expr(h, line, arg, env, ctx, false, flash_avm, skip_typed);
                 }
             }
             Expr::Unary(_, e) | Expr::LastChunk(_, e) => {
-                self.check_expr(h, line, e, env, false, flash_avm, skip_typed);
+                self.check_expr(h, line, e, env, ctx, false, flash_avm, skip_typed);
             }
             Expr::Binary(_, a, b) | Expr::Index(a, b) => {
-                self.check_expr(h, line, a, env, false, flash_avm, skip_typed);
-                self.check_expr(h, line, b, env, false, flash_avm, skip_typed);
+                self.check_expr(h, line, a, env, ctx, false, flash_avm, skip_typed);
+                self.check_expr(h, line, b, env, ctx, false, flash_avm, skip_typed);
             }
             Expr::List(items) => {
                 for item in items {
-                    self.check_expr(h, line, item, env, false, flash_avm, skip_typed);
+                    self.check_expr(h, line, item, env, ctx, false, flash_avm, skip_typed);
                 }
             }
             Expr::PropList(pairs) => {
                 for (k, v) in pairs {
-                    self.check_expr(h, line, k, env, false, flash_avm, skip_typed);
-                    self.check_expr(h, line, v, env, false, flash_avm, skip_typed);
+                    self.check_expr(h, line, k, env, ctx, false, flash_avm, skip_typed);
+                    self.check_expr(h, line, v, env, ctx, false, flash_avm, skip_typed);
                 }
             }
             Expr::Reference { number, library, .. } => {
-                self.check_expr(h, line, number, env, false, flash_avm, skip_typed);
+                self.check_expr(h, line, number, env, ctx, false, flash_avm, skip_typed);
                 if let Some(lib) = library {
-                    self.check_expr(h, line, lib, env, false, flash_avm, skip_typed);
+                    self.check_expr(h, line, lib, env, ctx, false, flash_avm, skip_typed);
                 }
             }
             Expr::Chunk { first, last, source, .. } => {
-                self.check_expr(h, line, first, env, false, flash_avm, skip_typed);
-                self.check_expr(h, line, last, env, false, flash_avm, skip_typed);
-                self.check_expr(h, line, source, env, false, flash_avm, skip_typed);
+                self.check_expr(h, line, first, env, ctx, false, flash_avm, skip_typed);
+                self.check_expr(h, line, last, env, ctx, false, flash_avm, skip_typed);
+                self.check_expr(h, line, source, env, ctx, false, flash_avm, skip_typed);
             }
             Expr::Number(_) | Expr::Str(_) | Expr::Sym(_) | Expr::Var(_) | Expr::Unknown(_) => {}
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_block(
         &mut self,
         h: &Handler,
         stmts: &[Stmt],
         env: &mut Env,
+        ctx: &ScopeCtx<'_>,
         globals: &HashSet<String>,
         flash_avm: bool,
         skip_typed: bool,
@@ -745,45 +978,45 @@ impl<'a> Checker<'a> {
                 StmtKind::Global(_) => {}
                 StmtKind::Set { target, value } => {
                     if emit_findings {
-                        self.check_expr(h, line, target, env, true, flash_avm, skip_typed);
-                        self.check_expr(h, line, value, env, false, flash_avm, skip_typed);
+                        self.check_expr(h, line, target, env, ctx, true, flash_avm, skip_typed);
+                        self.check_expr(h, line, value, env, ctx, false, flash_avm, skip_typed);
                     }
                     if let Expr::Var(v) = target {
                         let key = v.to_ascii_lowercase();
                         if !globals.contains(&key) {
-                            let (vt, _) = eval_type(value, env);
+                            let (vt, _) = eval_type(value, env, ctx);
                             env.insert(key, vt);
                         }
                     }
                 }
                 StmtKind::Call(e) | StmtKind::Delete(e) | StmtKind::Trace(e) => {
                     if emit_findings {
-                        self.check_expr(h, line, e, env, false, flash_avm, skip_typed);
+                        self.check_expr(h, line, e, env, ctx, false, flash_avm, skip_typed);
                     }
                 }
                 StmtKind::Return(Some(e)) => {
                     if emit_findings {
-                        self.check_expr(h, line, e, env, false, flash_avm, skip_typed);
+                        self.check_expr(h, line, e, env, ctx, false, flash_avm, skip_typed);
                     }
                 }
                 StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
                 StmtKind::If { condition, yes, no } => {
                     if emit_findings {
-                        self.check_expr(h, line, condition, env, false, flash_avm, skip_typed);
+                        self.check_expr(h, line, condition, env, ctx, false, flash_avm, skip_typed);
                     }
                     let mut env_yes = env.clone();
                     let mut env_no = env.clone();
-                    self.run_block(h, yes, &mut env_yes, globals, flash_avm, skip_typed, emit_findings);
-                    self.run_block(h, no, &mut env_no, globals, flash_avm, skip_typed, emit_findings);
+                    self.run_block(h, yes, &mut env_yes, ctx, globals, flash_avm, skip_typed, emit_findings);
+                    self.run_block(h, no, &mut env_no, ctx, globals, flash_avm, skip_typed, emit_findings);
                     *env = join_env(&env_yes, &env_no);
                 }
                 StmtKind::Case { selector, branches } => {
                     if emit_findings {
-                        self.check_expr(h, line, selector, env, false, flash_avm, skip_typed);
+                        self.check_expr(h, line, selector, env, ctx, false, flash_avm, skip_typed);
                         for br in branches {
                             if let Some(vals) = &br.values {
                                 for v in vals {
-                                    self.check_expr(h, line, v, env, false, flash_avm, skip_typed);
+                                    self.check_expr(h, line, v, env, ctx, false, flash_avm, skip_typed);
                                 }
                             }
                         }
@@ -796,6 +1029,7 @@ impl<'a> Checker<'a> {
                             h,
                             &br.body,
                             &mut b_env,
+                            ctx,
                             globals,
                             flash_avm,
                             skip_typed,
@@ -819,6 +1053,7 @@ impl<'a> Checker<'a> {
                             h,
                             body,
                             &mut body_env,
+                            ctx,
                             globals,
                             flash_avm,
                             skip_typed,
@@ -830,12 +1065,13 @@ impl<'a> Checker<'a> {
                         }
                     }
                     if emit_findings {
-                        self.check_expr(h, line, condition, env, false, flash_avm, skip_typed);
+                        self.check_expr(h, line, condition, env, ctx, false, flash_avm, skip_typed);
                         let mut body_env = env.clone();
                         self.run_block(
                             h,
                             body,
                             &mut body_env,
+                            ctx,
                             globals,
                             flash_avm,
                             skip_typed,
@@ -845,8 +1081,8 @@ impl<'a> Checker<'a> {
                 }
                 StmtKind::For { variable, first, last, body, .. } => {
                     if emit_findings {
-                        self.check_expr(h, line, first, env, false, flash_avm, skip_typed);
-                        self.check_expr(h, line, last, env, false, flash_avm, skip_typed);
+                        self.check_expr(h, line, first, env, ctx, false, flash_avm, skip_typed);
+                        self.check_expr(h, line, last, env, ctx, false, flash_avm, skip_typed);
                     }
                     let vkey = variable.to_ascii_lowercase();
                     if !globals.contains(&vkey) {
@@ -859,6 +1095,7 @@ impl<'a> Checker<'a> {
                             h,
                             body,
                             &mut body_env,
+                            ctx,
                             globals,
                             flash_avm,
                             skip_typed,
@@ -875,6 +1112,7 @@ impl<'a> Checker<'a> {
                             h,
                             body,
                             &mut body_env,
+                            ctx,
                             globals,
                             flash_avm,
                             skip_typed,
@@ -884,7 +1122,7 @@ impl<'a> Checker<'a> {
                 }
                 StmtKind::ForEach { variable, sequence, body } => {
                     if emit_findings {
-                        self.check_expr(h, line, sequence, env, false, flash_avm, skip_typed);
+                        self.check_expr(h, line, sequence, env, ctx, false, flash_avm, skip_typed);
                     }
                     let vkey = variable.to_ascii_lowercase();
                     if !globals.contains(&vkey) {
@@ -897,6 +1135,7 @@ impl<'a> Checker<'a> {
                             h,
                             body,
                             &mut body_env,
+                            ctx,
                             globals,
                             flash_avm,
                             skip_typed,
@@ -913,6 +1152,7 @@ impl<'a> Checker<'a> {
                             h,
                             body,
                             &mut body_env,
+                            ctx,
                             globals,
                             flash_avm,
                             skip_typed,
@@ -922,9 +1162,9 @@ impl<'a> Checker<'a> {
                 }
                 StmtKind::Tell { target, body } => {
                     if emit_findings {
-                        self.check_expr(h, line, target, env, false, flash_avm, skip_typed);
+                        self.check_expr(h, line, target, env, ctx, false, flash_avm, skip_typed);
                     }
-                    self.run_block(h, body, env, globals, flash_avm, skip_typed, emit_findings);
+                    self.run_block(h, body, env, ctx, globals, flash_avm, skip_typed, emit_findings);
                 }
                 StmtKind::Unrecovered { .. } => {
                     if emit_findings {
@@ -971,30 +1211,423 @@ fn collect_globals_and_props(h: &Handler) -> HashSet<String> {
     out
 }
 
-/// Run the sound intraprocedural verifier over every handler in `program`.
+fn collect_declared_globals(stmts: &[Stmt], out: &mut HashSet<String>) {
+    for s in stmts {
+        match &s.kind {
+            StmtKind::Global(names) => {
+                for n in names {
+                    out.insert(n.to_ascii_lowercase());
+                }
+            }
+            StmtKind::If { yes, no, .. } => {
+                collect_declared_globals(yes, out);
+                collect_declared_globals(no, out);
+            }
+            StmtKind::While { body, .. }
+            | StmtKind::For { body, .. }
+            | StmtKind::ForEach { body, .. }
+            | StmtKind::Tell { body, .. } => collect_declared_globals(body, out),
+            StmtKind::Case { branches, .. } => {
+                for b in branches {
+                    collect_declared_globals(&b.body, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn walk_stmts<'a, F: FnMut(&'a Stmt)>(stmts: &'a [Stmt], f: &mut F) {
+    for s in stmts {
+        f(s);
+        match &s.kind {
+            StmtKind::If { yes, no, .. } => {
+                walk_stmts(yes, f);
+                walk_stmts(no, f);
+            }
+            StmtKind::While { body, .. }
+            | StmtKind::For { body, .. }
+            | StmtKind::ForEach { body, .. }
+            | StmtKind::Tell { body, .. } => walk_stmts(body, f),
+            StmtKind::Case { branches, .. } => {
+                for b in branches {
+                    walk_stmts(&b.body, f);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn infer_return_types(program: &Program) -> Env {
+    let empty = Env::new();
+    let ctx = ScopeCtx {
+        script_props: &empty,
+        globals: &empty,
+        returns: &empty,
+    };
+    let mut joined: Env = Env::new();
+    for h in &program.handlers {
+        let hname = h.name.to_ascii_lowercase();
+        walk_stmts(&h.body, &mut |s| {
+            if let StmtKind::Return(Some(expr)) = &s.kind {
+                let (t, _) = eval_type(expr, &empty, &ctx);
+                let cur = joined.get(&hname).copied().unwrap_or(AbsType::Bot);
+                joined.insert(hname.clone(), cur.join(t));
+            }
+        });
+    }
+    joined.retain(|_, v| !matches!(*v, AbsType::Bot | AbsType::Top));
+    joined
+}
+
+fn infer_global_types(program: &Program, returns: &Env) -> Env {
+    let empty = Env::new();
+    let ctx = ScopeCtx {
+        script_props: &empty,
+        globals: &empty,
+        returns,
+    };
+    let mut joined: Env = Env::new();
+    for h in &program.handlers {
+        let mut globs = HashSet::new();
+        collect_declared_globals(&h.body, &mut globs);
+        if globs.is_empty() {
+            continue;
+        }
+        walk_stmts(&h.body, &mut |s| {
+            if let StmtKind::Set { target: Expr::Var(v), value } = &s.kind {
+                let key = v.to_ascii_lowercase();
+                if globs.contains(&key) && !is_void_expr(value) {
+                    let (t, _) = eval_type(value, &empty, &ctx);
+                    let cur = joined.get(&key).copied().unwrap_or(AbsType::Bot);
+                    joined.insert(key, cur.join(t));
+                }
+            }
+        });
+    }
+    joined.retain(|_, v| !matches!(*v, AbsType::Bot | AbsType::Top));
+    joined
+}
+
+fn infer_script_props(handlers: &[&Handler], globals: &Env, returns: &Env) -> Env {
+    let sprops: HashSet<String> = handlers
+        .iter()
+        .flat_map(|h| h.properties.iter().map(|p| p.to_ascii_lowercase()))
+        .collect();
+    let empty = Env::new();
+    let mut prop_env = Env::new();
+    for _ in 0..3 {
+        let mut next: Env = Env::new();
+        let ctx = ScopeCtx {
+            script_props: &prop_env,
+            globals,
+            returns,
+        };
+        for h in handlers {
+            walk_stmts(&h.body, &mut |s| {
+                if let StmtKind::Set { target, value } = &s.kind {
+                    if is_void_expr(value) {
+                        return;
+                    }
+                    let pname = match target {
+                        Expr::Var(v) => {
+                            let k = v.to_ascii_lowercase();
+                            if sprops.contains(&k) { Some(k) } else { None }
+                        }
+                        Expr::Get(p, recv)
+                            if matches!(recv.as_ref(), Expr::Var(v) if v.eq_ignore_ascii_case("me")) =>
+                        {
+                            Some(p.to_ascii_lowercase())
+                        }
+                        _ => None,
+                    };
+                    if let Some(key) = pname {
+                        let (t, _) = eval_type(value, &empty, &ctx);
+                        let cur = next.get(&key).copied().unwrap_or(AbsType::Bot);
+                        next.insert(key, cur.join(t));
+                    }
+                }
+            });
+        }
+        next.retain(|_, v| !matches!(*v, AbsType::Bot | AbsType::Top));
+        if next == prop_env {
+            break;
+        }
+        prop_env = next;
+    }
+    prop_env
+}
+
+fn is_engine_callback(name: &str) -> bool {
+    matches!(
+        name,
+        "new"
+            | "mousedown"
+            | "mouseup"
+            | "rightmousedown"
+            | "rightmouseup"
+            | "mouseenter"
+            | "mouseleave"
+            | "mousewithin"
+            | "mouseupoutside"
+            | "exitframe"
+            | "enterframe"
+            | "prepareframe"
+            | "preparemovie"
+            | "startmovie"
+            | "stopmovie"
+            | "beginsprite"
+            | "endsprite"
+            | "keydown"
+            | "keyup"
+            | "idle"
+            | "timeout"
+            | "stepframe"
+            | "getpropertydescriptionlist"
+            | "isoktoattach"
+            | "getbehaviordescription"
+            | "getbehaviortooltip"
+            | "activatewindow"
+            | "deactivatewindow"
+            | "closewindow"
+            | "resizewindow"
+    )
+}
+
+fn infer_param_types(
+    program: &Program,
+    script_prop_envs: &HashMap<(String, String, i64), Env>,
+    globals: &Env,
+    returns: &Env,
+) -> (HashMap<String, Vec<AbsType>>, HashMap<String, Vec<AbsType>>) {
+    fn walk_expr(
+        expr: &Expr,
+        env: &Env,
+        ctx: &ScopeCtx<'_>,
+        call_out: &mut HashMap<String, Vec<AbsType>>,
+        meth_out: &mut HashMap<String, Vec<AbsType>>,
+    ) {
+        match expr {
+            Expr::Call(name, args) => {
+                let hname = name.to_ascii_lowercase();
+                if !is_engine_callback(&hname) && !args.is_empty() {
+                    let entry = call_out.entry(hname).or_default();
+                    if entry.len() < args.len() {
+                        entry.resize(args.len(), AbsType::Bot);
+                    }
+                    for (i, a) in args.iter().enumerate() {
+                        let (t, _) = eval_type(a, env, ctx);
+                        entry[i] = entry[i].join(t);
+                    }
+                }
+                for a in args {
+                    walk_expr(a, env, ctx, call_out, meth_out);
+                }
+            }
+            Expr::Method { name, receiver, args } => {
+                let hname = name.to_ascii_lowercase();
+                let (rt, _) = eval_type(receiver, env, ctx);
+                if rt.receiver_name().is_none() && !is_engine_callback(&hname) && !args.is_empty() {
+                    let entry = meth_out.entry(hname).or_default();
+                    if entry.len() < args.len() {
+                        entry.resize(args.len(), AbsType::Bot);
+                    }
+                    for (i, a) in args.iter().enumerate() {
+                        let (t, _) = eval_type(a, env, ctx);
+                        entry[i] = entry[i].join(t);
+                    }
+                }
+                walk_expr(receiver, env, ctx, call_out, meth_out);
+                for a in args {
+                    walk_expr(a, env, ctx, call_out, meth_out);
+                }
+            }
+            Expr::Get(_, e)
+            | Expr::Unary(_, e)
+            | Expr::LastChunk(_, e)
+            | Expr::Property { value: e, .. } => walk_expr(e, env, ctx, call_out, meth_out),
+            Expr::Binary(_, a, b) | Expr::Index(a, b) => {
+                walk_expr(a, env, ctx, call_out, meth_out);
+                walk_expr(b, env, ctx, call_out, meth_out);
+            }
+            Expr::List(items) => {
+                for x in items {
+                    walk_expr(x, env, ctx, call_out, meth_out);
+                }
+            }
+            Expr::PropList(pairs) => {
+                for (k, v) in pairs {
+                    walk_expr(k, env, ctx, call_out, meth_out);
+                    walk_expr(v, env, ctx, call_out, meth_out);
+                }
+            }
+            Expr::Reference { number, library, .. } => {
+                walk_expr(number, env, ctx, call_out, meth_out);
+                if let Some(lib) = library {
+                    walk_expr(lib, env, ctx, call_out, meth_out);
+                }
+            }
+            Expr::Chunk { first, last, source, .. } => {
+                walk_expr(first, env, ctx, call_out, meth_out);
+                walk_expr(last, env, ctx, call_out, meth_out);
+                walk_expr(source, env, ctx, call_out, meth_out);
+            }
+            _ => {}
+        }
+    }
+
+    let empty = Env::new();
+    let mut call_joined: HashMap<String, Vec<AbsType>> = HashMap::new();
+    let mut meth_joined: HashMap<String, Vec<AbsType>> = HashMap::new();
+    for h in &program.handlers {
+        let skey = (h.movie.clone(), h.cast.clone(), h.member);
+        let script_props = script_prop_envs.get(&skey).unwrap_or(&empty);
+        let ctx = ScopeCtx { script_props, globals, returns };
+        let mut local_env = Env::new();
+        walk_stmts(&h.body, &mut |s| match &s.kind {
+            StmtKind::Set { target, value } => {
+                walk_expr(target, &local_env, &ctx, &mut call_joined, &mut meth_joined);
+                walk_expr(value, &local_env, &ctx, &mut call_joined, &mut meth_joined);
+                if let Expr::Var(v) = target {
+                    let (vt, _) = eval_type(value, &local_env, &ctx);
+                    local_env.insert(v.to_ascii_lowercase(), vt);
+                }
+            }
+            StmtKind::Call(e)
+            | StmtKind::Delete(e)
+            | StmtKind::Trace(e)
+            | StmtKind::Return(Some(e)) => {
+                walk_expr(e, &local_env, &ctx, &mut call_joined, &mut meth_joined);
+            }
+            StmtKind::If { condition, .. } | StmtKind::While { condition, .. } => {
+                walk_expr(condition, &local_env, &ctx, &mut call_joined, &mut meth_joined);
+            }
+            StmtKind::For { first, last, .. } => {
+                walk_expr(first, &local_env, &ctx, &mut call_joined, &mut meth_joined);
+                walk_expr(last, &local_env, &ctx, &mut call_joined, &mut meth_joined);
+            }
+            StmtKind::ForEach { sequence, .. } => {
+                walk_expr(sequence, &local_env, &ctx, &mut call_joined, &mut meth_joined);
+            }
+            StmtKind::Case { selector, branches } => {
+                walk_expr(selector, &local_env, &ctx, &mut call_joined, &mut meth_joined);
+                for b in branches {
+                    if let Some(vs) = &b.values {
+                        for v in vs {
+                            walk_expr(v, &local_env, &ctx, &mut call_joined, &mut meth_joined);
+                        }
+                    }
+                }
+            }
+            StmtKind::Tell { target, .. } => {
+                walk_expr(target, &local_env, &ctx, &mut call_joined, &mut meth_joined);
+            }
+            _ => {}
+        });
+    }
+    let mut call_arities: HashMap<String, Option<usize>> = HashMap::new();
+    let mut meth_arities: HashMap<String, Option<usize>> = HashMap::new();
+    for h in &program.handlers {
+        let key = h.name.to_ascii_lowercase();
+        let has_me = h.parameters.first().is_some_and(|p| p.eq_ignore_ascii_case("me"));
+        let effective = if has_me { h.parameters.len() - 1 } else { h.parameters.len() };
+        let table = if has_me { &mut meth_arities } else { &mut call_arities };
+        table
+            .entry(key)
+            .and_modify(|e| {
+                if *e != Some(effective) {
+                    *e = None;
+                }
+            })
+            .or_insert(Some(effective));
+    }
+    call_joined.retain(|k, v| {
+        call_arities.get(k).copied().flatten().is_some()
+            && v.iter().any(|t| !matches!(t, AbsType::Bot | AbsType::Top))
+    });
+    meth_joined.retain(|k, v| {
+        meth_arities.get(k).copied().flatten().is_some()
+            && v.iter().any(|t| !matches!(t, AbsType::Bot | AbsType::Top))
+    });
+    (call_joined, meth_joined)
+}
+
+/// Run the sound whole-script & intraprocedural verifier over every handler in `program`.
 pub fn audit(program: &Program, model: &Value, profile: Profile) -> VerificationReport {
     let mut checker = Checker::new(program, model, profile);
     let mut seen_movie_lifecycle: HashSet<(String, String)> = HashSet::new();
+
+    let return_types = infer_return_types(program);
+    let global_types = infer_global_types(program, &return_types);
+
+    // Group handlers by script `(movie, cast, member)` for script-level property
+    // type inference and Flash-AVM detection while preserving handler order.
+    let mut script_groups: HashMap<(String, String, i64), Vec<&Handler>> = HashMap::new();
+    for h in &program.handlers {
+        script_groups
+            .entry((h.movie.clone(), h.cast.clone(), h.member))
+            .or_default()
+            .push(h);
+    }
+    let mut script_prop_envs: HashMap<(String, String, i64), Env> = HashMap::new();
+    let mut script_flash_avm: HashMap<(String, String, i64), bool> = HashMap::new();
+    for (skey, group) in &script_groups {
+        let penv = infer_script_props(group, &global_types, &return_types);
+        if !penv.is_empty() {
+            script_prop_envs.insert(skey.clone(), penv);
+        }
+        if group.iter().any(|h| stmts_use_flash_avm(&h.body)) {
+            script_flash_avm.insert(skey.clone(), true);
+        }
+    }
+    let (call_param_types, meth_param_types) =
+        infer_param_types(program, &script_prop_envs, &global_types, &return_types);
+    let empty_env = Env::new();
 
     for h in &program.handlers {
         let hlow = h.name.to_ascii_lowercase();
         let stype = h.script_type.to_ascii_lowercase();
         let mut skip_typed = false;
         if stype == "moviescript" && matches!(hlow.as_str(), "startmovie" | "stopmovie" | "preparemovie") {
-            let key = (h.movie.clone(), hlow);
+            let key = (h.movie.clone(), hlow.clone());
             if seen_movie_lifecycle.contains(&key) {
                 skip_typed = true;
             } else if !stmts_have_pass(&h.body) {
                 seen_movie_lifecycle.insert(key);
             }
         }
-        let flash_avm = stmts_use_flash_avm(&h.body);
+        let skey = (h.movie.clone(), h.cast.clone(), h.member);
+        let flash_avm = script_flash_avm.get(&skey).copied().unwrap_or(false);
+        let script_props = script_prop_envs.get(&skey).unwrap_or(&empty_env);
+        let ctx = ScopeCtx {
+            script_props,
+            globals: &global_types,
+            returns: &return_types,
+        };
         let globals = collect_globals_and_props(h);
         let mut env = Env::new();
+        let has_me = h.parameters.first().is_some_and(|p| p.eq_ignore_ascii_case("me"));
+        let inferred_params = if has_me {
+            meth_param_types.get(&hlow)
+        } else {
+            call_param_types.get(&hlow)
+        };
+        let mut arg_idx = 0usize;
         for p in &h.parameters {
-            env.insert(p.to_ascii_lowercase(), AbsType::Top);
+            let plow = p.to_ascii_lowercase();
+            if plow == "me" {
+                env.insert(plow, AbsType::Top);
+                continue;
+            }
+            let pt = inferred_params
+                .and_then(|v| v.get(arg_idx).copied())
+                .filter(|t| !matches!(t, AbsType::Bot | AbsType::Top))
+                .unwrap_or(AbsType::Top);
+            env.insert(plow, pt);
+            arg_idx += 1;
         }
-        checker.run_block(h, &h.body, &mut env, &globals, flash_avm, skip_typed, true);
+        checker.run_block(h, &h.body, &mut env, &ctx, &globals, flash_avm, skip_typed, true);
     }
 
     // Ensure `api_spec_gen` stays referenced even if future refactors prune helpers.
@@ -1098,5 +1731,136 @@ mod tests {
         );
         assert!(report.findings.is_empty());
         assert_eq!(report.obligations.dynamic_receiver_get, 1);
+    }
+
+    #[test]
+    fn whole_script_property_and_geometry_dataflow_catches_cross_handler_bugs() {
+        let src = r#"{
+            "handlers": [
+                {
+                    "movie": "TEST.DXR",
+                    "name": "beginSprite",
+                    "member": 7,
+                    "cast": "Internal",
+                    "script_type": "ScoreScript",
+                    "parameters": ["me"],
+                    "properties": ["pSprite", "pMember", "pLoc"],
+                    "line": 1,
+                    "body": [
+                        {"op": "set", "line": 2, "target": ["variable", "psprite"],
+                         "value": ["reference", "sprite", ["number", 5], null]},
+                        {"op": "set", "line": 3, "target": ["variable", "pmember"],
+                         "value": ["get", "member", ["variable", "psprite"]]},
+                        {"op": "set", "line": 4, "target": ["variable", "ploc"],
+                         "value": ["get", "loc", ["variable", "psprite"]]}
+                    ]
+                },
+                {
+                    "movie": "TEST.DXR",
+                    "name": "exitFrame",
+                    "member": 7,
+                    "cast": "Internal",
+                    "script_type": "ScoreScript",
+                    "parameters": ["me"],
+                    "properties": ["pSprite", "pMember", "pLoc"],
+                    "line": 10,
+                    "body": [
+                        {"op": "set", "line": 11, "target": ["variable", "n"],
+                         "value": ["get", "count", ["get", "chars", ["variable", "pmember"]]]},
+                        {"op": "set", "line": 12, "target": ["variable", "cp"],
+                         "value": ["method", "duplicate", ["variable", "ploc"], []]},
+                        {"op": "set", "line": 13, "target": ["variable", "bad"],
+                         "value": ["get", "bogusPointField", ["variable", "cp"]]},
+                        {"op": "set", "line": 14, "target": ["get", "bogusMemberSetter", ["variable", "pmember"]],
+                         "value": ["number", 1]}
+                    ]
+                }
+            ]
+        }"#;
+        let program = Program::from_json(&parse_json(src).unwrap()).unwrap();
+        let report = audit(
+            &program,
+            &json!({"movies": []}),
+            Profile { version: 850, extended: true, full_engine: false },
+        );
+        let hits: Vec<(&str, i64, bool)> = report
+            .findings
+            .iter()
+            .map(|f| (f.kind.as_str(), f.line, f.via_dataflow))
+            .collect();
+        // Line 11 (pMember.chars.count) and line 12 (pLoc.duplicate()) pass;
+        // Line 13 (bogusPointField on duplicated Point) and line 14 (bogusMemberSetter
+        // via pSprite -> pMember chain across handlers) are caught!
+        assert_eq!(
+            hits,
+            vec![
+                ("unknown_typed_property", 13, true),
+                ("unknown_typed_setter", 14, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn wave2_catches_xtra_methods_list_methods_param_flow_and_unknown_xtra_calls() {
+        let src = r#"{
+            "handlers": [
+                {
+                    "movie": "TEST.DXR",
+                    "name": "caller",
+                    "member": 1,
+                    "cast": "Internal",
+                    "script_type": "MovieScript",
+                    "parameters": [],
+                    "properties": [],
+                    "line": 1,
+                    "body": [
+                        {"op": "set", "line": 2, "target": ["variable", "fio"],
+                         "value": ["call", "new", [["call", "xtra", [["string", "FileIO"]]]]]},
+                        {"op": "call", "line": 3, "value": ["call", "openfile", [["variable", "fio"], ["string", "a.txt"], ["number", 0]]]},
+                        {"op": "call", "line": 4, "value": ["call", "bogusfileio", [["variable", "fio"]]]},
+                        {"op": "call", "line": 5, "value": ["method", "bogusdot", ["variable", "fio"], []]},
+                        {"op": "set", "line": 6, "target": ["variable", "xs"], "value": ["list", []]},
+                        {"op": "call", "line": 7, "value": ["method", "add", ["variable", "xs"], [["number", 1]]]},
+                        {"op": "call", "line": 8, "value": ["method", "boguslistmeth", ["variable", "xs"], []]},
+                        {"op": "call", "line": 9, "value": ["call", "baunimplementedxtra", [["number", 1]]]},
+                        {"op": "call", "line": 10, "value": ["call", "inspectimage", [["get", "image", ["reference", "member", ["string", "bg"], null]]]]}
+                    ]
+                },
+                {
+                    "movie": "TEST.DXR",
+                    "name": "inspectImage",
+                    "member": 1,
+                    "cast": "Internal",
+                    "script_type": "MovieScript",
+                    "parameters": ["img"],
+                    "properties": [],
+                    "line": 20,
+                    "body": [
+                        {"op": "call", "line": 21, "value": ["method", "bogusparamimgmethod", ["variable", "img"], []]}
+                    ]
+                }
+            ]
+        }"#;
+        let program = Program::from_json(&parse_json(src).unwrap()).unwrap();
+        let report = audit(
+            &program,
+            &json!({"movies": []}),
+            Profile { version: 850, extended: true, full_engine: false },
+        );
+        let hits: Vec<(&str, i64)> = report
+            .findings
+            .iter()
+            .map(|f| (f.kind.as_str(), f.line))
+            .collect();
+        assert_eq!(
+            hits,
+            vec![
+                ("unknown_typed_method", 4),
+                ("unknown_typed_method", 5),
+                ("unknown_typed_method", 8),
+                ("unknown_xtra_call", 9),
+                ("unknown_typed_method", 21),
+            ]
+        );
     }
 }

@@ -7,29 +7,29 @@ get_authoring_only = ["activecastlib"]
 set_authoring_only = ["framelabel"]
 
 [the.get]
-abbrdate = "any"
+abbrdate = "modern"
 actorlist = "d10_or_d5"
-alerthook = "any"
+alerthook = "d10"
 applicationname = "d10"
-applicationpath = "any"
+applicationpath = "modern"
 centerstage = "any"
 clickloc = "any"
 clickon = "any"
 colordepth = "any"
 colorqd = "any"
-commanddown = "any"
-controldown = "any"
-currentspritenum = "any"
+commanddown = "extended_or_d5"
+controldown = "extended"
+currentspritenum = "modern"
 cursor = "any"
-date = "any"
-debugplaybackenabled = "any"
-desktoprectlist = "any"
-doubleclick = "any"
-environment = "any"
-exitlock = "any"
+date = "modern"
+debugplaybackenabled = "d10"
+desktoprectlist = "modern"
+doubleclick = "modern"
+environment = "modern"
+exitlock = "modern"
 floatprecision = "any"
 frame = "any"
-framelabel = "any"
+framelabel = "modern"
 framepalette = "any"
 framescript = "any"
 framesound1 = "d10"
@@ -43,99 +43,99 @@ idleloadmode = "any"
 idleloadtag = "any"
 idlereadchunksize = "any"
 itemdelimiter = "any"
-key = "any"
-keyboardfocussprite = "any"
-keycode = "any"
-keydownscript = "any"
-keypressed = "any"
-keyupscript = "any"
+key = "modern"
+keyboardfocussprite = "d10"
+keycode = "modern"
+keydownscript = "extended"
+keypressed = "modern"
+keyupscript = "extended"
 labellist = "any"
 lastchannel = "d10"
-lastevent = "any"
+lastevent = "modern"
 lastframe = "d10"
 longdate = "any"
-longtime = "any"
+longtime = "modern"
 machinetype = "any"
 marker = "any"
-markerlist = "any"
+markerlist = "modern"
 maxinteger = "any"
 memorysize = "d10"
-milliseconds = "any"
-mousecast = "any"
+milliseconds = "modern"
+mousecast = "modern"
 mousedown = "any"
-mousedownscript = "any"
+mousedownscript = "extended_or_d5"
 mouseh = "any"
-mouseline = "any"
-mouseloc = "any"
-mousemember = "any"
+mouseline = "d7_or_extended"
+mouseloc = "modern"
+mousemember = "modern"
 mouseup = "any"
 mouseupscript = "any"
 mousev = "any"
-movie = "any"
-moviename = "any"
-moviepath = "any"
+movie = "modern"
+moviename = "modern"
+moviepath = "modern"
 movierate = "any"
 numberofcastlibs = "d10"
-numberofxtras = "any"
-optiondown = "any"
-paramcount = "any"
+numberofxtras = "modern"
+optiondown = "extended"
+paramcount = "d10"
 pathname = "any"
 pausestate = "any"
-platform = "any"
+platform = "modern"
 preloadeventabort = "any"
-quicktimepresent = "any"
-randomseed = "any"
+quicktimepresent = "d10_or_d5"
+randomseed = "d10"
 result = "any"
-rightmousedown = "any"
+rightmousedown = "extended"
 rollover = "d10_or_d5"
-runmode = "any"
+runmode = "extended"
 scoreselection = "d10"
 scriptingxtralist = "d10"
-searchcurrentfolder = "any"
+searchcurrentfolder = "modern"
 searchpath = "any"
-searchpaths = "any"
-selend = "any"
-selstart = "any"
-shiftdown = "any"
-shortdate = "any"
-shorttime = "any"
+searchpaths = "modern"
+selend = "extended"
+selstart = "extended"
+shiftdown = "modern"
+shortdate = "modern"
+shorttime = "modern"
 sounddevice = "d10"
 sounddevicelist = "d10"
-soundkeepdevice = "any"
+soundkeepdevice = "d10"
 soundlevel = "any"
-stage = "any"
-stagebottom = "any"
-stagecolor = "any"
-stageleft = "any"
-stageright = "any"
-stagetop = "any"
+stage = "modern"
+stagebottom = "modern"
+stagecolor = "modern"
+stageleft = "modern"
+stageright = "modern"
+stagetop = "modern"
 stilldown = "any"
 systemdate = "d85_only"
 ticks = "any"
-time = "any"
+time = "modern"
 timeoutlength = "d10"
 timeoutlist = "d10"
 timeoutscript = "d10"
 timer = "any"
-usefastquads = "any"
+usefastquads = "d10"
 windowlist = "d10"
-xtralist = "any"
+xtralist = "d10"
 
 [the.set]
 actorlist = "d10_or_d5"
-alerthook = "any"
+alerthook = "modern"
 centerstage = "any"
 colordepth = "any"
 cursor = "any"
 debugplaybackenabled = "d10"
-exitlock = "any"
+exitlock = "modern"
 floatprecision = "any"
 idlehandlerperiod = "any"
 idleloadmode = "any"
 idleloadtag = "any"
 idlereadchunksize = "any"
 itemdelimiter = "any"
-keyboardfocussprite = "any"
+keyboardfocussprite = "d10"
 keydownscript = "extended"
 keyupscript = "extended"
 mousedownscript = "extended_or_d5"
@@ -144,15 +144,15 @@ movierate = "any"
 preloadeventabort = "any"
 randomseed = "d10"
 scoreselection = "d10"
-searchcurrentfolder = "any"
+searchcurrentfolder = "modern"
 searchpath = "any"
-searchpaths = "any"
-selend = "any"
-selstart = "any"
+searchpaths = "modern"
+selend = "extended"
+selstart = "extended"
 sounddevice = "d10"
 soundkeepdevice = "d10"
 soundlevel = "any"
-stagecolor = "any"
+stagecolor = "modern"
 timeoutlength = "d10"
 timeoutlist = "d10"
 timeoutscript = "d10"
@@ -164,36 +164,56 @@ windowlist = "d10"
 authoring_only = ["selection"]
 
 [receiver.castlib.get]
-filename = "any"
-name = "any"
-number = "any"
-numberofmembers = "any"
+filename = "d10"
+name = "modern"
+number = "modern"
+numberofmembers = "extended"
 
 [receiver.castlib.set]
-filename = "any"
+filename = "d10"
 
 [receiver.castlib.methods]
 save = [0, 1]
 
 [receiver.color.get]
-blue = "any"
-green = "any"
-paletteindex = "any"
-red = "any"
+blue = "d10"
+colortype = "d10"
+green = "d10"
+paletteindex = "d10"
+red = "d10"
+
+[receiver.color.set]
+blue = "d10"
+colortype = "d10"
+green = "d10"
+paletteindex = "d10"
+red = "d10"
 
 [receiver.color.methods]
 hexstring = [0]
 
+[receiver.date.get]
+day = "any"
+ilk = "any"
+month = "any"
+year = "any"
+
+[receiver.date.set]
+day = "any"
+month = "any"
+year = "any"
+
 [receiver.image.get]
-alphadepth = "any"
-bitdepth = "any"
-depth = "any"
-height = "any"
-palette = "any"
-rect = "any"
-regpoint = "any"
+alphadepth = "d8_or_d10"
+bitdepth = "d8_or_d10"
+depth = "d8_or_d10"
+height = "d8_or_d10"
+palette = "d8_or_d10"
+paletteref = "d8_or_d10"
+rect = "d8_or_d10"
+regpoint = "d8_or_d10"
 usealpha = "d8_or_d10"
-width = "any"
+width = "d8_or_d10"
 
 [receiver.image.set]
 usealpha = "d8_or_d10"
@@ -217,166 +237,162 @@ trimwhitespace = { arity = [0], gate = "d8_or_d10" }
 authoring_only = ["scripttext"]
 
 [receiver.member.get]
-alignment = "any"
-alphadepth = "any"
-antialias = "any"
-antialiasthreshold = "any"
-backcolor = "any"
-bgcolor = "any"
-bitdepth = "any"
-border = "any"
-bottomspacing = "any"
-boxdropshadow = "any"
-boxtype = "any"
-castlibnum = "any"
+alignment = "modern"
+bgcolor = "d7_or_extended"
+bitdepth = "d8_or_d10"
+border = "d7_or_extended"
+boxdropshadow = "d7_or_extended"
+boxtype = "d7_or_extended"
+castlibnum = "modern"
 centerregpoint = "d8_or_d10"
-charspacing = "any"
-clickmode = "any"
-closed = "any"
-color = "any"
-comments = "any"
-cuepointnames = "any"
-cuepointtimes = "any"
-curvature = "any"
-defaultrect = "any"
-depth = "any"
-dither = "any"
-dropshadow = "any"
-duration = "any"
-editable = "any"
-eventpassmode = "any"
-filename = "any"
-fillcolor = "any"
-fillmode = "any"
-fixedlinespace = "any"
-fixedrate = "any"
-flashrect = "any"
-font = "any"
-fontsize = "any"
-fontstyle = "any"
-forecolor = "any"
+charspacing = "modern"
+color = "modern"
+comments = "modern"
+cuepointnames = "d10"
+cuepointtimes = "d10"
+defaultrect = "modern"
+depth = "d8_or_d10"
+directtostage = "any"
+dither = "modern"
+duration = "d10_or_d5"
+editable = "extended"
+filename = "d10"
+fillcolor = "d8_or_d10"
+fillmode = "modern"
+fixedlinespace = "modern"
+fixedrate = "d10"
+font = "modern"
+fontsize = "modern"
+fontstyle = "modern"
+forecolor = "modern"
+framecount = "d10"
 height = "any"
-hilite = "any"
-html = "any"
+hilite = "modern"
+html = "modern"
 hyperlinks = "d85_only"
 image = "d8_or_d10"
-kerning = "any"
-linecount = "any"
-lineheight = "any"
-linked = "any"
-loaded = "any"
-loop = "any"
-margin = "any"
-media = "any"
-member = "any"
+linecount = "extended"
+linedirection = "any"
+lineheight = "modern"
+linked = "d10"
+loaded = "d10"
+loop = "modern"
+margin = "d7_or_extended"
+media = "extended"
+member = "modern"
 membernum = "any"
-name = "any"
+name = "modern"
 number = "any"
-obeyscorerotation = "any"
-originpoint = "any"
-pageheight = "any"
-palette = "any"
-paletteref = "any"
+pageheight = "d7_or_extended"
+palette = "modern"
+paletteref = "modern"
 pattern = "any"
-pausedatstart = "any"
-percentplayed = "any"
-picture = "any"
-playbackmode = "any"
-preloadtime = "any"
-purgepriority = "any"
-quality = "any"
-rect = "any"
+pausedatstart = "d10"
+percentplayed = "d10"
+picture = "d8_or_d10"
+playbackmode = "d10"
+rect = "modern"
 regpoint = "any"
-rtf = "any"
-scalemode = "any"
-script = "any"
-scrolltop = "any"
-selection = "any"
-size = "any"
-state = "any"
-static = "any"
-strokecolor = "any"
-strokewidth = "any"
+rtf = "d10"
+script = "modern"
+scriptsenabled = "any"
+scripttype = "d10"
+scrolltop = "modern"
+selection = "d10"
+shapetype = "any"
+size = "extended"
+sound = "any"
+state = "d10"
+strokecolor = "d8_or_d10"
 text = "any"
-textfont = "any"
-textheight = "any"
-textsize = "any"
-textstyle = "any"
-type = "any"
+textfont = "modern"
+textheight = "modern"
+textsize = "modern"
+textstyle = "modern"
+trimwhitespace = "any"
+type = "modern"
 usealpha = "d8_or_d10"
 vertexlist = "d8_or_d10"
-videowidth = "any"
-volume = "any"
+videowidth = "d10"
+volume = "d10"
 width = "any"
-wordwrap = "any"
+wordwrap = "d7_or_extended"
 
 [receiver.member.set]
-alignment = "any"
-antialias = "any"
-antialiasthreshold = "any"
-backcolor = "any"
-bgcolor = "any"
-border = "any"
-bottomspacing = "any"
-boxdropshadow = "any"
-boxtype = "any"
+alignment = "modern"
+antialias = "d10"
+antialiasthreshold = "d10"
+backcolor = "d10"
+bgcolor = "d7_or_extended"
+border = "d7_or_extended"
+bottomspacing = "d10"
+boxdropshadow = "d7_or_extended"
+boxtype = "modern"
 centerregpoint = "d8_or_d10"
-charspacing = "any"
-clickmode = "any"
-closed = "any"
+charspacing = "modern"
+clickmode = "d10"
+closed = "d10"
 color = "any"
-curvature = "any"
-defaultrect = "any"
-dither = "any"
-dropshadow = "any"
-editable = "any"
-eventpassmode = "any"
-filename = "any"
-fillcolor = "any"
-fillmode = "any"
-fixedlinespace = "any"
-fixedrate = "any"
-flashrect = "any"
-font = "any"
-fontsize = "any"
-fontstyle = "any"
+curvature = "d10"
+defaultrect = "d10"
+directtostage = "any"
+dither = "d10"
+dropshadow = "d10"
+editable = "extended"
+eventpassmode = "d10"
+filename = "d10"
+fillcolor = "d8_or_d10"
+fillmode = "d10"
+fixedlinespace = "modern"
+fixedrate = "d10"
+flashrect = "d10"
+font = "modern"
+fontsize = "modern"
+fontstyle = "modern"
 forecolor = "any"
-hilite = "any"
+height = "d7_or_extended"
+hilite = "modern"
 image = "d8_or_d10"
-kerning = "any"
-lineheight = "any"
-loop = "any"
-margin = "any"
-media = "any"
-name = "any"
-obeyscorerotation = "any"
-originpoint = "any"
-palette = "any"
-paletteref = "any"
+kerning = "d10"
+linedirection = "any"
+lineheight = "modern"
+loop = "modern"
+margin = "d7_or_extended"
+media = "extended"
+name = "d10"
+obeyscorerotation = "d10"
+originpoint = "d10"
+palette = "d10"
+paletteref = "d10"
 pattern = "any"
-pausedatstart = "any"
-picture = "any"
-playbackmode = "any"
+pausedatstart = "d10"
+picture = "d8_or_d10"
+playbackmode = "d10"
 preloadtime = "any"
 purgepriority = "any"
-quality = "any"
-rect = "any"
+quality = "d10"
+rect = "d7_or_extended"
 regpoint = "any"
-rtf = "any"
-scalemode = "any"
-scrolltop = "any"
-selection = "any"
-static = "any"
-strokecolor = "any"
-strokewidth = "any"
+rtf = "d10"
+scalemode = "d10"
+scriptsenabled = "any"
+scrolltop = "modern"
+selection = "d10"
+shapetype = "any"
+sound = "any"
+static = "d10"
+strokecolor = "d8_or_d10"
+strokewidth = "d10"
 text = "any"
-textfont = "any"
-textsize = "any"
-textstyle = "any"
+textfont = "modern"
+textsize = "modern"
+textstyle = "modern"
+trimwhitespace = "any"
 usealpha = "d8_or_d10"
 vertexlist = "d8_or_d10"
-volume = "any"
-wordwrap = "any"
+volume = "d10"
+width = "d7_or_extended"
+wordwrap = "d7_or_extended"
 
 [receiver.member.methods]
 addvertex = [2, 3, 4]
@@ -394,23 +410,61 @@ pasteclipboardinto = [0]
 preload = [0, 1]
 unload = [0]
 
+[receiver.point.get]
+ilk = "any"
+loch = "modern"
+locv = "modern"
+
+[receiver.point.set]
+loch = "modern"
+locv = "modern"
+
+[receiver.point.methods]
+duplicate = [0]
+inside = [1]
+map = [2]
+
+[receiver.rect.get]
+bottom = "modern"
+height = "modern"
+ilk = "any"
+left = "modern"
+right = "modern"
+top = "modern"
+width = "modern"
+
+[receiver.rect.set]
+bottom = "modern"
+left = "modern"
+right = "modern"
+top = "modern"
+
+[receiver.rect.methods]
+duplicate = [0]
+inflate = [2]
+inside = [1]
+intersect = [1]
+map = [2]
+offset = [2]
+union = [1]
+
 [receiver.script.get]
 name = "any"
 number = "any"
 scripttype = "any"
 
 [receiver.sound.get]
-currenttime = "any"
-elapsedtime = "any"
-endtime = "any"
-member = "any"
-pan = "any"
-status = "any"
-volume = "any"
+currenttime = "d10"
+elapsedtime = "d10"
+endtime = "modern"
+member = "modern"
+pan = "d10"
+status = "modern"
+volume = "modern"
 
 [receiver.sound.set]
-pan = "any"
-volume = "any"
+pan = "d10"
+volume = "modern"
 
 [receiver.sound.methods]
 breakloop = [0]
@@ -430,170 +484,168 @@ stop = [0]
 authoring_only = ["scriptlist"]
 
 [receiver.sprite.get]
-backcolor = "any"
-bgcolor = "any"
+_level0 = "d10"
+_root = "d10"
+backcolor = "modern"
+bgcolor = "modern"
 blend = "any"
-blendlevel = "any"
+blendlevel = "d10"
 bottom = "any"
-castlibnum = "any"
+castlibnum = "modern"
 castnum = "any"
-color = "any"
-constraint = "any"
-currenttime = "any"
+color = "modern"
+constraint = "d7_or_extended"
+currenttime = "d10"
 cursor = "any"
-editable = "any"
-editabletext = "any"
-endframe = "any"
-fliph = "any"
-flipv = "any"
+duration = "d10"
+editable = "d10"
+editabletext = "extended"
+endframe = "d10"
+fliph = "modern"
+flipv = "modern"
 forecolor = "any"
-framerate = "any"
+frame = "d10"
 height = "any"
-ink = "any"
+ink = "modern"
 left = "any"
 linesize = "any"
 loc = "any"
 loch = "any"
 locv = "any"
-locz = "any"
-mediabusy = "any"
-member = "any"
+locz = "modern"
+mediabusy = "d10"
+member = "modern"
 membernum = "any"
-mouseoverbutton = "any"
+mouseoverbutton = "d10"
 moveablesprite = "any"
 movierate = "any"
-movietime = "any"
-originh = "any"
-originmode = "any"
-originv = "any"
-pausedatstart = "any"
-playbackmode = "any"
+movietime = "d10_or_d5"
+playing = "d10"
 puppet = "any"
-quad = "any"
-rect = "any"
+quad = "modern"
+rect = "modern"
 right = "any"
 rollover = "any"
-rotation = "any"
-scalemode = "any"
-scriptinstancelist = "any"
-skew = "any"
-startframe = "any"
-starttime = "any"
-stoptime = "any"
+rotation = "modern"
+scriptinstancelist = "modern"
+skew = "modern"
+spritenum = "modern"
+startframe = "d10"
+starttime = "d10_or_d5"
+stoptime = "d10_or_d5"
 stretch = "any"
 top = "any"
 trails = "any"
-tweened = "any"
-type = "any"
+type = "modern"
 visible = "any"
-volume = "any"
+volume = "d10_or_d5"
 width = "any"
 
 [receiver.sprite.set]
-ancestor = "any"
-backcolor = "any"
-bgcolor = "any"
+backcolor = "modern"
+bgcolor = "modern"
 blend = "any"
-blendlevel = "any"
+blendlevel = "d10"
 bottom = "any"
 castnum = "any"
-color = "any"
-constraint = "any"
+color = "modern"
+constraint = "d7_or_extended"
 cursor = "any"
-editable = "any"
-editabletext = "any"
-fixedrate = "any"
-fliph = "any"
-flipv = "any"
+editable = "d10"
+editabletext = "extended"
+fliph = "modern"
+flipv = "modern"
 forecolor = "any"
+frame = "d10"
 height = "any"
-ink = "any"
+ink = "modern"
 left = "any"
 linesize = "any"
 loc = "any"
 loch = "any"
 locv = "any"
-locz = "any"
+locz = "modern"
 member = "any"
 membernum = "any"
 moveablesprite = "any"
 movierate = "any"
-movietime = "any"
-originh = "any"
-originmode = "any"
-originv = "any"
-playbackmode = "any"
+movietime = "d10_or_d5"
+originh = "modern"
+originmode = "modern"
+originv = "modern"
 puppet = "any"
-quad = "any"
-rect = "any"
+quad = "modern"
+rect = "modern"
 right = "any"
-rotation = "any"
-scalemode = "any"
-scriptinstancelist = "any"
-skew = "any"
-starttime = "any"
-stoptime = "any"
+rotation = "modern"
+scalemode = "modern"
+scriptinstancelist = "modern"
+skew = "modern"
+starttime = "d10_or_d5"
+stoptime = "d10_or_d5"
 stretch = "any"
 top = "any"
 trails = "any"
-tweened = "any"
-type = "any"
+tweened = "modern"
+type = "modern"
 visible = "any"
-volume = "any"
+volume = "d10_or_d5"
 width = "any"
 
 [receiver.stage.get]
-bgcolor = "any"
-drawrect = "any"
+bgcolor = "modern"
+drawrect = "modern"
 image = "d8_or_d10"
-picture = "any"
-rect = "any"
-sourcerect = "any"
+picture = "modern"
+rect = "modern"
+sourcerect = "modern"
 
 [receiver.stage.set]
-bgcolor = "any"
-drawrect = "any"
-rect = "any"
+bgcolor = "modern"
+drawrect = "modern"
+rect = "modern"
 
 [receiver.timeout.get]
-name = "any"
-period = "any"
-persistent = "any"
-target = "any"
-time = "any"
+name = "d10"
+period = "d10"
+persistent = "d10"
+target = "d10"
+time = "d10"
 
 [receiver.timeout.set]
-period = "any"
-persistent = "any"
-target = "any"
-time = "any"
+period = "d10"
+persistent = "d10"
+target = "d10"
+time = "d10"
 
 [receiver.timeout.methods]
 forget = [0, 1]
 new = [2, 3]
 
 [receiver.window.get]
-drawrect = "any"
-filename = "any"
-modal = "any"
-name = "any"
-rect = "any"
-sourcerect = "any"
-title = "any"
-titlevisible = "any"
-visible = "any"
-windowtype = "any"
+drawrect = "d10"
+filename = "d10"
+image = "d10"
+modal = "d10"
+name = "d10"
+picture = "d10"
+rect = "d10"
+sourcerect = "d10"
+title = "d10"
+titlevisible = "d10"
+visible = "d10"
+windowtype = "d10"
 
 [receiver.window.set]
-drawrect = "any"
-filename = "any"
-modal = "any"
-name = "any"
-rect = "any"
-title = "any"
-titlevisible = "any"
-visible = "any"
-windowtype = "any"
+drawrect = "d10"
+filename = "d10_or_d5"
+modal = "d10"
+name = "d10"
+rect = "d10_or_d5"
+title = "d10"
+titlevisible = "d10_or_d5"
+visible = "d10"
+windowtype = "d10_or_d5"
 
 [receiver.window.methods]
 close = [0]
@@ -602,12 +654,12 @@ movetofront = [0]
 open = [0]
 
 [receiver.xtra.get]
-ampvalue = "any"
-name = "any"
-resolution = "any"
+ampvalue = "d85_only"
+name = "modern"
+resolution = "d85_only"
 
 [receiver.xtra.set]
-resolution = "any"
+resolution = "d85_only"
 
 [builtins.calls]
 abs = [1]
@@ -705,6 +757,249 @@ sleep = "d10"
 timeout = "d10"
 trimwhitespace = "d8_or_d10"
 vlist_register = "d85_only"
+
+[builtins.xtra_calls]
+ampregister = "d85_only"
+ampsetcurve = "d85_only"
+baactivewindow = "d10"
+baadministrator = "d10"
+bacopyfile = "d10"
+bacopyfileprogress = "d10"
+bacpuinfo = "d10"
+bacreatefolder = "d10"
+badeletefile = "d10"
+badeletefolder = "d10"
+badisablemouse = "d10"
+badiskinfo = "any"
+bafileage = "d10"
+bafileattributes = "d10"
+bafileexists = "d10"
+bafilelist = "d10"
+bafilepermissions = "d10"
+bafinddrive = "d10"
+bafindwindow = "d10"
+baflushini = "d10"
+bafolderexist = "d10"
+bafolderexists = "d10"
+bafolderlist = "d10"
+bafreecursor = "d10"
+bagetfilename = "d10"
+bagetvolume = "d10"
+bamsgbox = "d10"
+bamultidisplayinfo = "d10"
+baopenfile = "d10"
+baplacecursor = "d10"
+baprintfile = "d10"
+baprompt = "d10"
+bareadbinfile = "d10"
+bareadfile = "d10"
+bareadini = "d10"
+bareadregstring = "d10"
+baregister = "d10"
+barenamefile = "d10"
+barestrictcursor = "d10"
+bascreeninfo = "d10"
+basetdisplay = "any"
+basetdisplayex = "d10"
+basetfileattributes = "d10"
+basetfilepermissions = "d10"
+basetmultidisplay = "d10"
+basetwallpaper = "d10"
+bashell = "d10"
+bastagehandle = "d10"
+basysfolder = "d10"
+basystemtime = "d10"
+baversion = "d10"
+bawindowinfo = "d10"
+bawinhandle = "d10"
+bawritefile = "d10"
+bawriteini = "d10"
+bawriteregstring = "d10"
+baxcopy = "d10"
+baxdelete = "d10"
+bgallkeys = "d7_or_extended"
+dosgetdisplay = "d10"
+dosgetdisplaymode = "d10"
+dosregister = "d10"
+dossetdisplay = "d10"
+fx_deletefile = "d10"
+fx_errornumber = "d10"
+fx_errorstring = "d10"
+fx_filedelete = "d10"
+fx_fileexists = "d10"
+fx_filegetwritestate = "d10"
+fx_fileopendialog = "d10"
+fx_filesaveasdialog = "d10"
+fx_filesetwritestate = "d10"
+fx_foldercreate = "d10"
+fx_folderexists = "d10"
+fx_foldergetspecialpath = "d10"
+fx_renamefile = "d10"
+fx_volumegetfreebytes = "d10"
+fx_volumeiscdrom = "d10"
+fx_volumeisremovable = "d10"
+fx_volumestolist = "d10"
+glucall = "any"
+glugeterrorstring = "any"
+glugetlasterror = "any"
+glunew = "any"
+gluregister = "any"
+mt_changeres = "d10"
+mt_getdisplaysettings = "d10"
+
+[receiver.list.methods]
+add = [1]
+addat = [2]
+addprop = [2]
+append = [1]
+count = [0]
+deleteall = [0]
+deleteat = [1]
+deleteone = [1]
+deleteprop = [1]
+duplicate = [0]
+findpos = [1]
+findposnear = [1]
+getaprop = [1]
+getat = [1]
+getlast = [0]
+getone = [1]
+getpos = [1]
+getprop = [1]
+getpropat = [1]
+ilk = [0, 1]
+max = [0]
+min = [0]
+setaprop = [2]
+setat = [2]
+setprop = [2]
+sort = [0]
+string = [0]
+
+[receiver.proplist.methods]
+add = [1]
+addat = [2]
+addprop = [2]
+append = [1]
+count = [0]
+deleteall = [0]
+deleteat = [1]
+deleteone = [1]
+deleteprop = [1]
+duplicate = [0]
+findpos = [1]
+findposnear = [1]
+getaprop = [1]
+getat = [1]
+getlast = [0]
+getone = [1]
+getpos = [1]
+getprop = [1]
+getpropat = [1]
+ilk = [0, 1]
+max = [0]
+min = [0]
+setaprop = [2]
+setat = [2]
+setprop = [2]
+sort = [0]
+string = [0]
+
+[receiver.xtra_fileio.methods]
+closefile = [0]
+createfile = [1]
+delete = [0]
+displayopen = [0]
+displaysave = [2]
+dispose = [0]
+error = [1]
+filename = [0]
+getfinderinfo = [0]
+getlength = [0]
+getposition = [0]
+new = [0]
+openfile = [2]
+readchar = [0]
+readfile = [0]
+readline = [0]
+readtoken = [0, 1, 2]
+readword = [0]
+setfiltermask = [1]
+setfinderinfo = [1]
+setposition = [1]
+status = [0]
+writestring = [1]
+
+[receiver.xtra_printomatic.methods]
+append = [1, 2]
+dojobsetup = [0]
+dopagesetup = [0]
+drawline = [2]
+drawpicture = [2]
+drawstagepicture = [2]
+drawtext = [2]
+getinsertionpoint = [0]
+getlandscapemode = [0]
+getmargins = [0]
+getpageheight = [0]
+getpagewidth = [0]
+getpaperheight = [0]
+getpaperwidth = [0]
+getversion = [0]
+new = [0]
+newframe = [1, 2]
+newpage = [0]
+print = [0]
+printpreview = [0]
+register = [1]
+reset = [0]
+setdocumentname = [1]
+setlandscapemode = [1]
+setlineweight = [1]
+setmargins = [1]
+setprintablemargins = [0]
+setprogressloc = [1]
+settextfont = [1]
+settextjust = [1]
+settextlinespacing = [1]
+settextsize = [1]
+settextstyle = [1]
+
+[receiver.xtra_sharpexport.methods]
+exportjpg = { arity = [2, 3], gate = "d10" }
+exportpng = { arity = [2], gate = "d10" }
+new = { arity = [0], gate = "d10" }
+
+[receiver.xtra_directimage.methods]
+forget = { arity = [0], gate = "d10" }
+imageloadfrommember = { arity = [1], gate = "d10" }
+imagesavetofile = { arity = [1, 2, 3, 4], gate = "d10" }
+new = { arity = [0, 1], gate = "d10" }
+
+[receiver.xtra_mui.methods]
+alert = { arity = [1], gate = "d10" }
+new = { arity = [0], gate = "d10" }
+
+[receiver.xtra_paintx.methods]
+new = { arity = [0], gate = "d10" }
+paint = { arity = [6], gate = "d10" }
+setcliprect = { arity = [1], gate = "d10" }
+
+[receiver.xtra_xmlparser.methods]
+geterror = { arity = [0], gate = "d85_only" }
+new = { arity = [0], gate = "d85_only" }
+parsestring = { arity = [1], gate = "d85_only" }
+
+[receiver.xtra_glu32.methods]
+glucall = [0]
+glugeterrorstring = [1]
+glugetlasterror = [0]
+glunew = [6]
+new = [0]
+
+[receiver.xtra_amplitude.methods]
+ampsetcurve = { arity = [2, 3], gate = "d85_only" }
+new = { arity = [0], gate = "d85_only" }
 
 [member_constructors]
 bitmap = { arity = [1, 2], gate = "d10" }

@@ -33,6 +33,7 @@ C_OUT = ROOT / "runtime/director/api_guards.h"
 VALID_GATES: tuple[str, ...] = (
     "any",
     "modern",
+    "d7_or_extended",
     "extended",
     "extended_or_d5",
     "d8_or_d10",
@@ -44,6 +45,7 @@ VALID_GATES: tuple[str, ...] = (
 GATE_RUST_ENUM: dict[str, str] = {
     "any": "Gate::Any",
     "modern": "Gate::Modern",
+    "d7_or_extended": "Gate::D7OrExtended",
     "extended": "Gate::Extended",
     "extended_or_d5": "Gate::ExtendedOrD5",
     "d8_or_d10": "Gate::D8OrD10",
@@ -55,6 +57,7 @@ GATE_RUST_ENUM: dict[str, str] = {
 GATE_C_ENUM: dict[str, str] = {
     "any": "DG_GATE_ANY",
     "modern": "DG_GATE_MODERN",
+    "d7_or_extended": "DG_GATE_D7_OR_EXTENDED",
     "extended": "DG_GATE_EXTENDED",
     "extended_or_d5": "DG_GATE_EXTENDED_OR_D5",
     "d8_or_d10": "DG_GATE_D8_OR_D10",
@@ -66,8 +69,13 @@ GATE_C_ENUM: dict[str, str] = {
 RECEIVER_KINDS: tuple[str, ...] = (
     "castlib",
     "color",
+    "date",
     "image",
+    "list",
     "member",
+    "point",
+    "proplist",
+    "rect",
     "script",
     "sound",
     "sprite",
@@ -75,6 +83,15 @@ RECEIVER_KINDS: tuple[str, ...] = (
     "timeout",
     "window",
     "xtra",
+    "xtra_amplitude",
+    "xtra_directimage",
+    "xtra_fileio",
+    "xtra_glu32",
+    "xtra_mui",
+    "xtra_paintx",
+    "xtra_printomatic",
+    "xtra_sharpexport",
+    "xtra_xmlparser",
 )
 
 
@@ -103,6 +120,7 @@ class ApiSpec:
     receiver_methods: dict[str, dict[str, MethodSpec]]
     builtin_calls: dict[str, BuiltinSpec]
     gated_calls: dict[str, str]
+    xtra_calls: dict[str, str]
     member_constructors: dict[str, MethodSpec]
 
 
@@ -123,6 +141,8 @@ def gate_allows(
         return True
     if gate == "modern":
         return modern
+    if gate == "d7_or_extended":
+        return extended or version >= 700 or full_engine
     if gate == "extended":
         return extended or d10
     if gate == "extended_or_d5":
@@ -210,6 +230,7 @@ def _load_uncached(path: Path) -> ApiSpec:
             raise ValueError(f"builtins.calls.{fn}: invalid entry")
 
     gated_calls = {fn.lower(): str(g) for fn, g in builtins.get("gated_calls", {}).items()}
+    xtra_calls = {fn.lower(): str(g) for fn, g in builtins.get("xtra_calls", {}).items()}
 
     member_ctors = {
         sym.lower(): _parse_method_spec(spec, f"member_constructors.{sym}")
@@ -227,6 +248,7 @@ def _load_uncached(path: Path) -> ApiSpec:
         receiver_methods=receiver_methods,
         builtin_calls=builtin_calls,
         gated_calls=gated_calls,
+        xtra_calls=xtra_calls,
         member_constructors=member_ctors,
     )
     errors = validate(spec)
@@ -288,6 +310,9 @@ def validate(spec: ApiSpec) -> list[str]:
     for fn, g in spec.gated_calls.items():
         check_ident("builtins.gated_calls", fn)
         check_gate(f"builtins.gated_calls.{fn}", g)
+    for fn, g in spec.xtra_calls.items():
+        check_ident("builtins.xtra_calls", fn)
+        check_gate(f"builtins.xtra_calls.{fn}", g)
     for sym, ms in spec.member_constructors.items():
         check_ident("member_constructors", sym)
         check_gate(f"member_constructors.{sym}", ms.gate)
@@ -309,6 +334,7 @@ def render_rust(spec: ApiSpec) -> str:
         "pub enum Gate {",
         "    Any,",
         "    Modern,",
+        "    D7OrExtended,",
         "    Extended,",
         "    ExtendedOrD5,",
         "    D8OrD10,",
@@ -322,6 +348,7 @@ def render_rust(spec: ApiSpec) -> str:
         "        match self {",
         "            Gate::Any => true,",
         "            Gate::Modern => p.modern(),",
+        "            Gate::D7OrExtended => p.extended || p.version >= 700 || p.full_engine,",
         "            Gate::Extended => p.extended || p.d10(),",
         "            Gate::ExtendedOrD5 => p.extended || p.d10() || p.d5(),",
         "            Gate::D8OrD10 => p.d8() || p.d10(),",
@@ -335,6 +362,7 @@ def render_rust(spec: ApiSpec) -> str:
         "        match self {",
         '            Gate::Any => "any profile",',
         '            Gate::Modern => "modern (non-plain-D6)",',
+        '            Gate::D7OrExtended => "D7+, extended_d6, or full_engine",',
         '            Gate::Extended => "extended_d6 or D10/full_engine",',
         '            Gate::ExtendedOrD5 => "D5, extended_d6, or D10/full_engine",',
         '            Gate::D8OrD10 => "D8+ or full_engine",',
@@ -504,6 +532,16 @@ def render_rust(spec: ApiSpec) -> str:
     lines.append("}")
     lines.append("")
 
+    # xtra_call_gate
+    lines.append("pub fn xtra_call_gate(name: &str) -> Option<Gate> {")
+    lines.append("    match name {")
+    for fn in sorted(spec.xtra_calls):
+        lines.append(f'        "{fn}" => Some({GATE_RUST_ENUM[spec.xtra_calls[fn]]}),')
+    lines.append("        _ => None,")
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+
     # member_ctor_spec
     lines.append(
         "pub fn member_ctor_spec(sym: &str) -> Option<(&'static [usize], Gate)> {"
@@ -538,6 +576,7 @@ def render_c_header(spec: ApiSpec, names_table: dict[str, int] | None = None) ->
         "  DG_GATE_UNSUPPORTED = 0,",
         "  DG_GATE_ANY,",
         "  DG_GATE_MODERN,",
+        "  DG_GATE_D7_OR_EXTENDED,",
         "  DG_GATE_EXTENDED,",
         "  DG_GATE_EXTENDED_OR_D5,",
         "  DG_GATE_D8_OR_D10,",
@@ -550,6 +589,7 @@ def render_c_header(spec: ApiSpec, names_table: dict[str, int] | None = None) ->
         "  switch (gate) {",
         "    case DG_GATE_ANY: return true;",
         "    case DG_GATE_MODERN: return dg_p_modern(p);",
+        "    case DG_GATE_D7_OR_EXTENDED: return dg_p_cap_text_box(p) || dg_p_d10(p);",
         "    case DG_GATE_EXTENDED: return dg_p_extended(p) || dg_p_d10(p);",
         "    case DG_GATE_EXTENDED_OR_D5: return dg_p_extended(p) || dg_p_d10(p) || dg_p_d5(p);",
         "    case DG_GATE_D8_OR_D10: return dg_p_d8(p) || dg_p_d10(p);",

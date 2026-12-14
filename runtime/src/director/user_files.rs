@@ -94,6 +94,8 @@ struct UserState {
     print_height: i32,
     print_name: [c_char; 128],
     print_owner: usize,
+    direct_image_member: u32,
+    paint_clip: [i32; 4],
 }
 
 unsafe impl Send for UserState {}
@@ -136,6 +138,8 @@ impl UserState {
             print_height: 842,
             print_name: [0; 128],
             print_owner: 0,
+            direct_image_member: 0,
+            paint_clip: [0; 4],
         }
     }
 
@@ -752,6 +756,19 @@ unsafe fn user_file_io(
             } else {
                 *out = lv_num(0.0);
             }
+            return true;
+        }
+        if cstr_eq_ci(name, b"filename") {
+            let nm = with_state(|st| st.files[idx].name);
+            *out = lv_text(r, nm.as_ptr(), false);
+            return true;
+        }
+        if cstr_eq_ci(name, b"getfinderinfo") {
+            *out = lv_text(r, c"".as_ptr(), false);
+            return true;
+        }
+        if cstr_eq_ci(name, b"setfinderinfo") {
+            *out = lv_num(0.0);
             return true;
         }
         if cstr_eq_ci(name, b"readtoken") {
@@ -1448,6 +1465,266 @@ unsafe fn user_imaging_call(
             *out = args[0];
             return true;
         }
+        if cstr_eq_ci(name, b"stagetomember") && argc >= 5 {
+            let mut rect = [0i32; 4];
+            for i in 0..4usize {
+                rect[i] = lv_integer(r, args[i]);
+            }
+            let target_id = if lv_type(args[4]) == LV_MEMBER {
+                lv_id(args[4]) as u32
+            } else {
+                let num = lv_integer(r, args[4]);
+                if num <= 0 {
+                    *out = lv_num(-1.0);
+                    return true;
+                }
+                let file = if !(*d).movie.is_null() {
+                    u32::from((*(*d).movie).id)
+                } else {
+                    1
+                };
+                (file << 21) | (1 << 16) | (num as u32 & 65535)
+            };
+            let stage = dg_imaging_read(d, 0);
+            if stage.is_null() {
+                *out = lv_num(-1.0);
+                return true;
+            }
+            let im = dg_imaging_copy(d, stage, rect[0], rect[1], rect[2], rect[3]);
+            if im.is_null() {
+                *out = lv_num(-1.0);
+                return true;
+            }
+            let fw = (*im).image.width;
+            let fh = (*im).image.height;
+            let original = dg_member(d, target_id);
+            let mut m: *mut dg_member_t = core::ptr::null_mut();
+            for i in 0..(*d).dynamic_count as usize {
+                if (*d).dynamic_members[i].member.id == target_id {
+                    m = &mut (*d).dynamic_members[i].member;
+                }
+            }
+            if m.is_null() && (*d).dynamic_count < 32 {
+                let index = (*d).dynamic_count as usize;
+                (*d).dynamic_count += 1;
+                m = &mut (*d).dynamic_members[index].member;
+                if !original.is_null() {
+                    *m = *original;
+                } else {
+                    core::ptr::write_bytes(m, 0, 1);
+                    (*m).id = target_id;
+                    (*m).number = (target_id & 65535) as u16;
+                    (*m).cast = dg_id_cast(target_id) as u16;
+                    (*m).name = c"".as_ptr();
+                    (*m).text = c"".as_ptr();
+                    (*m).asset = c"".as_ptr();
+                }
+            }
+            let old = dg_imaging_member(d, target_id);
+            if !old.is_null() {
+                (*old).member = 0;
+            }
+            (*im).member = target_id;
+            (*im).image.use_alpha = true;
+            dg_imaging_changed(d, im);
+            if !m.is_null() {
+                (*m).type_ = 1;
+                (*m).width = fw as u16;
+                (*m).height = fh as u16;
+                (*m).reg_x = (fw / 2) as i16;
+                (*m).reg_y = (fh / 2) as i16;
+            }
+            *out = lv_num(0.0);
+            return true;
+        }
+        if argc >= 1 && lv_type(args[0]) == LV_XTRA {
+            let xid = lv_id(args[0]);
+            if xid == 8 && (cstr_eq_ci(name, b"exportjpg") || cstr_eq_ci(name, b"exportpng")) && argc >= 3 {
+                let mid = if lv_type(args[1]) == LV_MEMBER {
+                    lv_id(args[1]) as u32
+                } else {
+                    0
+                };
+                let pb = cstr_bytes(lv_cstr(r, args[2]));
+                let im = if mid != 0 { dg_imaging_read(d, mid) } else { core::ptr::null_mut() };
+                if im.is_null() || (*im).image.pixels.is_null() {
+                    *out = lv_num(-1.0);
+                    return true;
+                }
+                let w = (*im).image.width;
+                let h = (*im).image.height;
+                let px = core::slice::from_raw_parts((*im).image.pixels, (w as usize) * (h as usize));
+                let target_idx = with_state(|st| {
+                    let idx = st.find_by_path(pb)?;
+                    if st.files[idx].writable { Some(idx) } else { None }
+                });
+                if let Some(idx) = target_idx {
+                    let ok = with_state(|st| {
+                        if !user_bitmap_in_state(st, idx, px, w, h) {
+                            return false;
+                        }
+                        user_export_in_state(st, d, idx, DG_USER_EXPORT, b"Save picture");
+                        true
+                    });
+                    if !ok {
+                        *out = lv_num(-1.0);
+                        return true;
+                    }
+                    if user_wait(d, true, false) {
+                        *yield_flag = true;
+                    }
+                    *out = lv_num(0.0);
+                    return true;
+                }
+                if let Some(wf) = (*d).platform.write_file {
+                    let mut tmp = UserFile::default();
+                    let row_stride = ((w as usize) * 3 + 3) & !3;
+                    let pixel_bytes = row_stride * (h as usize);
+                    if pixel_bytes + 54 <= USER_FILE_LIMIT {
+                        let mut bmp = Vec::with_capacity(54 + pixel_bytes);
+                        let fsize = (54 + pixel_bytes) as u32;
+                        bmp.extend_from_slice(b"BM");
+                        bmp.extend_from_slice(&fsize.to_le_bytes());
+                        bmp.extend_from_slice(&0u32.to_le_bytes());
+                        bmp.extend_from_slice(&54u32.to_le_bytes());
+                        bmp.extend_from_slice(&40u32.to_le_bytes());
+                        bmp.extend_from_slice(&(w as i32).to_le_bytes());
+                        bmp.extend_from_slice(&(h as i32).to_le_bytes());
+                        bmp.extend_from_slice(&1u16.to_le_bytes());
+                        bmp.extend_from_slice(&24u16.to_le_bytes());
+                        bmp.extend_from_slice(&0u32.to_le_bytes());
+                        bmp.extend_from_slice(&(pixel_bytes as u32).to_le_bytes());
+                        bmp.extend_from_slice(&2835i32.to_le_bytes());
+                        bmp.extend_from_slice(&2835i32.to_le_bytes());
+                        bmp.extend_from_slice(&0u32.to_le_bytes());
+                        bmp.extend_from_slice(&0u32.to_le_bytes());
+                        for y in (0..h as usize).rev() {
+                            for x in 0..w as usize {
+                                let p = px[y * (w as usize) + x];
+                                bmp.push((p & 0xff) as u8);
+                                bmp.push(((p >> 8) & 0xff) as u8);
+                                bmp.push(((p >> 16) & 0xff) as u8);
+                            }
+                            for _ in (w as usize) * 3..row_stride {
+                                bmp.push(0);
+                            }
+                        }
+                        tmp.data = bmp;
+                        let ok = wf(
+                            (*d).context,
+                            lv_cstr(r, args[2]),
+                            tmp.data.as_ptr() as *const c_char,
+                            tmp.data.len() as u32,
+                        );
+                        *out = lv_num(if ok { 0.0 } else { -1.0 });
+                        return true;
+                    }
+                }
+                *out = lv_num(0.0);
+                return true;
+            }
+            if xid == 9 {
+                if cstr_eq_ci(name, b"imageloadfrommember") && argc >= 2 {
+                    let mid = if lv_type(args[1]) == LV_MEMBER {
+                        lv_id(args[1]) as u32
+                    } else {
+                        0
+                    };
+                    with_state(|st| st.direct_image_member = mid);
+                    *out = lv_num(0.0);
+                    return true;
+                }
+                if cstr_eq_ci(name, b"imagesavetofile") && argc >= 2 {
+                    let mid = with_state(|st| st.direct_image_member);
+                    let pb = cstr_bytes(lv_cstr(r, args[1]));
+                    let im = if mid != 0 { dg_imaging_read(d, mid) } else { core::ptr::null_mut() };
+                    if im.is_null() || (*im).image.pixels.is_null() {
+                        *out = lv_num(-1.0);
+                        return true;
+                    }
+                    let w = (*im).image.width;
+                    let h = (*im).image.height;
+                    let px = core::slice::from_raw_parts((*im).image.pixels, (w as usize) * (h as usize));
+                    let target_idx = with_state(|st| {
+                        let idx = st.find_by_path(pb)?;
+                        if st.files[idx].writable { Some(idx) } else { None }
+                    });
+                    if let Some(idx) = target_idx {
+                        let ok = with_state(|st| {
+                            if !user_bitmap_in_state(st, idx, px, w, h) {
+                                return false;
+                            }
+                            user_export_in_state(st, d, idx, DG_USER_EXPORT, b"Save picture");
+                            true
+                        });
+                        if ok && user_wait(d, true, false) {
+                            *yield_flag = true;
+                        }
+                    }
+                    *out = lv_num(0.0);
+                    return true;
+                }
+                if cstr_eq_ci(name, b"forget") {
+                    with_state(|st| st.direct_image_member = 0);
+                    *out = lv_num(0.0);
+                    return true;
+                }
+            }
+            if xid == 10 {
+                if cstr_eq_ci(name, b"setcliprect") && argc >= 2 {
+                    let mut clip = [0i32; 4];
+                    if user_rect(d, args[1], &mut clip) {
+                        with_state(|st| st.paint_clip = clip);
+                    }
+                    *out = lv_num(0.0);
+                    return true;
+                }
+                if cstr_eq_ci(name, b"paint") && argc >= 5 {
+                    let size = lv_integer(r, args[1]).clamp(1, 64);
+                    let cr = lv_integer(r, args[2]).clamp(0, 255) as u32;
+                    let cg = lv_integer(r, args[3]).clamp(0, 255) as u32;
+                    let cb = lv_integer(r, args[4]).clamp(0, 255) as u32;
+                    let argb = 0xff00_0000 | (cr << 16) | (cg << 8) | cb;
+                    let clip = with_state(|st| st.paint_clip);
+                    let mx = (*d).mouse_x;
+                    let my = (*d).mouse_y;
+                    let sp = &(*d).sprites[10];
+                    if sp.value.member != 0 && clip[2] > clip[0] && clip[3] > clip[1] {
+                        let im = dg_imaging_read(d, sp.value.member);
+                        if !im.is_null() && !(*im).image.pixels.is_null() {
+                            let w = (*im).image.width as i32;
+                            let h = (*im).image.height as i32;
+                            let cx = mx - clip[0];
+                            let cy = my - clip[1];
+                            let rad = (size / 2).max(1);
+                            let r2 = rad * rad;
+                            let px = core::slice::from_raw_parts_mut(
+                                (*im).image.pixels,
+                                (w as usize) * (h as usize),
+                            );
+                            for dy in -rad..=rad {
+                                let py = cy + dy;
+                                if py < 0 || py >= h {
+                                    continue;
+                                }
+                                for dx in -rad..=rad {
+                                    if dx * dx + dy * dy > r2 {
+                                        continue;
+                                    }
+                                    let px_x = cx + dx;
+                                    if px_x >= 0 && px_x < w {
+                                        px[(py as usize) * (w as usize) + (px_x as usize)] = argb;
+                                    }
+                                }
+                            }
+                            dg_imaging_changed(d, im);
+                        }
+                    }
+                    *out = lv_num(0.0);
+                    return true;
+                }
+            }
+        }
         if cstr_eq_ci(name, b"stagetofile") && argc >= 5 {
             let pb = cstr_bytes(lv_cstr(r, args[4]));
             let target_idx = with_state(|st| {
@@ -1584,16 +1861,24 @@ pub unsafe extern "C" fn dg_user_files_call(
             || cstr_eq_ci(name, b"bagetfilename")
         {
             let base = if argc != 0 && lv_type(args[0]) == LV_XTRA { 1 } else { 0 };
-            let save =
-                !cstr_eq_ci(name, b"fx_fileopendialog") && !cstr_eq_ci(name, b"bagetfilename");
-            let title = if save && (argc as usize) > base + 2 {
+            let is_ba = cstr_eq_ci(name, b"bagetfilename");
+            let save = if is_ba {
+                (argc as usize) > base && cstr_eq_ci(lv_cstr((*d).values, args[base]), b"save")
+            } else {
+                !cstr_eq_ci(name, b"fx_fileopendialog")
+            };
+            let title = if is_ba && (argc as usize) > base + 5 {
+                cstr_bytes(lv_cstr((*d).values, args[base + 5]))
+            } else if save && !is_ba && (argc as usize) > base + 2 {
                 cstr_bytes(lv_cstr((*d).values, args[base + 2]))
             } else if save {
                 b"Save file"
             } else {
                 b"Open file"
             };
-            let suggest = if save && (argc as usize) > base + 1 {
+            let suggest = if is_ba && (argc as usize) > base + 2 {
+                cstr_bytes(lv_cstr((*d).values, args[base + 2]))
+            } else if save && !is_ba && (argc as usize) > base + 1 {
                 cstr_bytes(lv_cstr((*d).values, args[base + 1]))
             } else {
                 b""

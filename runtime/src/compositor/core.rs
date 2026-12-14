@@ -1417,6 +1417,10 @@ unsafe fn film_key_member(key: &mut WcFilmKey, d: *mut dg_runtime_t, m: *const d
     film_key_string(key, (*m).asset);
     let pattern = dg_member_pattern(d, m);
     film_key_val(key, &pattern);
+    let shape_kind = crate::director::core::dg_member_shape_kind(d, m);
+    let line_dir = crate::director::core::dg_member_line_direction(d, m);
+    film_key_val(key, &shape_kind);
+    film_key_val(key, &line_dir);
     let mutable = dg_member_image(d, (*m).id);
     film_key_val(key, &mutable);
     if !mutable.is_null() {
@@ -2140,6 +2144,8 @@ unsafe fn damage_snapshot(
                 flash_clock: s.flash_clock,
                 pattern: if !m.is_null() && (*m).type_ == 8 {
                     dg_member_pattern(d, m)
+                        | (crate::director::core::dg_member_shape_kind(d, m) << 8)
+                        | (u32::from(crate::director::core::dg_member_line_direction(d, m)) << 12)
                 } else {
                     0
                 },
@@ -5982,11 +5988,7 @@ unsafe fn draw_sprite(
             indexed_color(d, u32::from((*s).value.back))
         };
         let rgb555_fg = dg_p_d7(&(*d).profile) || d85;
-        let kind = if !m.is_null() {
-            u32::from((*m).shape)
-        } else {
-            1
-        };
+        let kind = crate::director::core::dg_member_shape_kind(d, m);
         let pattern = dg_member_pattern(d, m);
         let filled = m.is_null() || (*m).filled != 0;
         let mut tile: *const wc_image_t = ptr::null();
@@ -6205,7 +6207,7 @@ unsafe fn draw_sprite(
             }
         }
         let shape_ink = u32::from((*s).value.ink);
-        let reverse_line = !m.is_null() && (*m).line_direction == 6;
+        let reverse_line = crate::director::core::dg_member_line_direction(d, m) == 6;
         if !transformed && tile.is_null() && pattern <= 1 && (!d10 || (*c).film_transform_count == 0)
         {
             if !dg_shape_ink_visible_v(d85, true, shape_ink, opacity, foreground, background) {

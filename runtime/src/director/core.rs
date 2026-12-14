@@ -4,6 +4,8 @@
 //! Replaces `runtime/director/director.c`.
 
 use core::ffi::{CStr, c_char, c_int, c_uint, c_void};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 use crate::c_abi::{
     DG_ALL, DG_AUTO_FLIP_H, DG_AUTO_FLIP_V, DG_BACK, DG_BEHAVIOR_ROOT, DG_BLEND,
@@ -234,9 +236,9 @@ pub unsafe extern "C" fn dg_native_xtra_count(p: *const dg_profile_t) -> c_uint 
     unsafe {
         let pr = &*p;
         if dg_p_d85(pr) {
-            6
+            11
         } else if dg_p_d10(pr) {
-            3
+            8
         } else {
             2
         }
@@ -247,8 +249,18 @@ pub unsafe extern "C" fn dg_native_xtra_count(p: *const dg_profile_t) -> c_uint 
 pub unsafe extern "C" fn dg_native_xtra_index(p: *const dg_profile_t, number: c_uint) -> c_uint {
     unsafe {
         let pr = &*p;
-        if dg_p_d10(pr) && !dg_p_d85(pr) && number == 3 {
-            return 6;
+        if dg_p_d10(pr) && !dg_p_d85(pr) {
+            return match number {
+                1 => 1,
+                2 => 2,
+                3 => 6,
+                4 => 7,
+                5 => 8,
+                6 => 9,
+                7 => 10,
+                8 => 11,
+                _ => 0,
+            };
         }
         if number <= dg_native_xtra_count(p) {
             number
@@ -260,7 +272,7 @@ pub unsafe extern "C" fn dg_native_xtra_index(p: *const dg_profile_t, number: c_
 
 #[unsafe(no_mangle)]
 pub extern "C" fn dg_native_xtra_name(id: c_uint) -> *const c_char {
-    static NAMES: [&CStr; 7] = [
+    static NAMES: [&CStr; 12] = [
         c"",
         c"FileIO",
         c"Glu32",
@@ -268,6 +280,11 @@ pub extern "C" fn dg_native_xtra_name(id: c_uint) -> *const c_char {
         c"vList",
         c"Amplitude",
         c"PrintOMatic",
+        c"Mui",
+        c"SharpExport",
+        c"DirectImage",
+        c"PaintX",
+        c"KeyPoll",
     ];
     NAMES.get(id as usize).copied().unwrap_or(c"").as_ptr()
 }
@@ -930,6 +947,146 @@ pub unsafe extern "C" fn dg_member_cast(d: *mut dg_runtime_t, id: u32) -> c_uint
             }
         }
         0
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct MemberOverrides {
+    shape_kind: Option<u16>,
+    line_direction: Option<u8>,
+    direct_to_stage: Option<bool>,
+    trim_whitespace: Option<bool>,
+    sound_enabled: Option<bool>,
+    scripts_enabled: Option<bool>,
+}
+
+fn member_overrides() -> &'static Mutex<HashMap<(usize, u32), MemberOverrides>> {
+    static MAP: OnceLock<Mutex<HashMap<(usize, u32), MemberOverrides>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(crate) fn dg_member_overrides_clear(d: *const dg_runtime_t) {
+    let key_d = d as usize;
+    if let Ok(mut map) = member_overrides().lock() {
+        map.retain(|&(rt, _), _| rt != key_d);
+    }
+}
+
+pub(crate) unsafe fn dg_member_shape_kind(
+    d: *const dg_runtime_t,
+    m: *const dg_member_t,
+) -> c_uint {
+    unsafe {
+        if m.is_null() {
+            return 1;
+        }
+        if let Ok(map) = member_overrides().lock()
+            && let Some(ov) = map.get(&(d as usize, (*m).id))
+            && let Some(kind) = ov.shape_kind
+        {
+            return u32::from(kind);
+        }
+        u32::from((*m).shape)
+    }
+}
+
+pub(crate) unsafe fn dg_member_line_direction(
+    d: *const dg_runtime_t,
+    m: *const dg_member_t,
+) -> u8 {
+    unsafe {
+        if m.is_null() {
+            return 0;
+        }
+        if let Ok(map) = member_overrides().lock()
+            && let Some(ov) = map.get(&(d as usize, (*m).id))
+            && let Some(dir) = ov.line_direction
+        {
+            return dir;
+        }
+        (*m).line_direction
+    }
+}
+
+pub(crate) fn dg_member_set_shape_kind(d: *const dg_runtime_t, id: u32, kind: u16) {
+    if let Ok(mut map) = member_overrides().lock() {
+        map.entry((d as usize, id)).or_default().shape_kind = Some(kind);
+    }
+}
+
+pub(crate) fn dg_member_set_line_direction(d: *const dg_runtime_t, id: u32, dir: u8) {
+    if let Ok(mut map) = member_overrides().lock() {
+        map.entry((d as usize, id)).or_default().line_direction = Some(dir);
+    }
+}
+
+pub(crate) fn dg_member_direct_to_stage(d: *const dg_runtime_t, id: u32) -> bool {
+    if let Ok(map) = member_overrides().lock()
+        && let Some(ov) = map.get(&(d as usize, id))
+        && let Some(v) = ov.direct_to_stage
+    {
+        return v;
+    }
+    false
+}
+
+pub(crate) fn dg_member_set_direct_to_stage(d: *const dg_runtime_t, id: u32, v: bool) {
+    if let Ok(mut map) = member_overrides().lock() {
+        map.entry((d as usize, id)).or_default().direct_to_stage = Some(v);
+    }
+}
+
+pub(crate) fn dg_member_trim_whitespace(d: *const dg_runtime_t, id: u32) -> bool {
+    if let Ok(map) = member_overrides().lock()
+        && let Some(ov) = map.get(&(d as usize, id))
+        && let Some(v) = ov.trim_whitespace
+    {
+        return v;
+    }
+    true
+}
+
+pub(crate) fn dg_member_set_trim_whitespace(d: *const dg_runtime_t, id: u32, v: bool) {
+    if let Ok(mut map) = member_overrides().lock() {
+        map.entry((d as usize, id)).or_default().trim_whitespace = Some(v);
+    }
+}
+
+pub(crate) fn dg_member_sound_enabled(d: *const dg_runtime_t, id: u32) -> bool {
+    if let Ok(map) = member_overrides().lock()
+        && let Some(ov) = map.get(&(d as usize, id))
+        && let Some(v) = ov.sound_enabled
+    {
+        return v;
+    }
+    true
+}
+
+pub(crate) fn dg_member_set_sound_enabled(d: *const dg_runtime_t, id: u32, v: bool) {
+    if let Ok(mut map) = member_overrides().lock() {
+        map.entry((d as usize, id)).or_default().sound_enabled = Some(v);
+    }
+}
+
+pub(crate) unsafe fn dg_member_scripts_enabled(
+    d: *const dg_runtime_t,
+    id: u32,
+    m: *const dg_member_t,
+) -> bool {
+    unsafe {
+        if let Ok(map) = member_overrides().lock()
+            && let Some(ov) = map.get(&(d as usize, id))
+            && let Some(v) = ov.scripts_enabled
+        {
+            return v;
+        }
+        !m.is_null() && ((*m).linked_flags & 1) != 0
+    }
+}
+
+pub(crate) fn dg_member_set_scripts_enabled(d: *const dg_runtime_t, id: u32, v: bool) {
+    if let Ok(mut map) = member_overrides().lock() {
+        map.entry((d as usize, id)).or_default().scripts_enabled = Some(v);
     }
 }
 
@@ -2732,6 +2889,7 @@ pub unsafe extern "C" fn dg_init_profile(
     seed: u32,
 ) {
     unsafe {
+        dg_member_overrides_clear(d);
         core::ptr::write_bytes(d, 0, 1);
         (*d).values = r;
         (*d).profile = profile;

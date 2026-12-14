@@ -36,7 +36,9 @@ RUNTIME_SOURCES = [
     "runtime/src/director/d6.rs",
     "runtime/src/director/d10.rs",
     "runtime/src/director/film_children.rs",
+    "runtime/src/director/imaging.rs",
     "runtime/src/director/linked_windows.rs",
+    "runtime/src/director/text_fields.rs",
     "runtime/src/director/user_files.rs",
     "runtime/src/lingo.rs",
 ]

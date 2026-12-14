@@ -10,12 +10,14 @@ use crate::c_abi::{
     DG_SCRATCH_ROOT, DG_SIZE, DG_SKEW, DG_THICKNESS, DG_TYPE, DG_WIDTH, DG_AMP_ROOT,
     DG_FIELD_COLOR_ROOT, DG_FIELD_TEXT_ROOT, LN_ABBRDATE, LN_ALERT, LN_ALERTHOOK, LN_ALIGNMENT,
     LN_AMPREGISTER, LN_AMPSETCURVE, LN_ANTIALIAS, LN_ANTIALIASTHRESHOLD, LN_APPLICATIONPATH,
-    LN_BACKCOLOR, LN_BADISKINFO, LN_BASETDISPLAY, LN_BEEP, LN_BGCOLOR, LN_BLEND, LN_BLENDLEVEL,
+    LN_BACKCOLOR, LN_BADISKINFO, LN_BASETDISPLAY, LN_BEEP, LN_BGALLKEYS, LN_BGCOLOR, LN_BLEND,
+    LN_BLENDLEVEL,
     LN_BOTTOM, LN_BOTTOMSPACING, LN_BOXDROPSHADOW, LN_BOXTYPE, LN_BREAKLOOP, LN_CASTLIB,
     LN_CASTLIBNUM, LN_CASTNUM, LN_CENTERSTAGE, LN_CHARSPACING, LN_CLICKLOC, LN_CLICKMODE,
     LN_CLICKON, LN_CLOSED, LN_COLOR, LN_COLORDEPTH, LN_COLORQD, LN_COMMENTS, LN_CONSTRAINH,
     LN_CONSTRAINT, LN_CONSTRAINV, LN_CONTINUE, LN_CURRENTSPRITENUM, LN_CURRENTTIME, LN_CURSOR,
-    LN_CURVATURE, LN_DATE, LN_DEBUGALERT, LN_DEFAULTRECT, LN_DELAY, LN_DESKTOPRECTLIST, LN_DITHER,
+    LN_CURVATURE, LN_DATE, LN_DEBUGALERT, LN_DEFAULTRECT, LN_DELAY, LN_DESKTOPRECTLIST,
+    LN_DIRECTTOSTAGE, LN_DITHER,
     LN_DOUBLECLICK, LN_DROPSHADOW, LN_DURATION, LN_ELAPSEDTIME, LN_ENDTIME, LN_ENVIRONMENT,
     LN_EVENTPASSMODE, LN_EXITLOCK, LN_FADEIN, LN_FADEOUT, LN_FADETO, LN_FILLCOLOR, LN_FILLMODE,
     LN_FIXEDLINESPACE, LN_FIXEDRATE, LN_FLASHRECT, LN_FLIPH, LN_FLIPV, LN_FLOATPRECISION, LN_FONT,
@@ -25,7 +27,8 @@ use crate::c_abi::{
     LN_GLUREGISTER, LN_GO, LN_GOTOMOVIE, LN_HANDLERS, LN_HEIGHT, LN_HILITE, LN_HILITE_CHUNK,
     LN_HTML, LN_IDLEHANDLERPERIOD, LN_IDLELOADMODE, LN_IDLELOADTAG, LN_IDLEREADCHUNKSIZE, LN_INK,
     LN_INTERSECTS, LN_ISPASTCUEPOINT, LN_KERNING, LN_KEY, LN_KEYCODE, LN_KEYDOWNSCRIPT,
-    LN_KEYPRESSED, LN_KEYUPSCRIPT, LN_LABEL, LN_LABELLIST, LN_LASTEVENT, LN_LEFT, LN_LINEHEIGHT,
+    LN_KEYPRESSED, LN_KEYUPSCRIPT, LN_LABEL, LN_LABELLIST, LN_LASTEVENT, LN_LEFT,
+    LN_LINEDIRECTION, LN_LINEHEIGHT,
     LN_LINESIZE, LN_LOC, LN_LOCH, LN_LOCV, LN_LOCZ, LN_LONGDATE, LN_LONGTIME, LN_LOOP,
     LN_MACHINETYPE, LN_MARGIN, LN_MARKER, LN_MARKERLIST, LN_MEMBER, LN_MEMBERNUM, LN_MILLISECONDS,
     LN_MOUSECAST, LN_MOUSEDOWN, LN_MOUSEDOWNSCRIPT, LN_MOUSEH, LN_MOUSELINE, LN_MOUSELOC,
@@ -37,15 +40,17 @@ use crate::c_abi::{
     LN_PRELOAD, LN_PRELOADCAST, LN_PRELOADEVENTABORT, LN_PRELOADMEMBER, LN_PRELOADTIME, LN_PUPPET,
     LN_PUPPETPALETTE, LN_PUPPETSOUND, LN_PUPPETSPRITE, LN_PUPPETTEMPO, LN_PUPPETTRANSITION,
     LN_PURGEPRIORITY, LN_QUAD, LN_QUALITY, LN_QUICKTIMEPRESENT, LN_QUIT, LN_RECT, LN_REGPOINT,
-    LN_RIGHT, LN_ROLLOVER, LN_ROTATION, LN_SCALEMODE, LN_SCRIPTINSTANCELIST, LN_SCROLLBYLINE,
-    LN_SCROLLTOP, LN_SEARCHCURRENTFOLDER, LN_SEARCHPATH, LN_SEARCHPATHS, LN_SENDALLSPRITES,
-    LN_SENDSPRITE, LN_SHIFTDOWN, LN_SHORTDATE, LN_SHORTTIME, LN_SIZE, LN_SKEW, LN_SOUND,
+    LN_RIGHT, LN_ROLLOVER, LN_ROTATION, LN_SCALEMODE, LN_SCRIPT, LN_SCRIPTINSTANCELIST,
+    LN_SCRIPTSENABLED,
+    LN_SCROLLBYLINE, LN_SCROLLTOP, LN_SEARCHCURRENTFOLDER, LN_SEARCHPATH, LN_SEARCHPATHS,
+    LN_SENDALLSPRITES, LN_SENDSPRITE, LN_SHAPETYPE, LN_SHIFTDOWN, LN_SHORTDATE, LN_SHORTTIME, LN_SIZE, LN_SKEW, LN_SOUND,
     LN_SOUND_FADEIN, LN_SOUND_FADEOUT, LN_SOUND_PLAYFILE, LN_SOUND_STOP, LN_SOUNDBUSY,
     LN_SOUNDLEVEL, LN_SPRITEBOX, LN_SPRITENUM, LN_STAGE, LN_STAGEBOTTOM, LN_STAGECOLOR,
     LN_STAGELEFT, LN_STAGERIGHT, LN_STAGETOP, LN_STARTTIMER, LN_STATIC, LN_STATUS, LN_STILLDOWN,
     LN_STOP, LN_STRETCH, LN_STROKECOLOR, LN_STROKEWIDTH, LN_TEXT, LN_TEXTHEIGHT, LN_TICKS, LN_TIME,
-    LN_TIMER, LN_TOP, LN_TRAILS, LN_TWEENED, LN_TYPE, LN_UNLOAD, LN_UPDATESTAGE, LN_VISIBLE,
-    LN_VOLUME, LN_WIDTH, LN_WITHIN, LN_XTRA, LV_CALL, LV_CASTLIB, LV_COLOR, LV_FIELD, LV_FILE,
+    LN_TIMER, LN_TOP, LN_TRAILS, LN_TRIMWHITESPACE, LN_TWEENED, LN_TYPE, LN_UNLOAD,
+    LN_UPDATESTAGE, LN_VISIBLE,
+    LN_VOLUME, LN_WIDTH, LN_WITHIN, LN_XTRA, LN_ZOOMBOX, LV_CALL, LV_CASTLIB, LV_COLOR, LV_FIELD, LV_FILE,
     LV_IMAGE, LV_INSTANCE, LV_LIST, LV_LOCALS, LV_MEMBER, LV_NUMBER, LV_PROPLIST, LV_RETURN,
     LV_SCRIPT, LV_SOUND, LV_SPRITE, LV_STRING, LV_SYMBOL, LV_VOID, LV_XTRA, begin_transition,
     d5_call, d5_get, d5_media_init, d5_set, d6_call, d6_get, d6_set, d10_call, d10_castlib,
@@ -628,6 +633,19 @@ pub unsafe extern "C" fn dg_get_value(
             if ln == LN_MOVIERATE {
                 return lv_num(1.0);
             }
+            if ln == LN_MARKER {
+                let mv = (*d).movie;
+                let mut frame: u32 = 0;
+                if !mv.is_null() {
+                    for i in 0..usize::from((*mv).label_count) {
+                        let lbl = &*(*mv).labels.add(i);
+                        if u32::from(lbl.frame) <= (*d).frame {
+                            frame = u32::from(lbl.frame);
+                        }
+                    }
+                }
+                return lv_num(f64::from(frame as i32));
+            }
             if ln == LN_IDLELOADMODE || ln == LN_PRELOADEVENTABORT || ln == LN_IDLELOADTAG {
                 return lv_num(0.0);
             }
@@ -791,6 +809,10 @@ pub unsafe extern "C" fn dg_get_value(
             } else if ln == LN_FORECOLOR {
                 return lv_num(f64::from(sr.value.fore));
             }
+            if ln == LN_MOVIERATE {
+                d5_media_init(d, s);
+                return lv_num((*s).video_rate);
+            }
             if extended {
                 let instance = dg_behavior_property(d, lv_id(owner) as c_uint, name);
                 if lv_type(instance) == LV_INSTANCE {
@@ -882,6 +904,47 @@ pub unsafe extern "C" fn dg_get_value(
             }
             if ln == LN_PATTERN {
                 return lv_num(f64::from(dg_member_pattern(d, m)));
+            }
+            if ln == LN_SHAPETYPE {
+                let sym = match crate::director::core::dg_member_shape_kind(d, m) {
+                    2 => c"roundrect".as_ptr(),
+                    3 => c"oval".as_ptr(),
+                    4 => c"line".as_ptr(),
+                    _ => c"rect".as_ptr(),
+                };
+                return lv_symbol(r, sym);
+            }
+            if ln == LN_LINEDIRECTION {
+                let rev = crate::director::core::dg_member_line_direction(d, m) == 6;
+                return lv_num(if rev { 1.0 } else { 0.0 });
+            }
+            if ln == LN_DIRECTTOSTAGE {
+                return lv_num(if crate::director::core::dg_member_direct_to_stage(d, oid) {
+                    1.0
+                } else {
+                    0.0
+                });
+            }
+            if ln == LN_TRIMWHITESPACE {
+                return lv_num(if crate::director::core::dg_member_trim_whitespace(d, oid) {
+                    1.0
+                } else {
+                    0.0
+                });
+            }
+            if ln == LN_SOUND {
+                return lv_num(if crate::director::core::dg_member_sound_enabled(d, oid) {
+                    1.0
+                } else {
+                    0.0
+                });
+            }
+            if ln == LN_SCRIPTSENABLED {
+                return lv_num(if crate::director::core::dg_member_scripts_enabled(d, oid, m) {
+                    1.0
+                } else {
+                    0.0
+                });
             }
             if modern && ln == LN_FILLMODE {
                 let sym = if !m.is_null()
@@ -1224,6 +1287,9 @@ pub unsafe extern "C" fn dg_get_value(
                 if ln == LN_LOOP {
                     return lv_num(if dg_member_looping(d, m) { 1.0 } else { 0.0 });
                 }
+                if ln == LN_SCRIPT {
+                    return lv_make(LV_SCRIPT, oid as i32);
+                }
             }
             if ln == LN_WIDTH {
                 let w = if modern && dg_button_kind(m) != 0 {
@@ -1347,7 +1413,7 @@ pub unsafe extern "C" fn dg_set_value(
             return;
         }
         if !d10
-            && (dg_p_d8(&(*d).profile) || (modern && otype == LV_MEMBER && ln == LN_REGPOINT))
+            && (dg_p_d8(&(*d).profile) || (otype == LV_MEMBER && ln == LN_REGPOINT))
             && dg_imaging_set(d, name, owner, value)
         {
             return;
@@ -1658,6 +1724,11 @@ pub unsafe extern "C" fn dg_set_value(
             {
                 return;
             }
+            if ln == LN_MOVIERATE {
+                d5_media_init(d, s);
+                (*s).video_rate = lv_number(r, value);
+                return;
+            }
             if ln == LN_LOCH
                 || ln == LN_LOCV
                 || (d10 && ln == LN_BLENDLEVEL)
@@ -1800,6 +1871,60 @@ pub unsafe extern "C" fn dg_set_value(
                 if i >= 0 {
                     (*d).field_patterns[i as usize] = pattern as u8;
                 }
+                return;
+            }
+            if ln == LN_SHAPETYPE {
+                let m = dg_member(d, oid);
+                if m.is_null() || (*m).type_ != 8 {
+                    return;
+                }
+                let raw = lv_cstr(r, value);
+                let kind: u16 = if cstr_eq_ci(raw, b"rect") {
+                    1
+                } else if cstr_eq_ci(raw, b"roundrect") {
+                    2
+                } else if cstr_eq_ci(raw, b"oval") {
+                    3
+                } else if cstr_eq_ci(raw, b"line") {
+                    4
+                } else {
+                    match lv_integer(r, value) {
+                        1 => 1,
+                        2 => 2,
+                        3 => 3,
+                        4 => 4,
+                        _ => {
+                            dg_error(d, c"invalid shapeType".as_ptr(), raw);
+                            return;
+                        }
+                    }
+                };
+                crate::director::core::dg_member_set_shape_kind(d, (*m).id, kind);
+                return;
+            }
+            if ln == LN_LINEDIRECTION {
+                let m = dg_member(d, oid);
+                if m.is_null() || (*m).type_ != 8 {
+                    return;
+                }
+                let dir: u8 = if lv_integer(r, value) != 0 { 6 } else { 5 };
+                crate::director::core::dg_member_set_line_direction(d, (*m).id, dir);
+                return;
+            }
+            if ln == LN_DIRECTTOSTAGE {
+                crate::director::core::dg_member_set_direct_to_stage(d, oid, lv_truth(r, value));
+                return;
+            }
+            if ln == LN_TRIMWHITESPACE {
+                crate::director::core::dg_member_set_trim_whitespace(d, oid, lv_truth(r, value));
+                return;
+            }
+            if ln == LN_SOUND {
+                crate::director::core::dg_member_set_sound_enabled(d, oid, lv_truth(r, value));
+                return;
+            }
+            if ln == LN_SCRIPTSENABLED {
+                crate::director::core::dg_member_set_scripts_enabled(d, oid, lv_truth(r, value));
                 return;
             }
             if modern {
@@ -2403,6 +2528,18 @@ unsafe fn d8_file_call(
             );
             return true;
         }
+        if cstr_eq_ci(name, b"filename") {
+            *out = lv_text(r, filename_buf.as_ptr(), false);
+            return true;
+        }
+        if cstr_eq_ci(name, b"getfinderinfo") {
+            *out = lv_text(r, c"".as_ptr(), false);
+            return true;
+        }
+        if cstr_eq_ci(name, b"setfinderinfo") {
+            *out = lv_num(0.0);
+            return true;
+        }
         let is_open = cstr_eq_ci(name, b"openfile");
         let is_create = cstr_eq_ci(name, b"createfile");
         if is_open || is_create {
@@ -2943,6 +3080,43 @@ pub unsafe extern "C" fn dg_call_value(
                 *out = lv_num(if down { 1.0 } else { 0.0 });
                 return true;
             }
+            if dg_p_cap_keyboard(&(*d).profile) && ln == LN_BGALLKEYS {
+                arity!(0);
+                let mut codes = [0 as lv_t; 128];
+                let mut n = 0usize;
+                for code in 0..128usize {
+                    if ((*d).keys_down[code >> 5] & (1u32 << (code & 31))) == 0 {
+                        continue;
+                    }
+                    // KeyPoll returns Windows VK codes when machineType = 256.
+                    let vk: i32 = match code {
+                        123 => 37, // Left
+                        124 => 39, // Right
+                        126 => 38, // Up
+                        125 => 40, // Down
+                        49 => 32,  // Space
+                        36 => 13,  // Return
+                        53 => 27,  // Escape
+                        51 => 8,   // Backspace
+                        48 => 9,   // Tab
+                        _ => {
+                            let ch = (*d).key_chars[code];
+                            if ch.is_ascii_alphanumeric() {
+                                i32::from(ch.to_ascii_uppercase())
+                            } else {
+                                code as i32
+                            }
+                        }
+                    };
+                    codes[n] = lv_num(f64::from(vk));
+                    n += 1;
+                }
+                *out = lv_list(r, n as c_uint, codes.as_ptr(), false);
+                return true;
+            }
+            if ln == LN_ZOOMBOX {
+                return true;
+            }
             if ln == LN_CASTLIB {
                 arity!(1);
                 *out = dg_reference(r, c"castlib".as_ptr(), args[0], 0);
@@ -3297,10 +3471,20 @@ pub unsafe extern "C" fn dg_call_value(
                     4
                 } else if d85 && cstr_eq_ci(xtra, b"amplitude") {
                     5
+                } else if d10 && cstr_eq_ci(xtra, b"mui") {
+                    7
+                } else if d10 && cstr_eq_ci(xtra, b"sharpexport") {
+                    8
+                } else if d10 && cstr_eq_ci(xtra, b"directimage") {
+                    9
+                } else if d10 && cstr_eq_ci(xtra, b"paintx") {
+                    10
+                } else if d10 && cstr_eq_ci(xtra, b"keypoll") {
+                    11
                 } else {
                     0
                 };
-                if id < 1 || id > if d10 { 6 } else { 2 } {
+                if id < 1 || id > if d10 { 11 } else { 2 } {
                     id = 0;
                 }
                 if id == 0 {
@@ -3332,8 +3516,21 @@ pub unsafe extern "C" fn dg_call_value(
                 *out = lv_list(r, 2, pairs.as_ptr(), true);
                 return true;
             }
+            if d10
+                && ln == LN_NEW
+                && argc == 2
+                && lv_type(args[0]) == LV_XTRA
+                && lv_id(args[0]) == 9
+            {
+                *out = args[0];
+                return true;
+            }
             if ln == LN_NEW && argc == 1 && lv_type(args[0]) == LV_XTRA {
                 let xid = lv_id(args[0]);
+                if d10 && matches!(xid, 7 | 8 | 9 | 10 | 11) {
+                    *out = args[0];
+                    return true;
+                }
                 if d85 && xid == 3 {
                     let pairs = [
                         lv_symbol(r, c"child".as_ptr()),

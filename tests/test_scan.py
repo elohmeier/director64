@@ -1088,6 +1088,8 @@ def test_detect_native_traces_filters_actionable_anomalies() -> None:
             "NATIVE_TRACE LABEL_UNKNOWN foo",
             "NATIVE_TRACE LABEL_UNKNOWN foo",
             "NATIVE_TRACE BEHAVIOR_MEMBER_ABSENT 42",
+            "NATIVE_TRACE VOID_PROPERTY_WRITE",
+            "NATIVE_TRACE SOUND_PLAY_EMPTY",
         ]
     )
     hits = detect_native_traces(stderr, "route:intro", movie="MAIN.DXR", frame=10)
@@ -1095,4 +1097,84 @@ def test_detect_native_traces_filters_actionable_anomalies() -> None:
     assert got == [
         ("runtime_trace_anomaly", "LABEL_UNKNOWN", 2),
         ("runtime_trace_anomaly", "BEHAVIOR_MEMBER_ABSENT", 1),
+        ("runtime_trace_anomaly", "VOID_PROPERTY_WRITE", 1),
+        ("runtime_trace_anomaly", "SOUND_PLAY_EMPTY", 1),
+    ]
+
+
+def test_audit_dataflow_verify_runs_rust_verifier(tmp_path: Path) -> None:
+    from director64.validate.scan import audit_dataflow_verify
+
+    model = tmp_path / "model.json"
+    program = tmp_path / "program.json"
+    model.write_text(
+        json.dumps(
+            {
+                "extendedD6": True,
+                "fullEngine": False,
+                "movies": [{"name": "A.DXR", "directorVersion": 850}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    program.write_text(
+        json.dumps(
+            {
+                "handlers": [
+                    {
+                        "movie": "A.DXR",
+                        "member": 3,
+                        "cast": "Internal",
+                        "script_type": "ScoreScript",
+                        "name": "beginSprite",
+                        "parameters": ["me"],
+                        "properties": ["pColor"],
+                        "line": 1,
+                        "body": [
+                            {
+                                "line": 2,
+                                "op": "set",
+                                "target": ["variable", "pcolor"],
+                                "value": [
+                                    "call",
+                                    "rgb",
+                                    [["number", 1], ["number", 2], ["number", 3]],
+                                ],
+                            }
+                        ],
+                    },
+                    {
+                        "movie": "A.DXR",
+                        "member": 3,
+                        "cast": "Internal",
+                        "script_type": "ScoreScript",
+                        "name": "exitFrame",
+                        "parameters": ["me"],
+                        "properties": ["pColor"],
+                        "line": 10,
+                        "body": [
+                            {
+                                "line": 11,
+                                "op": "set",
+                                "target": ["get", "red", ["variable", "pcolor"]],
+                                "value": ["number", 255],
+                            },
+                            {
+                                "line": 12,
+                                "op": "set",
+                                "target": ["get", "bogusChannel", ["variable", "pcolor"]],
+                                "value": ["number", 1],
+                            },
+                        ],
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    hits, obligations = audit_dataflow_verify(program, model)
+    assert obligations is not None
+    assert obligations["dataflow_resolved_sites"] >= 2
+    assert [(h.kind, h.details["line"], h.details["via_dataflow"]) for h in hits] == [
+        ("unknown_typed_setter", 12, True)
     ]

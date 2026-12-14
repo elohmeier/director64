@@ -835,9 +835,27 @@ impl<'a> Compiler<'a> {
                     self.lines.push(Item::Op(op("jump", vec![next_pc as i64])));
                 }
                 StmtKind::Set { target, value } => {
-                    self.expr(value)?;
-                    self.assignment(target)?;
-                    self.lines.push(Item::Op(op("jump", vec![next_pc as i64])));
+                    if let Expr::Get(prop, owner) = target
+                        && let Expr::Var(var_name) = &**owner
+                        && matches!(
+                            prop.to_ascii_lowercase().as_str(),
+                            "red" | "green" | "blue" | "paletteindex" | "colortype"
+                        )
+                    {
+                        self.push_variable(var_name)?;
+                        let prop_idx = self.name(prop);
+                        self.emit(op("sym", vec![prop_idx]), 1)?;
+                        self.expr(value)?;
+                        let helper = self.name("set_color_prop");
+                        self.builtin_calls += 1;
+                        self.emit(op("call_builtin_expr", vec![helper, 3]), -2)?;
+                        self.store_variable(var_name)?;
+                        self.lines.push(Item::Op(op("jump", vec![next_pc as i64])));
+                    } else {
+                        self.expr(value)?;
+                        self.assignment(target)?;
+                        self.lines.push(Item::Op(op("jump", vec![next_pc as i64])));
+                    }
                 }
                 StmtKind::Trace(value) => {
                     self.expr(value)?;
@@ -937,5 +955,39 @@ mod tests {
         assert!(cycles["a"].contains("b") && cycles["b"].contains("a"));
         assert!(!cycles.contains_key("updatestage"));
         assert!(!cycles.contains_key("c") || cycles["c"].is_empty());
+    }
+
+    #[test]
+    fn color_channel_assignment_lowers_via_set_color_prop_writeback() {
+        let p = Program::from_json(&serde_json::json!({
+            "handlers": [{
+                "name": "blur", "cast": "Internal", "member": 1, "script_type": "MovieScript",
+                "parameters": [], "properties": [], "movie": "T.DXR", "line": 1,
+                "body": [
+                    {"op": "set", "line": 2, "target": ["variable", "c"],
+                     "value": ["call", "rgb", [["number", 0], ["number", 0], ["number", 0]]]},
+                    {"op": "set", "line": 3, "target": ["get", "red", ["variable", "c"]],
+                     "value": ["number", 200]},
+                ]
+            }],
+            "files": []
+        }))
+        .unwrap();
+        let mut interner = Interner::default();
+        let globals = HashMap::new();
+        let handler_names = HashSet::new();
+        let corpus = Corpus { handler_names: &handler_names, ancestors: false };
+        let compiler = Compiler::new(
+            &p.handlers[0],
+            &globals,
+            &corpus,
+            &[],
+            &mut interner,
+            None,
+        )
+        .unwrap();
+        let (_entry, _bytes, (_local, builtins, _dynamic)) = compiler.compile().unwrap();
+        assert!(interner.names.iter().any(|n| n == "set_color_prop"));
+        assert!(builtins >= 2);
     }
 }

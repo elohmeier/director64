@@ -21,3 +21,6 @@ pub mod profile;
 pub mod session_input;
 pub mod storage;
 pub mod web_runtime;
+
+#[cfg(test)]
+mod api_contract_test;

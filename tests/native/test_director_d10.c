@@ -560,6 +560,47 @@ int main(void) {
     assert(lv_integer(&r, call("bascreeninfo", 1, (lv_t[]){lv_text(&r, "height", false)})) == 480);
     d.profile.stage_width = saved_w;
     d.profile.stage_height = saved_h;
+    // Color mutator builtin (used by compiler for `c.red/green/blue = ...`) + colorType.
+    lv_t col = lv_make(LV_COLOR, 0x010203);
+    assert(!strcmp(lv_cstr(&r, lv_get(&r, NULL, "colortype", col)), "rgb"));
+    col = call("set_color_prop", 3, (lv_t[]){col, lv_symbol(&r, "red"), lv_num(200)});
+    col = call("set_color_prop", 3, (lv_t[]){col, lv_symbol(&r, "green"), lv_num(150)});
+    col = call("set_color_prop", 3, (lv_t[]){col, lv_symbol(&r, "blue"), lv_num(100)});
+    assert(!r.failed && lv_type(col) == LV_COLOR && lv_id(col) == 0xc89664);
+    assert(lv_integer(&r, lv_get(&r, NULL, "red", col)) == 200);
+    assert(lv_integer(&r, lv_get(&r, NULL, "green", col)) == 150);
+    assert(lv_integer(&r, lv_get(&r, NULL, "blue", col)) == 100);
+    // Non-color receiver passed to set_color_prop still mutates the proplist in place.
+    lv_t plist = lv_list(&r, 2, (lv_t[]){lv_symbol(&r, "red"), lv_num(1)}, true);
+    lv_t same = call("set_color_prop", 3, (lv_t[]){plist, lv_symbol(&r, "red"), lv_num(99)});
+    assert(!r.failed && same == plist && lv_integer(&r, lv_get(&r, NULL, "red", plist)) == 99);
+    // Member overrides: directToStage, trimWhiteSpace, sound, scriptsEnabled, shapeType, lineDirection.
+    assert(lv_integer(&r, lv_get(&r, NULL, "directtostage", tmem)) == 0);
+    lv_set(&r, NULL, "directtostage", tmem, lv_num(1));
+    assert(!r.failed && lv_integer(&r, lv_get(&r, NULL, "directtostage", tmem)) == 1);
+    assert(lv_integer(&r, lv_get(&r, NULL, "trimwhitespace", tmem)) == 1);
+    lv_set(&r, NULL, "trimwhitespace", tmem, lv_num(0));
+    assert(!r.failed && lv_integer(&r, lv_get(&r, NULL, "trimwhitespace", tmem)) == 0);
+    assert(lv_integer(&r, lv_get(&r, NULL, "sound", tmem)) == 1);
+    lv_set(&r, NULL, "sound", tmem, lv_num(0));
+    assert(!r.failed && lv_integer(&r, lv_get(&r, NULL, "sound", tmem)) == 0);
+    lv_set(&r, NULL, "scriptsenabled", tmem, lv_num(1));
+    assert(!r.failed && lv_integer(&r, lv_get(&r, NULL, "scriptsenabled", tmem)) == 1);
+    lv_t shp = call("new", 1, (lv_t[]){lv_symbol(&r, "shape")});
+    assert(!r.failed && lv_type(shp) == LV_MEMBER);
+    lv_set(&r, NULL, "shapetype", shp, lv_symbol(&r, "oval"));
+    assert(!r.failed && !strcmp(lv_cstr(&r, lv_get(&r, NULL, "shapetype", shp)), "oval"));
+    lv_set(&r, NULL, "shapetype", shp, lv_symbol(&r, "line"));
+    lv_set(&r, NULL, "linedirection", shp, lv_num(1));
+    assert(!r.failed && lv_integer(&r, lv_get(&r, NULL, "linedirection", shp)) == 1);
+    lv_set(&r, NULL, "linedirection", shp, lv_num(0));
+    assert(!r.failed && lv_integer(&r, lv_get(&r, NULL, "linedirection", shp)) == 0);
+    // window.picture / window.image, sprite.duration, and sprite.frame setter.
+    assert(lv_type(lv_get(&r, NULL, "picture", w2)) == LV_IMAGE);
+    assert(lv_type(lv_get(&r, NULL, "image", w2)) == LV_IMAGE);
+    assert(lv_type(lv_get(&r, NULL, "duration", sp1000)) == LV_NUMBER);
+    lv_set(&r, NULL, "frame", sp1000, lv_num(1));
+    assert(!r.failed);
   }
   assert(!r.failed);
  }
