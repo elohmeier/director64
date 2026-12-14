@@ -775,23 +775,25 @@ pub unsafe extern "C" fn dg_get_value(
                 dg_sprite_rect(d, s, &mut l, &mut t, &mut rr, &mut b);
                 return lv_num(f64::from(if ln == LN_WIDTH { rr - l } else { b - t }));
             }
-            dg_bounds(d, lv_id(owner) as c_uint, &mut l, &mut t, &mut rr, &mut b);
-            if ln == LN_LEFT {
-                return lv_num(f64::from(l));
-            }
-            if ln == LN_TOP {
-                return lv_num(f64::from(t));
-            }
-            if ln == LN_RIGHT {
-                return lv_num(f64::from(rr));
-            }
-            if ln == LN_BOTTOM {
-                return lv_num(f64::from(b));
+            if matches!(ln, LN_LEFT | LN_TOP | LN_RIGHT | LN_BOTTOM)
+                || (modern && ln == LN_RECT)
+            {
+                dg_bounds(d, lv_id(owner) as c_uint, &mut l, &mut t, &mut rr, &mut b);
+                if ln == LN_LEFT {
+                    return lv_num(f64::from(l));
+                }
+                if ln == LN_TOP {
+                    return lv_num(f64::from(t));
+                }
+                if ln == LN_RIGHT {
+                    return lv_num(f64::from(rr));
+                }
+                if ln == LN_BOTTOM {
+                    return lv_num(f64::from(b));
+                }
+                return lv_rect(r, f64::from(l), f64::from(t), f64::from(rr), f64::from(b));
             }
             if modern {
-                if ln == LN_RECT {
-                    return lv_rect(r, f64::from(l), f64::from(t), f64::from(rr), f64::from(b));
-                }
                 if ln == LN_FORECOLOR || ln == LN_COLOR {
                     return if (sr.value.flags & 16) != 0 {
                         lv_make(LV_COLOR, sr.value.fore_rgb as i32)
@@ -1716,13 +1718,6 @@ pub unsafe extern "C" fn dg_set_value(
                 (*s).auto_mask |= DG_POSITION;
                 return;
             }
-            if extended {
-                let instance = dg_behavior_property(d, lv_id(owner) as c_uint, name);
-                if lv_type(instance) == LV_INSTANCE {
-                    lv_set(r, core::ptr::null_mut(), name, instance, value);
-                    return;
-                }
-            }
             if modern
                 && matches!(
                     ln,
@@ -1839,6 +1834,13 @@ pub unsafe extern "C" fn dg_set_value(
                 if ln == LN_BOTTOM {
                     dg_set_position(d, s, cx, cy + v - b);
                     (*s).auto_mask |= DG_POSITION;
+                    return;
+                }
+            }
+            if extended {
+                let instance = dg_behavior_property(d, lv_id(owner) as c_uint, name);
+                if lv_type(instance) == LV_INSTANCE {
+                    lv_set(r, core::ptr::null_mut(), name, instance, value);
                     return;
                 }
             }

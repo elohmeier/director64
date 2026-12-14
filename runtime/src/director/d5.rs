@@ -601,18 +601,20 @@ pub unsafe extern "C" fn d5_score_sounds(d: *mut dg_runtime_t) {
                 continue;
             }
             let mut id = (*d).score[if ch != 0 { 3 } else { 4 }].member;
-            let mut i = (DG_SPRITES - 1) as usize;
+            let limit = crate::c_helpers::dg_p_sprite_limit(&(*d).profile) as usize;
+            let mut i = limit - 1;
             while i > 0 && id == 0 {
                 let s = &(*d).sprites[i];
-                let m = dg_member(d, s.value.member);
-                if s.value.type_ != 0
-                    && !m.is_null()
-                    && (*m).type_ == 2
-                    && (*m).film_count != 0
-                    && !(*m).film_sounds.is_null()
-                {
-                    let pose = dg_film_pose(m, s) as usize;
-                    id = *(*m).film_sounds.add(pose * 2 + ch);
+                if s.value.type_ != 0 && s.value.member != 0 {
+                    let m = dg_member(d, s.value.member);
+                    if !m.is_null()
+                        && (*m).type_ == 2
+                        && (*m).film_count != 0
+                        && !(*m).film_sounds.is_null()
+                    {
+                        let pose = dg_film_pose(m, s) as usize;
+                        id = *(*m).film_sounds.add(pose * 2 + ch);
+                    }
                 }
                 i -= 1;
             }
@@ -634,8 +636,12 @@ pub unsafe extern "C" fn d5_score_sounds(d: *mut dg_runtime_t) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn d5_media_tick(d: *mut dg_runtime_t) {
     unsafe {
-        for i in 1..DG_SPRITES as usize {
+        let limit = crate::c_helpers::dg_p_sprite_limit(&(*d).profile) as usize;
+        for i in 1..limit {
             let s = &mut (*d).sprites[i] as *mut dg_sprite_t;
+            if (*s).value.member == 0 && (*s).media_member == 0 {
+                continue;
+            }
             let m = dg_member(d, (*s).value.member);
             d5_media_init(d, s);
             if m.is_null() || (*s).value.type_ == 0 {

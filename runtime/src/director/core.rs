@@ -4,6 +4,7 @@
 //! Replaces `runtime/director/director.c`.
 
 use core::ffi::{CStr, c_char, c_int, c_uint, c_void};
+use core::sync::atomic::{AtomicUsize, Ordering};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -864,17 +865,27 @@ unsafe fn d10_score_sounds(d: *mut dg_runtime_t) {
             let mut selected = 0u32;
             let mut pose = 0u32;
             let mut instance = 0u32;
-            let mut i = (DG_SPRITES - 1) as usize;
-            while id == 0 && i > 0 {
-                let s = &(*d).sprites[i];
-                let m = (*d).film_loop_member[i];
-                if s.value.type_ != 0 && !m.is_null() {
-                    id = dg_film_sound(d, i as u32, ch as u32, &mut pose, &mut instance);
-                    if id != 0 {
-                        selected = i as u32;
+            let limit_words = dg_p_sprite_limit(&(*d).profile).div_ceil(32) as usize;
+            let mut w = limit_words;
+            while id == 0 && w > 0 {
+                w -= 1;
+                let mut bits = (*d).film_channels[w];
+                while id == 0 && bits != 0 {
+                    let bit = 31 - bits.leading_zeros();
+                    bits &= !(1u32 << bit);
+                    let i = w * 32 + bit as usize;
+                    if i == 0 || i >= DG_SPRITES as usize {
+                        continue;
+                    }
+                    let s = &(*d).sprites[i];
+                    let m = (*d).film_loop_member[i];
+                    if s.value.type_ != 0 && !m.is_null() {
+                        id = dg_film_sound(d, i as u32, ch as u32, &mut pose, &mut instance);
+                        if id != 0 {
+                            selected = i as u32;
+                        }
                     }
                 }
-                i -= 1;
             }
             let restart = selected != 0
                 && selected == u32::from((*d).film_sound_sprite[ch])
@@ -962,15 +973,21 @@ struct MemberOverrides {
     scripts_enabled: Option<bool>,
 }
 
+static MEMBER_OVERRIDE_COUNT: AtomicUsize = AtomicUsize::new(0);
+
 fn member_overrides() -> &'static Mutex<HashMap<(usize, u32), MemberOverrides>> {
     static MAP: OnceLock<Mutex<HashMap<(usize, u32), MemberOverrides>>> = OnceLock::new();
     MAP.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 pub(crate) fn dg_member_overrides_clear(d: *const dg_runtime_t) {
+    if MEMBER_OVERRIDE_COUNT.load(Ordering::Relaxed) == 0 {
+        return;
+    }
     let key_d = d as usize;
     if let Ok(mut map) = member_overrides().lock() {
         map.retain(|&(rt, _), _| rt != key_d);
+        MEMBER_OVERRIDE_COUNT.store(map.len(), Ordering::Relaxed);
     }
 }
 
@@ -982,7 +999,8 @@ pub(crate) unsafe fn dg_member_shape_kind(
         if m.is_null() {
             return 1;
         }
-        if let Ok(map) = member_overrides().lock()
+        if MEMBER_OVERRIDE_COUNT.load(Ordering::Relaxed) != 0
+            && let Ok(map) = member_overrides().lock()
             && let Some(ov) = map.get(&(d as usize, (*m).id))
             && let Some(kind) = ov.shape_kind
         {
@@ -1000,7 +1018,8 @@ pub(crate) unsafe fn dg_member_line_direction(
         if m.is_null() {
             return 0;
         }
-        if let Ok(map) = member_overrides().lock()
+        if MEMBER_OVERRIDE_COUNT.load(Ordering::Relaxed) != 0
+            && let Ok(map) = member_overrides().lock()
             && let Some(ov) = map.get(&(d as usize, (*m).id))
             && let Some(dir) = ov.line_direction
         {
@@ -1013,17 +1032,20 @@ pub(crate) unsafe fn dg_member_line_direction(
 pub(crate) fn dg_member_set_shape_kind(d: *const dg_runtime_t, id: u32, kind: u16) {
     if let Ok(mut map) = member_overrides().lock() {
         map.entry((d as usize, id)).or_default().shape_kind = Some(kind);
+        MEMBER_OVERRIDE_COUNT.store(map.len(), Ordering::Relaxed);
     }
 }
 
 pub(crate) fn dg_member_set_line_direction(d: *const dg_runtime_t, id: u32, dir: u8) {
     if let Ok(mut map) = member_overrides().lock() {
         map.entry((d as usize, id)).or_default().line_direction = Some(dir);
+        MEMBER_OVERRIDE_COUNT.store(map.len(), Ordering::Relaxed);
     }
 }
 
 pub(crate) fn dg_member_direct_to_stage(d: *const dg_runtime_t, id: u32) -> bool {
-    if let Ok(map) = member_overrides().lock()
+    if MEMBER_OVERRIDE_COUNT.load(Ordering::Relaxed) != 0
+        && let Ok(map) = member_overrides().lock()
         && let Some(ov) = map.get(&(d as usize, id))
         && let Some(v) = ov.direct_to_stage
     {
@@ -1035,11 +1057,13 @@ pub(crate) fn dg_member_direct_to_stage(d: *const dg_runtime_t, id: u32) -> bool
 pub(crate) fn dg_member_set_direct_to_stage(d: *const dg_runtime_t, id: u32, v: bool) {
     if let Ok(mut map) = member_overrides().lock() {
         map.entry((d as usize, id)).or_default().direct_to_stage = Some(v);
+        MEMBER_OVERRIDE_COUNT.store(map.len(), Ordering::Relaxed);
     }
 }
 
 pub(crate) fn dg_member_trim_whitespace(d: *const dg_runtime_t, id: u32) -> bool {
-    if let Ok(map) = member_overrides().lock()
+    if MEMBER_OVERRIDE_COUNT.load(Ordering::Relaxed) != 0
+        && let Ok(map) = member_overrides().lock()
         && let Some(ov) = map.get(&(d as usize, id))
         && let Some(v) = ov.trim_whitespace
     {
@@ -1051,11 +1075,13 @@ pub(crate) fn dg_member_trim_whitespace(d: *const dg_runtime_t, id: u32) -> bool
 pub(crate) fn dg_member_set_trim_whitespace(d: *const dg_runtime_t, id: u32, v: bool) {
     if let Ok(mut map) = member_overrides().lock() {
         map.entry((d as usize, id)).or_default().trim_whitespace = Some(v);
+        MEMBER_OVERRIDE_COUNT.store(map.len(), Ordering::Relaxed);
     }
 }
 
 pub(crate) fn dg_member_sound_enabled(d: *const dg_runtime_t, id: u32) -> bool {
-    if let Ok(map) = member_overrides().lock()
+    if MEMBER_OVERRIDE_COUNT.load(Ordering::Relaxed) != 0
+        && let Ok(map) = member_overrides().lock()
         && let Some(ov) = map.get(&(d as usize, id))
         && let Some(v) = ov.sound_enabled
     {
@@ -1067,6 +1093,7 @@ pub(crate) fn dg_member_sound_enabled(d: *const dg_runtime_t, id: u32) -> bool {
 pub(crate) fn dg_member_set_sound_enabled(d: *const dg_runtime_t, id: u32, v: bool) {
     if let Ok(mut map) = member_overrides().lock() {
         map.entry((d as usize, id)).or_default().sound_enabled = Some(v);
+        MEMBER_OVERRIDE_COUNT.store(map.len(), Ordering::Relaxed);
     }
 }
 
@@ -1076,7 +1103,8 @@ pub(crate) unsafe fn dg_member_scripts_enabled(
     m: *const dg_member_t,
 ) -> bool {
     unsafe {
-        if let Ok(map) = member_overrides().lock()
+        if MEMBER_OVERRIDE_COUNT.load(Ordering::Relaxed) != 0
+            && let Ok(map) = member_overrides().lock()
             && let Some(ov) = map.get(&(d as usize, id))
             && let Some(v) = ov.scripts_enabled
         {
@@ -1089,6 +1117,7 @@ pub(crate) unsafe fn dg_member_scripts_enabled(
 pub(crate) fn dg_member_set_scripts_enabled(d: *const dg_runtime_t, id: u32, v: bool) {
     if let Ok(mut map) = member_overrides().lock() {
         map.entry((d as usize, id)).or_default().scripts_enabled = Some(v);
+        MEMBER_OVERRIDE_COUNT.store(map.len(), Ordering::Relaxed);
     }
 }
 
@@ -2695,12 +2724,20 @@ pub unsafe extern "C" fn dg_get(
         let base = (*r).context as *mut dg_runtime_t;
         let mut target: *mut dg_runtime_t = core::ptr::null_mut();
         let d10 = dg_p_d10(&(*base).profile);
-        if d10 {
+        if d10
+            && (!(*base).window_parent.is_null()
+                || !(*base).window_runtime.is_null()
+                || (*base).tell_depth != 0)
+        {
             target = window_native_begin(base, owner);
-            (*r).context = window_access_target(base, owner) as *mut c_void;
+            (*r).context = if !target.is_null() {
+                target
+            } else {
+                window_access_target(base, owner)
+            } as *mut c_void;
         }
         let result = dg_get_value(r, name, owner);
-        if d10 {
+        if !target.is_null() || ((*r).context as *mut dg_runtime_t) != base {
             (*r).context = base as *mut c_void;
             window_native_end(base, target);
         }
@@ -2719,12 +2756,20 @@ pub unsafe extern "C" fn dg_set(
         let base = (*r).context as *mut dg_runtime_t;
         let mut target: *mut dg_runtime_t = core::ptr::null_mut();
         let d10 = dg_p_d10(&(*base).profile);
-        if d10 {
+        if d10
+            && (!(*base).window_parent.is_null()
+                || !(*base).window_runtime.is_null()
+                || (*base).tell_depth != 0)
+        {
             target = window_native_begin(base, owner);
-            (*r).context = window_access_target(base, owner) as *mut c_void;
+            (*r).context = if !target.is_null() {
+                target
+            } else {
+                window_access_target(base, owner)
+            } as *mut c_void;
         }
         dg_set_value(r, name, owner, value);
-        if d10 {
+        if !target.is_null() || ((*r).context as *mut dg_runtime_t) != base {
             (*r).context = base as *mut c_void;
             window_native_end(base, target);
         }
@@ -2811,12 +2856,24 @@ unsafe extern "C" fn native_property_get(
     unsafe {
         let base = (*r).context as *mut dg_runtime_t;
         if dg_p_d10(&(*base).profile) {
-            let target = window_native_begin(base, owner);
-            (*r).context = window_access_target(base, owner) as *mut c_void;
+            let has_window = !(*base).window_parent.is_null()
+                || !(*base).window_runtime.is_null()
+                || (*base).tell_depth != 0;
+            let mut target = core::ptr::null_mut();
+            if has_window {
+                target = window_native_begin(base, owner);
+                (*r).context = if !target.is_null() {
+                    target
+                } else {
+                    window_access_target(base, owner)
+                } as *mut c_void;
+            }
             let result = dg_text_format_property_get(r, owner, name, out)
                 || d10_flash_property_get(r, owner, name, out);
-            (*r).context = base as *mut c_void;
-            window_native_end(base, target);
+            if has_window {
+                (*r).context = base as *mut c_void;
+                window_native_end(base, target);
+            }
             return result;
         }
         dg_text_format_property_get(r, owner, name, out)
@@ -2832,12 +2889,25 @@ unsafe extern "C" fn native_property_set(
     unsafe {
         let base = (*r).context as *mut dg_runtime_t;
         if dg_p_d10(&(*base).profile) {
-            let target = window_native_begin(base, owner);
-            (*r).context = window_access_target(base, owner) as *mut c_void;
+            let has_window = !(*base).window_parent.is_null()
+                || !(*base).window_runtime.is_null()
+                || (*base).tell_depth != 0;
+            let mut target = core::ptr::null_mut();
+            if has_window {
+                target = window_native_begin(base, owner);
+                (*r).context = if !target.is_null() {
+                    target
+                } else {
+                    window_access_target(base, owner)
+                } as *mut c_void;
+            }
+            let ctx = (*r).context as *mut dg_runtime_t;
             let result = dg_text_format_property_set(r, owner, name, value)
-                || dg_d10_avm_property_set(r, owner, name, value);
-            (*r).context = base as *mut c_void;
-            window_native_end(base, target);
+                || (!(*ctx).flash_state.is_null() && dg_d10_avm_property_set(r, owner, name, value));
+            if has_window {
+                (*r).context = base as *mut c_void;
+                window_native_end(base, target);
+            }
             return result;
         }
         dg_text_format_property_set(r, owner, name, value)
@@ -4628,7 +4698,6 @@ pub unsafe extern "C" fn dg_tick(
         if !dg_user_request().is_null() {
             return !(*(*d).values).failed;
         }
-        (*d).order_serial = (*d).order_serial.wrapping_add(1);
         if dg_p_d7_or_d10(&(*d).profile) {
             (*d).mouse_hit_valid = false;
         }

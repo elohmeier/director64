@@ -1934,35 +1934,46 @@ pub unsafe extern "C" fn film_picture_committed(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn dg_films_present(d: *mut dg_runtime_t, advance_roots: bool) {
     unsafe {
-        for channel in 1..DG_SPRITES {
-            if (*(*d).values).failed {
-                break;
-            }
-            if (*d).sprites[channel as usize].value.type_ == 0 {
-                continue;
-            }
-            let node = film_root(d, channel);
-            if node.is_null() {
-                continue;
-            }
-            let sprite = &mut (*d).sprites[channel as usize] as *mut dg_sprite_t;
-            let member = dg_member(d, (*node).member);
-            let existed = (*node).presented;
-            let previous_pose = u32::from((*node).pose);
-            if advance_roots && existed && !(*sprite).film_paused {
-                (*sprite).film_frame = film_next_pose(member, dg_film_pose(member, sprite));
-            }
-            (*node).pose = dg_film_pose(member, sprite) as u16;
-            let id = film_node_id(d, node);
-            let changed = film_sync_node(d, id, existed, 0);
-            film_mark_presented(d, id);
-            if !existed
-                || changed
-                || ((*member).film_tracks.is_null()
-                    && (*member).film_frames.is_null()
-                    && previous_pose != u32::from((*node).pose))
-            {
-                film_visual_changed(d, channel);
+        let limit = crate::c_helpers::dg_p_sprite_limit(&(*d).profile);
+        let words = limit.div_ceil(32) as usize;
+        for word in 0..words {
+            let mut bits = (*d).film_channels[word];
+            while bits != 0 {
+                if (*(*d).values).failed {
+                    return;
+                }
+                let bit = bits.trailing_zeros();
+                bits &= bits - 1;
+                let channel = (word as u32) * 32 + bit;
+                if channel == 0 || channel >= limit {
+                    continue;
+                }
+                if (*d).sprites[channel as usize].value.type_ == 0 {
+                    continue;
+                }
+                let node = film_root(d, channel);
+                if node.is_null() {
+                    continue;
+                }
+                let sprite = &mut (*d).sprites[channel as usize] as *mut dg_sprite_t;
+                let member = dg_member(d, (*node).member);
+                let existed = (*node).presented;
+                let previous_pose = u32::from((*node).pose);
+                if advance_roots && existed && !(*sprite).film_paused {
+                    (*sprite).film_frame = film_next_pose(member, dg_film_pose(member, sprite));
+                }
+                (*node).pose = dg_film_pose(member, sprite) as u16;
+                let id = film_node_id(d, node);
+                let changed = film_sync_node(d, id, existed, 0);
+                film_mark_presented(d, id);
+                if !existed
+                    || changed
+                    || ((*member).film_tracks.is_null()
+                        && (*member).film_frames.is_null()
+                        && previous_pose != u32::from((*node).pose))
+                {
+                    film_visual_changed(d, channel);
+                }
             }
         }
     }

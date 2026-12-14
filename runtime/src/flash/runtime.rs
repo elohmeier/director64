@@ -1226,12 +1226,9 @@ unsafe fn flash_local_bounds(
                 flash_bounds_add(bounds, &mut any, &dot, &identity);
             }
         }
-        let count = dg_flash_layer_count(to_abi_inst(i));
-        for n in 0..count {
-            let mut layer: dg_flash_layer_view_t = zeroed();
-            if !dg_flash_layer_at(to_abi_inst(i), n, &raw mut layer) {
-                continue;
-            }
+        let mut layers = Vec::new();
+        flash_collect_layers(i, &mut layers);
+        for layer in &layers {
             let p = layer.layer;
             if !p.is_null() && (*p).clip_depth != 0 {
                 continue;
@@ -2308,13 +2305,10 @@ pub unsafe extern "C" fn dg_flash_sync(d: *mut dg_runtime_t) {
                 }
             }
         }
-        for channel in 1..DG_SPRITES {
-            if (*(*d).values).failed {
-                break;
-            }
+        let sync_channel = |channel: c_uint| {
             let s = &(*d).sprites[channel as usize];
             if s.value.type_ == 0 {
-                continue;
+                return;
             }
             let member = dg_member(d, s.value.member);
             if member.is_null()
@@ -2322,7 +2316,7 @@ pub unsafe extern "C" fn dg_flash_sync(d: *mut dg_runtime_t) {
                 || (*member).film_frames.is_null()
                 || !dg_flash_root(d, channel).is_null()
             {
-                continue;
+                return;
             }
             if (*d).flash_state.is_null() {
                 (*d).flash_state = c_calloc(1, size_of::<FlashState>()) as *mut dg_flash_state;
@@ -2395,6 +2389,30 @@ pub unsafe extern "C" fn dg_flash_sync(d: *mut dg_runtime_t) {
                 (*root).roots[ROOT_OBJECT],
             );
             flash_enter(root, 0, true);
+        };
+        if (*d).active_sprites.iter().any(|&w| w != 0) {
+            for (word_idx, &word) in (*d).active_sprites.iter().enumerate() {
+                let mut bits = word;
+                while bits != 0 {
+                    if (*(*d).values).failed {
+                        return;
+                    }
+                    let bit = bits.trailing_zeros();
+                    bits &= bits - 1;
+                    let channel = (word_idx as u32) * 32 + bit;
+                    if channel != 0 && channel < DG_SPRITES {
+                        sync_channel(channel);
+                    }
+                }
+            }
+        } else {
+            let limit = crate::c_helpers::dg_p_sprite_limit(&(*d).profile);
+            for channel in 1..limit {
+                if (*(*d).values).failed {
+                    return;
+                }
+                sync_channel(channel);
+            }
         }
     }
 }
@@ -2516,53 +2534,87 @@ pub unsafe extern "C" fn dg_flash_service(
     }
 }
 
-unsafe fn flash_layer_live(parent: *mut FlashInstance, p: *const dg_film_layer_t) -> bool {
+unsafe fn flash_collect_layers(parent: *mut FlashInstance, out: &mut Vec<dg_flash_layer_view_t>) {
     unsafe {
-        if (*p).clip_id == 0
-            && (*p).button_id == 0
-            && (*p).field_id == 0
-            && ((*p).name.is_null() || *(*p).name == 0)
-        {
-            return true;
+        out.clear();
+        if parent.is_null() || !(*parent).alive {
+            return;
         }
-        !dg_flash_child(to_abi_inst(parent), c_uint::from((*p).channel)).is_null()
+        let mut children: Vec<*mut FlashInstance> = Vec::new();
+        let mut i = (*(*parent).movie).instances;
+        while !i.is_null() {
+            if (*i).alive && (*i).parent == parent {
+                children.push(i);
+            }
+            i = (*i).next;
+        }
+        let frame = flash_frame(parent);
+        if !frame.is_null() {
+            let fc = usize::from((*frame).count);
+            out.reserve(fc);
+            for n in 0..fc {
+                let p = (*frame).layers.add(n);
+                let ch = c_uint::from((*p).channel);
+                let child = children
+                    .iter()
+                    .copied()
+                    .find(|&c| (*c).depth == ch)
+                    .unwrap_or(ptr::null_mut());
+                let live = if !child.is_null() {
+                    true
+                } else {
+                    (*p).clip_id == 0
+                        && (*p).button_id == 0
+                        && (*p).field_id == 0
+                        && ((*p).name.is_null() || *(*p).name == 0)
+                };
+                if !live {
+                    continue;
+                }
+                if !out.iter().any(|v| v.depth == ch) {
+                    out.push(dg_flash_layer_view_t {
+                        layer: p,
+                        instance: to_abi_inst(child),
+                        depth: ch,
+                    });
+                }
+            }
+        }
+        for &c in &children {
+            if !(*c).dynamic {
+                continue;
+            }
+            let d = (*c).depth;
+            if let Some(existing) = out.iter_mut().find(|v| v.depth == d) {
+                existing.layer = ptr::null();
+                existing.instance = to_abi_inst(c);
+            } else {
+                out.push(dg_flash_layer_view_t {
+                    layer: ptr::null(),
+                    instance: to_abi_inst(c),
+                    depth: d,
+                });
+            }
+        }
+        out.sort_unstable_by_key(|v| v.depth);
+    }
+}
+
+pub(crate) unsafe fn dg_flash_layers(
+    parent: *mut dg_flash_instance_t,
+    out: &mut Vec<dg_flash_layer_view_t>,
+) {
+    unsafe {
+        flash_collect_layers(as_inst_mut(parent), out);
     }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn dg_flash_layer_count(parent: *mut dg_flash_instance_t) -> c_uint {
     unsafe {
-        let parent = as_inst_mut(parent);
-        if parent.is_null() || !(*parent).alive {
-            return 0;
-        }
-        let frame = flash_frame(parent);
-        let mut count: c_uint = 0;
-        if !frame.is_null() {
-            for n in 0..usize::from((*frame).count) {
-                if flash_layer_live(parent, (*frame).layers.add(n)) {
-                    count += 1;
-                }
-            }
-        }
-        let mut i = (*(*parent).movie).instances;
-        while !i.is_null() {
-            if (*i).alive && (*i).dynamic && (*i).parent == parent {
-                let mut replaced = false;
-                if !frame.is_null() {
-                    for n in 0..usize::from((*frame).count) {
-                        if c_uint::from((*(*frame).layers.add(n)).channel) == (*i).depth {
-                            replaced = true;
-                        }
-                    }
-                }
-                if !replaced {
-                    count += 1;
-                }
-            }
-            i = (*i).next;
-        }
-        count
+        let mut layers = Vec::new();
+        flash_collect_layers(as_inst_mut(parent), &mut layers);
+        layers.len() as c_uint
     }
 }
 
@@ -2573,60 +2625,14 @@ pub unsafe extern "C" fn dg_flash_layer_at(
     out: *mut dg_flash_layer_view_t,
 ) -> bool {
     unsafe {
-        let parent = as_inst_mut(parent);
-        if parent.is_null() || !(*parent).alive {
-            return false;
+        let mut layers = Vec::new();
+        flash_collect_layers(as_inst_mut(parent), &mut layers);
+        if let Some(&view) = layers.get(index as usize) {
+            *out = view;
+            true
+        } else {
+            false
         }
-        let frame = flash_frame(parent);
-        let mut previous: c_uint = 0;
-        let mut first = true;
-        for at in 0..=index {
-            let mut best: c_uint = u32::MAX;
-            let mut layer: *const dg_film_layer_t = ptr::null();
-            let mut instance: *mut FlashInstance = ptr::null_mut();
-            if !frame.is_null() {
-                for n in 0..usize::from((*frame).count) {
-                    let p = (*frame).layers.add(n);
-                    if !flash_layer_live(parent, p) {
-                        continue;
-                    }
-                    let ch = c_uint::from((*p).channel);
-                    if (first || ch > previous) && ch < best {
-                        best = ch;
-                        layer = p;
-                        instance = as_inst_mut(dg_flash_child(to_abi_inst(parent), best));
-                    }
-                }
-            }
-            let mut i = (*(*parent).movie).instances;
-            while !i.is_null() {
-                if (*i).alive
-                    && (*i).dynamic
-                    && (*i).parent == parent
-                    && (first || (*i).depth > previous)
-                    && (*i).depth <= best
-                {
-                    best = (*i).depth;
-                    instance = i;
-                    layer = ptr::null();
-                }
-                i = (*i).next;
-            }
-            if best == u32::MAX {
-                return false;
-            }
-            if at == index {
-                *out = dg_flash_layer_view_t {
-                    layer,
-                    instance: to_abi_inst(instance),
-                    depth: best,
-                };
-                return true;
-            }
-            first = false;
-            previous = best;
-        }
-        false
     }
 }
 
@@ -2808,25 +2814,23 @@ unsafe fn flash_layer_hit(
     }
 }
 
-unsafe fn flash_masks_hit(
+unsafe fn flash_masks_hit_in(
     parent: *mut FlashInstance,
+    layers: &[dg_flash_layer_view_t],
     depth: c_uint,
     x: f32,
     y: f32,
     nesting: c_uint,
 ) -> bool {
     unsafe {
-        let count = dg_flash_layer_count(to_abi_inst(parent));
-        for n in 0..count {
-            let mut mask: dg_flash_layer_view_t = zeroed();
-            if !dg_flash_layer_at(to_abi_inst(parent), n, &raw mut mask) {
-                continue;
+        for mask in layers {
+            if mask.depth >= depth {
+                break;
             }
             if !mask.layer.is_null()
                 && (*mask.layer).clip_depth != 0
-                && mask.depth < depth
                 && c_uint::from((*mask.layer).clip_depth) >= depth
-                && !flash_layer_hit(parent, &raw const mask, x, y, nesting + 1, true)
+                && !flash_layer_hit(parent, mask, x, y, nesting + 1, true)
             {
                 return false;
             }
@@ -2894,16 +2898,14 @@ unsafe fn flash_display_hit(
         if flash_graphics_hit(i, x, y, geometric) {
             return true;
         }
-        let count = dg_flash_layer_count(to_abi_inst(i));
-        for n in (0..count).rev() {
-            let mut layer: dg_flash_layer_view_t = zeroed();
-            if !dg_flash_layer_at(to_abi_inst(i), n, &raw mut layer)
-                || (!layer.layer.is_null() && (*layer.layer).clip_depth != 0)
-            {
+        let mut layers = Vec::new();
+        flash_collect_layers(i, &mut layers);
+        for layer in layers.iter().rev() {
+            if !layer.layer.is_null() && (*layer.layer).clip_depth != 0 {
                 continue;
             }
-            if flash_layer_hit(i, &raw const layer, x, y, nesting + 1, geometric)
-                && flash_masks_hit(i, layer.depth, x, y, nesting + 1)
+            if flash_layer_hit(i, layer, x, y, nesting + 1, geometric)
+                && flash_masks_hit_in(i, &layers, layer.depth, x, y, nesting + 1)
             {
                 return true;
             }
@@ -2922,11 +2924,10 @@ unsafe fn flash_pointer_target(
         if parent.is_null() || !(*parent).alive || !(*parent).visible || nesting >= 32 {
             return ptr::null_mut();
         }
-        let count = dg_flash_layer_count(to_abi_inst(parent));
-        for n in (0..count).rev() {
-            let mut layer: dg_flash_layer_view_t = zeroed();
-            if !dg_flash_layer_at(to_abi_inst(parent), n, &raw mut layer) || layer.instance.is_null()
-            {
+        let mut layers = Vec::new();
+        flash_collect_layers(parent, &mut layers);
+        for layer in layers.iter().rev() {
+            if layer.instance.is_null() {
                 continue;
             }
             let child = as_inst_mut(layer.instance);
@@ -2936,7 +2937,7 @@ unsafe fn flash_pointer_target(
             {
                 continue;
             }
-            if !flash_masks_hit(parent, layer.depth, x, y, nesting + 1) {
+            if !flash_masks_hit_in(parent, &layers, layer.depth, x, y, nesting + 1) {
                 continue;
             }
             let mut xx = x;

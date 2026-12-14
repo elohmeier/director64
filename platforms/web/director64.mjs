@@ -180,13 +180,23 @@ export default async function createDirector64(config = {}) {
   };
 
   const host = () => module.director64Host;
+  let cachedAssetName = null, cachedAssetBytes = null;
+  let cachedDataName = null, cachedDataBytes = null;
 
   const imports = {
     env: {
       d64_host_asset(name, out, cap) {
-        const bytes = host().asset(UTF8ToString(name));
-        if (!bytes) return 0;
+        const key = UTF8ToString(name);
         const outPtr = out >>> 0;
+        let bytes;
+        if (cachedAssetName === key && cachedAssetBytes) {
+          bytes = cachedAssetBytes;
+          if (outPtr) { cachedAssetName = null; cachedAssetBytes = null; }
+        } else {
+          bytes = host().asset(key);
+          if (!outPtr && bytes) { cachedAssetName = key; cachedAssetBytes = bytes; }
+        }
+        if (!bytes) return 0;
         if (outPtr && (cap >>> 0) >= bytes.length) heapU8().set(bytes, outPtr);
         return bytes.length;
       },
@@ -256,9 +266,17 @@ export default async function createDirector64(config = {}) {
         return (host().stream?.(channel >>> 0, name ? UTF8ToString(name) : null) ?? 0) >>> 0;
       },
       d64_host_data(name, out, cap) {
-        const bytes = host().data?.(UTF8ToString(name));
-        if (!bytes) return -1;
+        const key = UTF8ToString(name);
         const outPtr = out >>> 0;
+        let bytes;
+        if (cachedDataName === key && cachedDataBytes) {
+          bytes = cachedDataBytes;
+          if (outPtr) { cachedDataName = null; cachedDataBytes = null; }
+        } else {
+          bytes = host().data?.(key);
+          if (!outPtr && bytes) { cachedDataName = key; cachedDataBytes = bytes; }
+        }
+        if (!bytes) return -1;
         if (outPtr && (cap >>> 0) >= bytes.length) heapU8().set(bytes, outPtr);
         return bytes.length;
       },

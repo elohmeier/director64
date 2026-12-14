@@ -93,6 +93,7 @@ EXPORTS = (
     "d64_boot_rpc",
     "d64_step",
     "d64_render",
+    "d64_dirty_rect",
     "d64_pixels",
     "d64_stage_width",
     "d64_stage_height",
@@ -201,8 +202,8 @@ def cargo_wasm(root: Path, output: Path, profile_path: Path, command: list[str])
     env = dict(os.environ)
     env["DIRECTOR64_PROFILE_RS"] = str(profile_path.resolve())
     existing = env.get("RUSTFLAGS", "").strip()
-    stack_flag = f"-C link-arg=-zstack-size={WASM_STACK_BYTES}"
-    env["RUSTFLAGS"] = f"{existing} {stack_flag}".strip() if existing else stack_flag
+    wasm_flags = f"-C target-feature=+simd128 -C link-arg=-zstack-size={WASM_STACK_BYTES}"
+    env["RUSTFLAGS"] = f"{existing} {wasm_flags}".strip() if existing else wasm_flags
     subprocess.run(command, cwd=root, env=env, check=True)
     wasm_src = output / "target" / WASM_TARGET / "release" / "director64_web.wasm"
     shutil.copyfile(wasm_src, output / "director64.wasm")

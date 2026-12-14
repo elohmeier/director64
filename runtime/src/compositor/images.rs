@@ -426,6 +426,55 @@ pub unsafe extern "C" fn wc_decode_v(
     let header32: &[u8; 32] = slice[..32].try_into().unwrap();
     let out_slice =
         unsafe { core::slice::from_raw_parts_mut(out, (width as usize) * (height as usize)) };
+    let apply_rich = |pixel: u32| -> u32 {
+        let packed = ((pixel & 255) << 24)
+            | ((pixel & 0xff00) << 8)
+            | (((pixel >> 16) & 255) << 8)
+            | (pixel >> 24);
+        from8888(dg_rich_pixel32(packed, header32, ink))
+    };
+    if !tiled && !rich {
+        if palette_brush {
+            for y in 0..height {
+                let row = &mut out_slice[(y as usize) * (width as usize)..((y + 1) as usize) * (width as usize)];
+                for (x, dst) in row.iter_mut().enumerate() {
+                    *dst = 0xff00_0000
+                        | dg_fdic_index(slice, bits, index_offset, width, height, x as u32, y);
+                }
+            }
+        } else if indexed {
+            for y in 0..height {
+                let row = &mut out_slice[(y as usize) * (width as usize)..((y + 1) as usize) * (width as usize)];
+                for (x, dst) in row.iter_mut().enumerate() {
+                    let word = dg_fdic_texel(slice, bits, index_offset, width, height, x as u32, y);
+                    *dst = from5551(dg_bitmap_ink16_v(d85, word, ink, follow));
+                }
+            }
+        } else if rgba32 {
+            let src = &slice[32..32 + out_slice.len() * 4];
+            for (dst, chunk) in out_slice.iter_mut().zip(src.chunks_exact(4)) {
+                let raw = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                *dst = from8888(dg_bitmap_ink32_v(d85, raw, ink, follow));
+            }
+        } else if planes {
+            let src = &slice[32..32 + out_slice.len() * 2];
+            let alphas = &slice[alpha_offset as usize..alpha_offset as usize + out_slice.len()];
+            for ((dst, chunk), &alpha_raw) in
+                out_slice.iter_mut().zip(src.chunks_exact(2)).zip(alphas.iter())
+            {
+                let word = u16::from_be_bytes([chunk[0], chunk[1]]);
+                let alpha = dg_bitmap_alpha16(word, alpha_raw, ink);
+                *dst = (from5551(word) & 0x00ff_ffff) | (u32::from(alpha) << 24);
+            }
+        } else {
+            let src = &slice[32..32 + out_slice.len() * 2];
+            for (dst, chunk) in out_slice.iter_mut().zip(src.chunks_exact(2)) {
+                let word = u16::from_be_bytes([chunk[0], chunk[1]]);
+                *dst = from5551(dg_bitmap_ink16_v(d85, word, ink, follow));
+            }
+        }
+        return true;
+    }
     for y in 0..height {
         let row_base = (y as usize) * (width as usize);
         for x in 0..width {
@@ -471,11 +520,7 @@ pub unsafe extern "C" fn wc_decode_v(
                 })
             };
             if rich {
-                let packed = ((pixel & 255) << 24)
-                    | ((pixel & 0xff00) << 8)
-                    | (((pixel >> 16) & 255) << 8)
-                    | (pixel >> 24);
-                pixel = from8888(dg_rich_pixel32(packed, header32, ink));
+                pixel = apply_rich(pixel);
             }
             out_slice[row_base + (x as usize)] = pixel;
         }
@@ -963,9 +1008,32 @@ unsafe fn wc_decode_webp_direct(
         }
         return true;
     }
+    if !rich {
+        if planes {
+            for px in out_slice.iter_mut() {
+                let p = px.to_ne_bytes();
+                let word: u16 = ((u16::from(p[0] >> 3)) << 11)
+                    | ((u16::from(p[1] >> 3)) << 6)
+                    | ((u16::from(p[2] >> 3)) << 1)
+                    | u16::from(p[3] > 0);
+                let alpha = dg_bitmap_alpha16(word, p[3], ink);
+                *px = (from5551(word) & 0x00ff_ffff) | (u32::from(alpha) << 24);
+            }
+        } else {
+            for px in out_slice.iter_mut() {
+                let p = px.to_ne_bytes();
+                let word: u16 = ((u16::from(p[0] >> 3)) << 11)
+                    | ((u16::from(p[1] >> 3)) << 6)
+                    | ((u16::from(p[2] >> 3)) << 1)
+                    | u16::from(p[3] > 0);
+                *px = from5551(dg_bitmap_ink16_v(d85, word, ink, follow));
+            }
+        }
+        return true;
+    }
     for px in out_slice.iter_mut() {
         let p = px.to_ne_bytes();
-        let mut pixel = if rgba32 {
+        let pixel = if rgba32 {
             let raw32 = (u32::from(p[0]) << 24)
                 | (u32::from(p[1]) << 16)
                 | (u32::from(p[2]) << 8)
@@ -976,31 +1044,19 @@ unsafe fn wc_decode_webp_direct(
                 | ((u16::from(p[1] >> 3)) << 6)
                 | ((u16::from(p[2] >> 3)) << 1)
                 | u16::from(p[3] > 0);
-            let alpha = if rich {
-                p[3]
-            } else {
-                dg_bitmap_alpha16(word, p[3], ink)
-            };
-            (from5551(word) & 0x00ff_ffff) | (u32::from(alpha) << 24)
+            (from5551(word) & 0x00ff_ffff) | (u32::from(p[3]) << 24)
         } else {
             let word: u16 = ((u16::from(p[0] >> 3)) << 11)
                 | ((u16::from(p[1] >> 3)) << 6)
                 | ((u16::from(p[2] >> 3)) << 1)
                 | u16::from(p[3] > 0);
-            from5551(if rich {
-                word
-            } else {
-                dg_bitmap_ink16_v(d85, word, ink, follow)
-            })
+            from5551(word)
         };
-        if rich {
-            let packed = ((pixel & 255) << 24)
-                | ((pixel & 0xff00) << 8)
-                | (((pixel >> 16) & 255) << 8)
-                | (pixel >> 24);
-            pixel = from8888(dg_rich_pixel32(packed, hdr, ink));
-        }
-        *px = pixel;
+        let packed = ((pixel & 255) << 24)
+            | ((pixel & 0xff00) << 8)
+            | (((pixel >> 16) & 255) << 8)
+            | (pixel >> 24);
+        *px = from8888(dg_rich_pixel32(packed, hdr, ink));
     }
     true
 }
@@ -1176,6 +1232,7 @@ pub unsafe extern "C" fn wc_image(
         let mut cover_r: u32 = 0;
         let mut cover_b: u32 = 0;
         let mut planned = false;
+        let mut guaranteed_opaque = false;
         if ok {
             let hdr = core::slice::from_raw_parts(header, 32);
             reg_x = (dg_fdi_be16(&hdr[12..14]) as u16 as i16) as c_int;
@@ -1184,6 +1241,12 @@ pub unsafe extern "C" fn wc_image(
             rgb555 = &hdr[..4] != b"FDI2";
             rich_text = dg_fdi_rich_text(hdr);
             palette_brush = dg_fdi_palette_brush(hdr);
+            let is_planes = &hdr[..4] == b"FDIA";
+            guaranteed_opaque = !is_planes
+                && !rich_text
+                && width > 0
+                && height > 0
+                && (palette_brush || (dg_ink_whole_rect_v(d85, ink) && !follow));
             planned = dg_image_coverage_hint_v(
                 d85,
                 hdr,
@@ -1243,6 +1306,13 @@ pub unsafe extern "C" fn wc_image(
             (*image).cover_t = cover_t;
             (*image).cover_r = cover_r;
             (*image).cover_b = cover_b;
+        } else if guaranteed_opaque {
+            (*image).coverage_scanned = true;
+            (*image).binary_coverage = true;
+            (*image).cover_l = 0;
+            (*image).cover_t = 0;
+            (*image).cover_r = width;
+            (*image).cover_b = height;
         } else {
             wc_image_coverage(image);
         }

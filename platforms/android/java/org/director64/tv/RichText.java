@@ -110,15 +110,19 @@ final class RichText {
     for(Part p:parts){p.x=x;p.y=y;p.baseline=y+ascent;p.height=cellHeight;x+=p.width;all.add(p);}
     y+=height;
   }
+  private static final Pattern WORDS = Pattern.compile("\\S+\\s*|\\s+");
+
   static Plan layout(String text,int width,int[] packed,Measure measure) {
-    return new RichText(text,width,packed,measure).layout();
+    return layout(text,width,packed,measure,true);
+  }
+  static Plan layout(String text,int width,int[] packed,Measure measure,boolean includeBoxes) {
+    return new RichText(text,width,packed,measure).layout(includeBoxes);
   }
   private static short bounded(float value) {
     return (short)Math.max(Short.MIN_VALUE,Math.min(Short.MAX_VALUE,Math.round(value)));
   }
-  private Plan layout() {
+  private Plan layout(boolean includeBoxes) {
     int paragraph=0;
-    Pattern words=Pattern.compile("\\S+\\s*|\\s+");
     while(true) {
       int end=paragraph;while(end<text.length()&&text.charAt(end)!='\r'&&text.charAt(end)!='\n')end++;
       int line=paragraph,cursor=paragraph;
@@ -127,7 +131,7 @@ final class RichText {
         if(end>=text.length())break;
         paragraph=end+(text.startsWith("\r\n",end)?2:1);continue;
       }
-      Matcher tokens=words.matcher(text.substring(paragraph,end));
+      Matcher tokens=WORDS.matcher(text.substring(paragraph,end));
       while(tokens.find()) {
         int stop=cursor+tokens.group().length(),shownEnd=trimmed(line,stop);
         if(line<cursor&&length(line,shownEnd)>width){row(line,cursor,false);line=cursor;}
@@ -147,19 +151,25 @@ final class RichText {
       if(end>=text.length())break;
       paragraph=end+(text.startsWith("\r\n",end)?2:1);
     }
+    if(!includeBoxes)return new Plan(all,null,y);
     short[] boxes=new short[text.length()*4];
-    for(Part p:all)for(int k=0;k<p.text.length();) {
-      int count=Character.charCount(p.text.codePointAt(k));
-      int ordinal=p.text.codePointCount(0,k);
-      float left=p.x+measure.width(p.text.substring(0,k),p.style)+p.style.charSpacing*ordinal;
-      float right=p.x+measure.width(p.text.substring(0,k+count),p.style)+p.style.charSpacing*(ordinal+1);
-      if(p.expandedSpace){left=p.x;right=p.x+p.width;}
-      for(int u=0;u<count;u++) {
-        int at=(p.start+k+u)*4;
-        boxes[at]=bounded(left);boxes[at+1]=bounded(p.y);
-        boxes[at+2]=bounded(right-left);boxes[at+3]=bounded(p.height);
+    for(Part p:all) {
+      float prev=0;
+      int ordinal=0;
+      for(int k=0;k<p.text.length();) {
+        int count=Character.charCount(p.text.codePointAt(k));
+        float next=p.expandedSpace?0:measure.width(p.text.substring(0,k+count),p.style);
+        float left=p.expandedSpace?p.x:p.x+prev+p.style.charSpacing*ordinal;
+        float right=p.expandedSpace?p.x+p.width:p.x+next+p.style.charSpacing*(ordinal+1);
+        for(int u=0;u<count;u++) {
+          int at=(p.start+k+u)*4;
+          boxes[at]=bounded(left);boxes[at+1]=bounded(p.y);
+          boxes[at+2]=bounded(right-left);boxes[at+3]=bounded(p.height);
+        }
+        prev=next;
+        ordinal++;
+        k+=count;
       }
-      k+=count;
     }
     return new Plan(all,boxes,y);
   }

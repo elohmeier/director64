@@ -38,14 +38,30 @@ export function flashSoundBuffer(context, entry, sound) {
   const output = context.createBuffer(2, frames, rate);
   const mono = input.numberOfChannels === 1;
   const channels = [input.getChannelData(0), input.getChannelData(mono ? 0 : 1)];
+  const hasEnv = sound.envelopes.length > 0;
+  const ratio = sound.rate / rate;
+  const invRatio = rate / sound.rate;
+  const startAt = sound.start * invRatio;
   for (let c = 0; c < 2; c++) {
-    const plane = output.getChannelData(c), source = channels[c];
-    for (let n = 0; n < frames; n++) {
-      const sample = sound.start + n * sound.rate / rate;
-      const at = sample * rate / sound.rate, index = Math.floor(at), fraction = at - index;
-      const next = Math.min(source.length - 1, index + 1);
-      plane[n] = ((source[index] ?? 0) * (1 - fraction) + (source[next] ?? 0) * fraction) *
-        flashEnvelope(sound.envelopes, sample, sound.rate, mono)[c];
+    const plane = output.getChannelData(c), source = channels[c], maxIdx = source.length - 1;
+    if (!hasEnv) {
+      if (sound.rate === rate && Number.isInteger(sound.start) && sound.start + frames <= source.length) {
+        plane.set(source.subarray(sound.start, sound.start + frames));
+      } else {
+        for (let n = 0; n < frames; n++) {
+          const at = startAt + n, index = Math.floor(at), fraction = at - index;
+          const next = index < maxIdx ? index + 1 : maxIdx;
+          plane[n] = (source[index] ?? 0) * (1 - fraction) + (source[next] ?? 0) * fraction;
+        }
+      }
+    } else {
+      for (let n = 0; n < frames; n++) {
+        const sample = sound.start + n * ratio;
+        const at = startAt + n, index = Math.floor(at), fraction = at - index;
+        const next = index < maxIdx ? index + 1 : maxIdx;
+        plane[n] = ((source[index] ?? 0) * (1 - fraction) + (source[next] ?? 0) * fraction) *
+          flashEnvelope(sound.envelopes, sample, sound.rate, mono)[c];
+      }
     }
   }
   return output;

@@ -7,7 +7,7 @@
 use core::ffi::{c_char, c_int, c_uint};
 
 use crate::c_abi::{
-    DG_SPRITES, LN_ADDVERTEX, LN_BITDEPTH, LN_CENTERREGPOINT, LN_COPYPIXELS, LN_COPYTOCLIPBOARD,
+    LN_ADDVERTEX, LN_BITDEPTH, LN_CENTERREGPOINT, LN_COPYPIXELS, LN_COPYTOCLIPBOARD,
     LN_CROP, LN_DEPTH, LN_DRAW, LN_DUPLICATE, LN_EXTRACTALPHA, LN_FILL, LN_FILLCOLOR, LN_FLOODFILL,
     LN_GETPIXEL, LN_HEIGHT, LN_IMAGE, LN_PALETTEREF, LN_PASTECLIPBOARDINTO, LN_PICTURE, LN_RECT,
     LN_REGPOINT,
@@ -15,7 +15,7 @@ use crate::c_abi::{
     LN_WIDTH, LV_COLOR, LV_IMAGE, LV_LIST, LV_MEMBER, LV_NUMBER, LV_PROPLIST, LV_SYMBOL, LV_VOID,
     dg_cast_t, dg_image_entry_t, dg_imaging_t, dg_loaded, dg_member, dg_member_t, dg_pixel_image_t,
     dg_quad_uv, dg_runtime_t, dg_sprite_changed, lv_at, lv_count, lv_cstr, lv_fail, lv_get,
-    lv_has_reference, lv_integer, lv_list, lv_num, lv_number, lv_point, lv_rect, lv_set, lv_symbol,
+    lv_integer, lv_list, lv_num, lv_number, lv_point, lv_rect, lv_set, lv_symbol,
     lv_t, lv_truth,
 };
 use crate::c_alloc::{c_calloc, c_free, c_malloc};
@@ -494,7 +494,7 @@ pub(crate) const fn dg_shape_tile_channel_v(
 }
 
 #[allow(dead_code)]
-#[inline]
+#[inline(always)]
 pub(crate) const fn dg_sprite_coverage_channel_v(
     d85: bool,
     source: u32,
@@ -502,11 +502,13 @@ pub(crate) const fn dg_sprite_coverage_channel_v(
     coverage: u32,
     ink: u32,
 ) -> u32 {
-    if d85 && ink == 9 {
-        let weight = coverage + if coverage == 255 { 1 } else { 0 };
-        return (source * weight + destination * (256 - weight)) >> 8;
+    if coverage == 255 {
+        return source;
     }
-    (source * coverage + destination * (255 - coverage)) / 255
+    if d85 && ink == 9 {
+        return (source * coverage + destination * (256 - coverage)) >> 8;
+    }
+    dg_div255(source * coverage + destination * (255 - coverage))
 }
 
 #[allow(dead_code)]
@@ -522,7 +524,7 @@ pub(crate) fn dg_rgba_blend(destination: u32, source: u32, alpha: u32) -> u32 {
         return dg_rgba_blend_opaque(destination, source, alpha);
     }
     let remaining = (destination >> 24) * (255 - alpha);
-    let output_alpha = alpha + (remaining + 127) / 255;
+    let output_alpha = alpha + dg_div255(remaining + 127);
     if output_alpha == 0 {
         return destination;
     }
@@ -530,7 +532,7 @@ pub(crate) fn dg_rgba_blend(destination: u32, source: u32, alpha: u32) -> u32 {
     for shift in [0u32, 8, 16] {
         let s = (source >> shift) & 255;
         let d = (destination >> shift) & 255;
-        result |= ((s * alpha + (d * remaining + 127) / 255 + output_alpha / 2) / output_alpha)
+        result |= ((s * alpha + dg_div255(d * remaining + 127) + output_alpha / 2) / output_alpha)
             << shift;
     }
     result
@@ -1151,6 +1153,26 @@ unsafe fn imaging_collect(d: *mut dg_runtime_t) {
         if store.is_null() {
             return;
         }
+        // Check if there are any unattached candidates before walking the Lingo heap.
+        let mut has_candidate = false;
+        let mut scan = (*store).head;
+        while !scan.is_null() {
+            let stage_current = (*scan).stage
+                && !(*scan).owner.is_null()
+                && (*scan).revision == (*(*scan).owner).visual_revision;
+            if (*scan).member == 0 && !stage_current && (*scan).step != (*(*d).values).steps {
+                has_candidate = true;
+                break;
+            }
+            scan = (*scan).next;
+        }
+        if !has_candidate {
+            return;
+        }
+        let mut live_ids = std::collections::HashSet::new();
+        if !crate::lingo::lv_collect_referenced_ids((*d).values, LV_IMAGE, &mut live_ids) {
+            return;
+        }
         let mut link: *mut *mut dg_image_entry_t = &mut (*store).head;
         while !(*link).is_null() {
             let p = *link;
@@ -1160,7 +1182,7 @@ unsafe fn imaging_collect(d: *mut dg_runtime_t) {
             if (*p).member == 0
                 && !stage_current
                 && (*p).step != (*(*d).values).steps
-                && !lv_has_reference((*d).values, LV_IMAGE, (*p).id as i32)
+                && !live_ids.contains(&((*p).id as i32))
             {
                 *link = (*p).next;
                 c_free((*p).image.pixels as *mut u8);
@@ -1453,9 +1475,17 @@ pub unsafe extern "C" fn dg_imaging_changed(mut d: *mut dg_runtime_t, p: *mut dg
         }
         if (*p).member != 0 {
             (*d).visual_revision = (*d).visual_revision.wrapping_add(1);
-            for i in 1..DG_SPRITES {
-                if (*d).sprites[i as usize].value.member == (*p).member {
-                    dg_sprite_changed(d, i);
+            let limit = crate::c_helpers::dg_p_sprite_limit(&(*d).profile);
+            let words = limit.div_ceil(32) as usize;
+            for word in 0..words {
+                let mut bits = (*d).active_sprites[word];
+                while bits != 0 {
+                    let bit = bits.trailing_zeros();
+                    bits &= bits - 1;
+                    let i = (word as u32) * 32 + bit;
+                    if i != 0 && i < limit && (*d).sprites[i as usize].value.member == (*p).member {
+                        dg_sprite_changed(d, i);
+                    }
                 }
             }
         }

@@ -697,6 +697,10 @@ pub unsafe extern "C" fn button_release(d: *mut dg_runtime_t, channel: c_uint, i
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn format_name_id(r: *mut lv_runtime_t, name: *const c_char) -> c_uint {
     unsafe {
+        let ln = lv_name_id(r, name);
+        if ln < crate::c_abi::LB_NAME_COUNT {
+            return ln;
+        }
         if cstr_eq_ci(name, b"textfont") {
             return LN_FONT;
         }
@@ -709,7 +713,7 @@ pub unsafe extern "C" fn format_name_id(r: *mut lv_runtime_t, name: *const c_cha
         if cstr_eq_ci(name, b"textcolor") {
             return LN_COLOR;
         }
-        lv_name_id(r, name)
+        ln
     }
 }
 

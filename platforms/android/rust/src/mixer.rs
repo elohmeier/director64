@@ -954,6 +954,8 @@ struct MixerState {
 // sound_t buffers whose access is serialized by the mixer mutex.
 unsafe impl Send for MixerState {}
 
+static HAS_FAILURE: AtomicBool = AtomicBool::new(false);
+
 impl MixerState {
     fn new() -> Self {
         Self {
@@ -993,6 +995,7 @@ impl MixerState {
                 s.truncate(end);
             }
             self.failure = s;
+            HAS_FAILURE.store(true, Ordering::Release);
         }
     }
 
@@ -1558,6 +1561,10 @@ fn take_job(state: &mut MixerState) -> Option<Job> {
 }
 
 fn decoder_loop() {
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+    }
     let mut guard = MIXER.lock().unwrap();
     while !guard.stopping {
         let Some(job) = take_job(&mut guard) else {
@@ -1677,11 +1684,20 @@ fn decoder_loop() {
                                     }
                                     prog.ready.store(dec.written_frames(), Ordering::Release);
                                     prog.done.store(true, Ordering::Release);
+                                    let written = dec.written_frames();
                                     if ok
                                         && !more
                                         && !prog.cancelled.load(Ordering::Relaxed)
-                                        && dec.written_frames() == total
+                                        && written > 0
                                     {
+                                        if written < total {
+                                            let ch = unsafe { (*s).channels as usize };
+                                            let tail_start = (written as usize) * ch;
+                                            let tail_len = ((total - written) as usize) * ch;
+                                            unsafe {
+                                                ptr::write_bytes(pcm.add(tail_start), 0, tail_len);
+                                            }
+                                        }
                                         keep(&key, s, sr);
                                     }
                                 }
@@ -1897,6 +1913,12 @@ pub unsafe extern "C" fn audio_validation_report(out: *mut c_char, capacity: usi
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn audio_error(out: *mut c_char, capacity: usize) -> bool {
+    if !HAS_FAILURE.load(Ordering::Acquire) {
+        if !out.is_null() && capacity != 0 {
+            unsafe { *out = 0 };
+        }
+        return false;
+    }
     let state = MIXER.lock().unwrap();
     let failed = !state.failure.is_empty();
     unsafe {
@@ -1942,6 +1964,7 @@ pub unsafe extern "C" fn audio_init(sounds: *const pack_t, streams: *const pack_
             state.validation_peak = 0.0;
         }
         state.failure.clear();
+        HAS_FAILURE.store(false, Ordering::Release);
         SUSPENDED.store(false, Ordering::SeqCst);
         state.suspended_at = 0.0;
         state.suspended_total = 0.0;
@@ -2413,6 +2436,43 @@ pub unsafe extern "C" fn audio_stop_video(sprite: c_uint) {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn audio_flash_update(id: u32, request: *const dg_flash_audio_t) {
+    let mut stopped = ptr::null_mut();
+    let mut stopped_prog = None;
+    let mut replaced = ptr::null_mut();
+    let mut replaced_prog = None;
+
+    // Fast path: if `request` is non-null and `id` is already an active Flash voice,
+    // update it in place without allocating an asset String or locking CACHE.
+    let mut need_fresh = false;
+    {
+        let mut state = MIXER.lock().unwrap();
+        let slot = state.flash_ids.iter().position(|&x| x == id);
+        if request.is_null() {
+            if let Some(s) = slot {
+                let st = stop_voice(&mut state, CHANNELS + VIDEO_VOICES + s);
+                stopped = st.0;
+                stopped_prog = st.1;
+                state.flash_ids[s] = 0;
+            }
+        } else if let Some(s) = slot {
+            let index = CHANNELS + VIDEO_VOICES + s;
+            unsafe {
+                state.gains[index] = (*request).gain;
+                pause_voice(&mut state, index, (*request).paused);
+            }
+        } else {
+            need_fresh = true;
+        }
+    }
+
+    if !need_fresh {
+        drop(stopped_prog);
+        unsafe {
+            sound_release(stopped);
+        }
+        return;
+    }
+
     let asset_info: Option<(String, *const c_char)> = unsafe {
         if !request.is_null() && !(*request).sound.is_null() && !(*(*request).sound).asset.is_null()
         {
@@ -2427,29 +2487,17 @@ pub unsafe extern "C" fn audio_flash_update(id: u32, request: *const dg_flash_au
         .map(|(s, _)| cached_with_rate(&cache_key_for(s, false)))
         .unwrap_or((ptr::null_mut(), 0));
 
-    let mut stopped = ptr::null_mut();
-    let mut stopped_prog = None;
-    let mut replaced = ptr::null_mut();
-    let mut replaced_prog = None;
     {
         let mut state = MIXER.lock().unwrap();
         let mut slot = state.flash_ids.iter().position(|&x| x == id);
-        if request.is_null() {
-            if let Some(s) = slot {
-                let st = stop_voice(&mut state, CHANNELS + VIDEO_VOICES + s);
-                stopped = st.0;
-                stopped_prog = st.1;
-                state.flash_ids[s] = 0;
-            }
-        } else {
-            let fresh = slot.is_none();
+        let fresh = slot.is_none();
+        if fresh {
+            slot = state.flash_ids.iter().position(|&x| x == 0);
+        }
+        if let Some(s) = slot {
+            let index = CHANNELS + VIDEO_VOICES + s;
+            let mut ok = true;
             if fresh {
-                slot = state.flash_ids.iter().position(|&x| x == 0);
-            }
-            if let Some(s) = slot {
-                let index = CHANNELS + VIDEO_VOICES + s;
-                let mut ok = true;
-                if fresh {
                     let sound_pack = state.sound_pack;
                     let (asset_name, asset_ptr) = match &asset_info {
                         Some((n, p)) => (n.as_str(), *p),
@@ -2522,7 +2570,6 @@ pub unsafe extern "C" fn audio_flash_update(id: u32, request: *const dg_flash_au
             } else {
                 state.fail("concurrent Flash event sound capacity exceeded", "");
             }
-        }
     }
     drop(stopped_prog);
     drop(replaced_prog);
@@ -2702,6 +2749,7 @@ mod tests {
             state.suspended_total = 0.0;
             state.stopping = false;
             state.failure.clear();
+        HAS_FAILURE.store(false, Ordering::Release);
             #[cfg(feature = "android-validation")]
             {
                 state.validation_samples = 0;
@@ -3068,6 +3116,7 @@ mod tests {
         let expected = ["", "create", "open", "sample rate", "start"];
         for mode in 0..=4u32 {
             MIXER.lock().unwrap().failure.clear();
+            HAS_FAILURE.store(false, Ordering::Release);
             STREAM.store(ptr::null_mut(), Ordering::SeqCst);
             *AAUDIO_MOCK.lock().unwrap() = AAudioMockState {
                 mode,

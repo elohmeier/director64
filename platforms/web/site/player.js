@@ -93,9 +93,12 @@ export async function textRasterizer(fonts) {
     const family = style && families.get(style.font);
     if (style && !family) throw new Error(`missing authored font ${style.font} at size ${style.size}`);
     const surface = scratch.canvas;
-    surface.width = width;
-    surface.height = height;
-    scratch.clearRect(0, 0, width, height);
+    if (surface.width !== width || surface.height !== height) {
+      surface.width = width;
+      surface.height = height;
+    } else {
+      scratch.clearRect(0, 0, width, height);
+    }
     scratch.fillStyle = "#fff";
     scratch.textBaseline = "alphabetic";
     if (!style) {
@@ -167,7 +170,7 @@ export async function textRasterizer(fonts) {
     if (!family) throw new Error(`missing authored font ${style.font} at size ${style.size}`);
     scratch.font = `${style.face & 2 ? "italic " : ""}${style.face & 1 ? "bold " : ""}${style.size || 12}px "${family}"`;
   };
-  const formatted = (text, width, formats) => {
+  const formatted = (text, width, formats, includeBoxes = true) => {
     const measured = formats.map(style => {
       if (style.ascent > 0 && style.lineHeight > 0) return style;
       richFont(style); const metrics = scratch.measureText("Hg"), size = style.size || 12;
@@ -176,13 +179,17 @@ export async function textRasterizer(fonts) {
       return {...style, ascent: style.ascent > 0 ? style.ascent : ascent,
         lineHeight: style.lineHeight > 0 ? style.lineHeight : Math.max(1, ascent + descent)};
     });
-    return formatText(text, width, measured, (value, style) => {richFont(style); return scratch.measureText(value).width;});
+    return formatText(text, width, measured, (value, style) => {richFont(style); return scratch.measureText(value).width;}, includeBoxes);
   };
-  rasterize.richLayout = (text, width, height, formats) => formatted(text, width, formats).boxes;
+  rasterize.richLayout = (text, width, height, formats) => formatted(text, width, formats, true).boxes;
   rasterize.richText = (text, width, height, formats) => {
-    const layout = formatted(text, width, formats);
-    scratch.canvas.width = width; scratch.canvas.height = height;
-    scratch.clearRect(0, 0, width, height); scratch.textBaseline = "alphabetic"; scratch.textAlign = "left";
+    const layout = formatted(text, width, formats, false);
+    if (scratch.canvas.width !== width || scratch.canvas.height !== height) {
+      scratch.canvas.width = width; scratch.canvas.height = height;
+    } else {
+      scratch.clearRect(0, 0, width, height);
+    }
+    scratch.textBaseline = "alphabetic"; scratch.textAlign = "left";
     for (const row of layout.rows) for (const part of row.parts) {
       if (part.y >= height) continue;
       richFont(part.style); scratch.fillStyle = `#${part.style.color.toString(16).padStart(6, "0")}`;
@@ -597,9 +604,19 @@ export async function play({profile, runtime, game, pads, settings, capturesPads
   let renders = 0, steps = 0, windowStart = performance.now();
   const userFiles = new UserFiles({module,hold,swallow:()=>pads.swallow(),root:$("stage")});
   window.addEventListener("pagehide",()=>userFiles.dispose(),{once:true});
+  const dirtyBuf = module._d64_dirty_rect ? module._malloc(16) : 0;
+  const dirtyRect = [0, 0, 0, 0];
   function present(pointer) {
     if (!pointer) return;
-    presenter.present(module.HEAPU8.subarray(pointer, pointer + WIDTH * HEIGHT * 4));
+    let dirty = null;
+    if (dirtyBuf && module._d64_dirty_rect(dirtyBuf)) {
+      const i32 = module.HEAP32;
+      const base = dirtyBuf >> 2;
+      const l = i32[base], t = i32[base + 1], r = i32[base + 2], b = i32[base + 3];
+      dirtyRect[0] = l; dirtyRect[1] = t; dirtyRect[2] = r - l; dirtyRect[3] = b - t;
+      dirty = dirtyRect;
+    }
+    presenter.present(module.HEAPU8.subarray(pointer, pointer + WIDTH * HEIGHT * 4), dirty);
     renders++;
   }
   function stop(status, error = module.UTF8ToString(module._d64_error())) {

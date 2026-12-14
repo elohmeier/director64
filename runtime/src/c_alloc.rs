@@ -47,7 +47,21 @@ pub unsafe fn c_calloc(count: usize, size: usize) -> *mut u8 {
 
 #[cfg(target_arch = "wasm32")]
 pub unsafe fn c_malloc(size: usize) -> *mut u8 {
-    unsafe { c_calloc(size.max(1), 1) }
+    let total = size.max(1);
+    let Some(alloc_size) = total.checked_add(8) else {
+        return core::ptr::null_mut();
+    };
+    let Ok(layout) = std::alloc::Layout::from_size_align(alloc_size, 8) else {
+        return core::ptr::null_mut();
+    };
+    let raw = unsafe { std::alloc::alloc(layout) };
+    if raw.is_null() {
+        return core::ptr::null_mut();
+    }
+    unsafe {
+        *(raw as *mut usize) = alloc_size;
+        raw.add(8)
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -61,17 +75,23 @@ pub unsafe fn c_realloc(ptr: *mut u8, size: usize) -> *mut u8 {
     }
     let old_raw = unsafe { ptr.sub(8) };
     let old_alloc = unsafe { *(old_raw as *const usize) };
-    let old_len = old_alloc.saturating_sub(8);
-    let new_ptr = unsafe { c_calloc(size, 1) };
-    if new_ptr.is_null() {
+    let Some(new_alloc) = size.checked_add(8) else {
+        return core::ptr::null_mut();
+    };
+    let Ok(old_layout) = std::alloc::Layout::from_size_align(old_alloc, 8) else {
+        return core::ptr::null_mut();
+    };
+    if std::alloc::Layout::from_size_align(new_alloc, 8).is_err() {
         return core::ptr::null_mut();
     }
-    let copy_len = old_len.min(size);
-    unsafe {
-        core::ptr::copy_nonoverlapping(ptr, new_ptr, copy_len);
-        c_free(ptr);
+    let raw = unsafe { std::alloc::realloc(old_raw, old_layout, new_alloc) };
+    if raw.is_null() {
+        return core::ptr::null_mut();
     }
-    new_ptr
+    unsafe {
+        *(raw as *mut usize) = new_alloc;
+        raw.add(8)
+    }
 }
 
 #[cfg(target_arch = "wasm32")]

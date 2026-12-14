@@ -386,6 +386,7 @@ unsafe extern "C" {
     fn d64_boot_rpc(random_seed: c_uint) -> *const c_char;
     fn d64_step(x: c_int, y: c_int, buttons: c_int) -> c_int;
     fn d64_render(x: c_int, y: c_int, pointer_shown: c_int) -> *mut u32;
+    fn d64_dirty_rect(rect: *mut c_int) -> bool;
     fn d64_pixels() -> *mut u32;
     fn d64_stage_width() -> c_uint;
     fn d64_stage_height() -> c_uint;
@@ -432,7 +433,7 @@ struct ExportRef(*const c_void);
 unsafe impl Sync for ExportRef {}
 
 #[used]
-static RETAINED_EXPORTS: [ExportRef; 57] = [
+static RETAINED_EXPORTS: [ExportRef; 58] = [
     ExportRef(d64_flash as *const c_void),
     ExportRef(d64_flash_bytes as *const c_void),
     ExportRef(d64_flash_import as *const c_void),
@@ -440,6 +441,7 @@ static RETAINED_EXPORTS: [ExportRef; 57] = [
     ExportRef(d64_boot_rpc as *const c_void),
     ExportRef(d64_step as *const c_void),
     ExportRef(d64_render as *const c_void),
+    ExportRef(d64_dirty_rect as *const c_void),
     ExportRef(d64_pixels as *const c_void),
     ExportRef(d64_stage_width as *const c_void),
     ExportRef(d64_stage_height as *const c_void),

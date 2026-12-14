@@ -2905,7 +2905,12 @@ unsafe fn game_loop(env: *mut JNIEnv) {
     #[cfg(feature = "android-gl")]
     unsafe {
         let worker = &mut *WORKER.get();
-        worker.gl_ctx = services::d64_gl_create(WEB_IMAGE_BUDGET as usize);
+        let budget = director64_runtime::profile::active_profile().image_budget;
+        worker.gl_ctx = services::d64_gl_create(if budget != 0 {
+            budget
+        } else {
+            WEB_IMAGE_BUDGET as usize
+        });
         if !worker.gl_ctx.is_null() {
             services::d64_set_gpu(services::d64_gl_gpu(worker.gl_ctx));
         }

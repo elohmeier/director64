@@ -944,42 +944,50 @@ unsafe fn text_decode(s: *const u8, n: usize) -> (u32, usize) {
     (cp, need)
 }
 
-unsafe fn text_next(r: *mut lv_runtime_t, value: lv_t, at: usize) -> (u32, usize) {
-    let s = lv_cstr(r, value) as *const u8;
-    if text_is_raw(r, value) {
-        return (text_byte_scalar(u32::from(*s.add(at))), 1);
+#[derive(Copy, Clone)]
+struct TextSlice {
+    ptr: *const u8,
+    len: usize,
+    raw: bool,
+}
+
+impl TextSlice {
+    #[inline(always)]
+    unsafe fn from_value(r: *mut lv_runtime_t, value: lv_t) -> Self {
+        Self {
+            ptr: lv_cstr(r, value) as *const u8,
+            len: string_length(r, value) as usize,
+            raw: text_is_raw(r, value),
+        }
     }
-    let len = string_length(r, value) as usize;
-    text_decode(s.add(at), len - at)
+
+    #[inline(always)]
+    unsafe fn next(&self, at: usize) -> (u32, usize) {
+        if self.raw {
+            (text_byte_scalar(u32::from(*self.ptr.add(at))), 1)
+        } else {
+            text_decode(self.ptr.add(at), self.len - at)
+        }
+    }
+}
+
+unsafe fn text_next(r: *mut lv_runtime_t, value: lv_t, at: usize) -> (u32, usize) {
+    TextSlice::from_value(r, value).next(at)
 }
 
 unsafe fn text_char_count(r: *mut lv_runtime_t, value: lv_t) -> u32 {
-    let n = string_length(r, value) as usize;
-    if text_is_raw(r, value) {
-        return n as u32;
+    let ts = TextSlice::from_value(r, value);
+    if ts.raw {
+        return ts.len as u32;
     }
     let mut count = 0u32;
     let mut i = 0usize;
-    while i < n {
-        let (_, step) = text_next(r, value, i);
+    while i < ts.len {
+        let (_, step) = ts.next(i);
         i += step;
         count += 1;
     }
     count
-}
-
-unsafe fn text_char_byte(r: *mut lv_runtime_t, value: lv_t, mut count: u32) -> usize {
-    let n = string_length(r, value) as usize;
-    if text_is_raw(r, value) {
-        return (count as usize).min(n);
-    }
-    let mut i = 0usize;
-    while i < n && count != 0 {
-        count -= 1;
-        let (_, step) = text_next(r, value, i);
-        i += step;
-    }
-    i
 }
 
 #[inline]
@@ -1054,11 +1062,11 @@ unsafe fn text_legacy_bytes(r: *mut lv_runtime_t, value: lv_t) -> lv_t {
         .heap
         .as_mut_ptr()
         .add((*r).objects[lv_id(result) as usize].offset as usize);
-    let n = string_length(r, value) as usize;
+    let ts = TextSlice::from_value(r, value);
     let mut at = 0usize;
     let mut i = 0usize;
-    while at < n {
-        let (cp, step) = text_next(r, value, at);
+    while at < ts.len {
+        let (cp, step) = ts.next(at);
         let Some(b) = text_scalar_byte(cp) else {
             lv_script_fail(
                 r,
@@ -1093,13 +1101,13 @@ const fn text_fold(c: u32) -> u32 {
 }
 
 unsafe fn text_compare(r: *mut lv_runtime_t, a: lv_t, b: lv_t) -> i32 {
-    let na = string_length(r, a) as usize;
-    let nb = string_length(r, b) as usize;
+    let ta = TextSlice::from_value(r, a);
+    let tb = TextSlice::from_value(r, b);
     let mut x = 0usize;
     let mut y = 0usize;
-    while x < na && y < nb {
-        let (ca, sx) = text_next(r, a, x);
-        let (cb, sy) = text_next(r, b, y);
+    while x < ta.len && y < tb.len {
+        let (ca, sx) = ta.next(x);
+        let (cb, sy) = tb.next(y);
         let fa = text_fold(ca);
         let fb = text_fold(cb);
         if fa != fb {
@@ -1108,36 +1116,36 @@ unsafe fn text_compare(r: *mut lv_runtime_t, a: lv_t, b: lv_t) -> i32 {
         x += sx;
         y += sy;
     }
-    i32::from(x < na) - i32::from(y < nb)
+    i32::from(x < ta.len) - i32::from(y < tb.len)
 }
 
 unsafe fn text_find(r: *mut lv_runtime_t, haystack: lv_t, needle: lv_t, first_only: bool) -> u32 {
-    let n = string_length(r, haystack) as usize;
-    let m = string_length(r, needle) as usize;
-    if m == 0 {
+    let th = TextSlice::from_value(r, haystack);
+    let tn = TextSlice::from_value(r, needle);
+    if tn.len == 0 {
         return 0;
     }
     let mut index = 1u32;
     let mut start = 0usize;
-    while start < n {
+    while start < th.len {
         let mut a = start;
         let mut b = 0usize;
-        while a < n && b < m {
-            let (ca, sa) = text_next(r, haystack, a);
-            let (cb, sb) = text_next(r, needle, b);
+        while a < th.len && b < tn.len {
+            let (ca, sa) = th.next(a);
+            let (cb, sb) = tn.next(b);
             if text_fold(ca) != text_fold(cb) {
                 break;
             }
             a += sa;
             b += sb;
         }
-        if b == m {
+        if b == tn.len {
             return index;
         }
         if first_only {
             break;
         }
-        let (_, step) = text_next(r, haystack, start);
+        let (_, step) = th.next(start);
         start += step;
         index += 1;
     }
@@ -1522,6 +1530,108 @@ unsafe fn referenced(
     false
 }
 
+unsafe fn collect_referenced_ids(
+    r: *mut lv_runtime_t,
+    value: lv_t,
+    ty: lv_type_t,
+    out: &mut std::collections::HashSet<i32>,
+    seen: &mut [u8],
+    depth: u32,
+) -> bool {
+    if lv_type(value) == ty {
+        out.insert(lv_id(value));
+        return false;
+    }
+    if !is_object(value) {
+        return false;
+    }
+    let o = object(r, value);
+    if o.is_null() {
+        return true;
+    }
+    let vid = lv_id(value) as u32;
+    let byte = (vid >> 3) as usize;
+    let bit = 1u8 << (vid & 7);
+    if (seen[byte] & bit) != 0 {
+        return false;
+    }
+    seen[byte] |= bit;
+    if depth > 256 {
+        lv_fail(r, c"resource reference nesting limit".as_ptr());
+        return true;
+    }
+    if u32::from((*o).type_) < LV_LIST {
+        return false;
+    }
+    let count = (*o).count;
+    let offset = (*o).offset as usize;
+    for i in 0..count {
+        let item = *((*r).heap.as_ptr().add(offset) as *const lv_t).add(i as usize);
+        if collect_referenced_ids(r, item, ty, out, seen, depth + 1) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Single-pass traversal collecting every live handle id of `ty` reachable from
+/// roots, globals, scripts, and active frames. Returns `false` if traversal hit
+/// a malformed/over-deep object (caller should conservatively retain all entries).
+pub(crate) unsafe fn lv_collect_referenced_ids(
+    r: *mut lv_runtime_t,
+    ty: lv_type_t,
+    out: &mut std::collections::HashSet<i32>,
+) -> bool {
+    let mut seen = [0u8; (LV_OBJECTS as usize + 7) / 8];
+    let mut span = (*r).external_roots;
+    while !span.is_null() {
+        for i in 0..(*span).count {
+            if collect_referenced_ids(r, *(*span).values.add(i as usize), ty, out, &mut seen, 0) {
+                return false;
+            }
+        }
+        span = (*span).next;
+    }
+    for i in 0..(*r).global_count as usize {
+        if collect_referenced_ids(r, (*r).globals[i], ty, out, &mut seen, 0) {
+            return false;
+        }
+    }
+    for i in 0..LV_ROOTS as usize {
+        if collect_referenced_ids(r, (*r).roots[i], ty, out, &mut seen, 0) {
+            return false;
+        }
+    }
+    for i in 0..(*r).script_count as usize {
+        if collect_referenced_ids(r, (*r).script_objects[i], ty, out, &mut seen, 0) {
+            return false;
+        }
+    }
+    if collect_referenced_ids(r, (*r).result, ty, out, &mut seen, 0)
+        || collect_referenced_ids(r, (*r).the_result, ty, out, &mut seen, 0)
+    {
+        return false;
+    }
+    for i in 0..(*r).depth as usize {
+        let f = &(*r).frames[i];
+        if collect_referenced_ids(r, f.self_, ty, out, &mut seen, 0) {
+            return false;
+        }
+        let local_slots = f.temps.offset_from(f.locals) as usize;
+        for j in 0..local_slots {
+            if collect_referenced_ids(r, *f.locals.add(j), ty, out, &mut seen, 0) {
+                return false;
+            }
+        }
+        for j in 0..f.temp_count as usize {
+            if collect_referenced_ids(r, *f.temps.add(j), ty, out, &mut seen, 0) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lv_has_reference(r: *mut lv_runtime_t, ty: lv_type_t, id: i32) -> bool {
     let mut seen = [0u8; (LV_OBJECTS as usize + 7) / 8];
@@ -1746,6 +1856,9 @@ unsafe fn same_depth(r: *mut lv_runtime_t, a: lv_t, b: lv_t, depth: u32) -> bool
         return false;
     }
     if ta == LV_STRING || ta == LV_SYMBOL {
+        if lv_id(a) == lv_id(b) {
+            return true;
+        }
         return text_compare(r, a, b) == 0;
     }
     if (LV_LIST..=LV_PROPLIST).contains(&ta) && lv_id(a) != lv_id(b) {
@@ -2909,7 +3022,7 @@ pub unsafe extern "C" fn lv_get(
             let start = if ln == LN_WIDTH { 1 } else { 2 };
             let hi = lv_at(r, owner, start + 2);
             let lo = lv_at(r, owner, start);
-            return lv_binary(r, c"-".as_ptr(), hi, lo);
+            return binary_guarded(r, LB_BIN_SUB, hi, lo);
         }
     }
     if (ty == LV_STRING || ty == LV_SYMBOL || ty == LV_BYTES)
@@ -3131,14 +3244,43 @@ unsafe fn chunk_bounds(
     *start = len;
     *end = len;
     if cstr_eq_exact(kind, b"char") {
-        if (a as u32) > text_char_count(r, source) {
+        let ts = TextSlice::from_value(r, source);
+        let a_idx = a as u32;
+        let b_idx = b as u32;
+        if ts.raw {
+            if a_idx > ts.len as u32 {
+                return false;
+            }
+            *start = (a_idx - 1) as usize;
+            *end = (b_idx as usize).min(ts.len);
+            if *end < *start {
+                *end = *start;
+            }
+            return true;
+        }
+        let mut i = 0usize;
+        let mut ch = 0u32;
+        let mut start_byte = ts.len;
+        let mut found_start = false;
+        while i < ts.len {
+            if ch + 1 == a_idx {
+                start_byte = i;
+                found_start = true;
+            }
+            let (_, step) = ts.next(i);
+            i += step;
+            ch += 1;
+            if ch == b_idx && found_start {
+                *start = start_byte;
+                *end = i;
+                return true;
+            }
+        }
+        if !found_start {
             return false;
         }
-        *start = text_char_byte(r, source, (a - 1) as u32);
-        *end = text_char_byte(r, source, b as u32);
-        if *end < *start {
-            *end = *start;
-        }
+        *start = start_byte;
+        *end = ts.len;
         return true;
     }
     let words = cstr_eq_exact(kind, b"word");
@@ -4123,15 +4265,19 @@ unsafe fn builtin(
         let a1 = *args.add(1);
         let o = object(r, a0);
         if !o.is_null() && u32::from((*o).type_) == LV_LIST && (*o).sorted != 0 && ln == LN_ADD {
-            let mut at = (*o).count;
-            while at != 0 {
-                let cmp = lv_binary(r, c"<".as_ptr(), a1, lv_at(r, a0, at));
-                if !lv_truth(r, cmp) {
-                    break;
-                }
-                at -= 1;
-            }
             let count = (*o).count;
+            let mut low = 0u32;
+            let mut high = count;
+            while low < high {
+                let mid = low + (high - low) / 2;
+                let cmp = binary_guarded(r, LB_BIN_LT, a1, lv_at(r, a0, mid + 1));
+                if lv_truth(r, cmp) {
+                    high = mid;
+                } else {
+                    low = mid + 1;
+                }
+            }
+            let at = low;
             if resize(r, o, count + 1) {
                 let items = (*r).heap.as_mut_ptr().add((*o).offset as usize) as *mut lv_t;
                 ptr::copy(
@@ -4161,27 +4307,93 @@ unsafe fn builtin(
         } else {
             1u32
         };
-        let mut i = stride;
-        while i < (*o).count {
-            let mut j = i;
-            while j != 0 {
-                let left = lv_at(r, a0, j + 1);
-                let right = lv_at(r, a0, j - stride + 1);
-                let cmp = lv_binary(r, c"<".as_ptr(), left, right);
-                if !lv_truth(r, cmp) {
-                    break;
+        let entry_count = ((*o).count / stride) as usize;
+        if entry_count <= 16 {
+            let mut i = stride;
+            while i < (*o).count {
+                let mut j = i;
+                while j != 0 {
+                    let left = lv_at(r, a0, j + 1);
+                    let right = lv_at(r, a0, j - stride + 1);
+                    let cmp = binary_guarded(r, LB_BIN_LT, left, right);
+                    if !lv_truth(r, cmp) {
+                        break;
+                    }
+                    let items = (*r).heap.as_mut_ptr().add((*o).offset as usize) as *mut lv_t;
+                    for k in 0..stride {
+                        let a_idx = (j + k) as usize;
+                        let b_idx = (j - stride + k) as usize;
+                        let swap = *items.add(a_idx);
+                        *items.add(a_idx) = *items.add(b_idx);
+                        *items.add(b_idx) = swap;
+                    }
+                    j -= stride;
                 }
-                let items = (*r).heap.as_mut_ptr().add((*o).offset as usize) as *mut lv_t;
-                for k in 0..stride {
-                    let a_idx = (j + k) as usize;
-                    let b_idx = (j - stride + k) as usize;
-                    let swap = *items.add(a_idx);
-                    *items.add(a_idx) = *items.add(b_idx);
-                    *items.add(b_idx) = swap;
-                }
-                j -= stride;
+                i += stride;
             }
-            i += stride;
+        } else {
+            // Bottom-up stable merge sort (preserves exact insertion-sort tie order).
+            let stride_us = stride as usize;
+            let total_slots = entry_count * stride_us;
+            let mut buf = vec![0 as lv_t; total_slots];
+            let mut width = 1usize;
+            while width < entry_count && !(*r).failed {
+                let mut left_start = 0usize;
+                while left_start < entry_count && !(*r).failed {
+                    let mid = (left_start + width).min(entry_count);
+                    let right_end = (left_start + width * 2).min(entry_count);
+                    if mid < right_end {
+                        let mut li = left_start;
+                        let mut ri = mid;
+                        let mut out_i = left_start;
+                        while li < mid && ri < right_end {
+                            let lv = lv_at(r, a0, (li * stride_us + 1) as u32);
+                            let rv = lv_at(r, a0, (ri * stride_us + 1) as u32);
+                            let cmp = binary_guarded(r, LB_BIN_LT, rv, lv);
+                            let take_right = lv_truth(r, cmp);
+                            let items =
+                                (*r).heap.as_ptr().add((*o).offset as usize) as *const lv_t;
+                            let src_entry = if take_right {
+                                let e = ri;
+                                ri += 1;
+                                e
+                            } else {
+                                let e = li;
+                                li += 1;
+                                e
+                            };
+                            for k in 0..stride_us {
+                                buf[out_i * stride_us + k] = *items.add(src_entry * stride_us + k);
+                            }
+                            out_i += 1;
+                        }
+                        let items = (*r).heap.as_ptr().add((*o).offset as usize) as *const lv_t;
+                        while li < mid {
+                            for k in 0..stride_us {
+                                buf[out_i * stride_us + k] = *items.add(li * stride_us + k);
+                            }
+                            li += 1;
+                            out_i += 1;
+                        }
+                        while ri < right_end {
+                            for k in 0..stride_us {
+                                buf[out_i * stride_us + k] = *items.add(ri * stride_us + k);
+                            }
+                            ri += 1;
+                            out_i += 1;
+                        }
+                        let dst =
+                            (*r).heap.as_mut_ptr().add((*o).offset as usize) as *mut lv_t;
+                        ptr::copy_nonoverlapping(
+                            buf.as_ptr().add(left_start * stride_us),
+                            dst.add(left_start * stride_us),
+                            (right_end - left_start) * stride_us,
+                        );
+                    }
+                    left_start += width * 2;
+                }
+                width *= 2;
+            }
         }
         (*o).sorted = 1;
         return true;
@@ -4249,16 +4461,33 @@ unsafe fn builtin(
             1u32
         };
         let count = (*o).count / stride;
-        let mut i = 1u32;
-        while i <= count {
-            let item = lv_at(r, a0, i * stride - (stride - 1));
-            let cmp = lv_binary(r, c"<".as_ptr(), item, a1);
-            if !lv_truth(r, cmp) {
-                break;
+        let pos = if (*o).sorted != 0 {
+            let mut low = 0u32;
+            let mut high = count;
+            while low < high {
+                let mid = low + (high - low) / 2;
+                let item = lv_at(r, a0, (mid + 1) * stride - (stride - 1));
+                let cmp = binary_guarded(r, LB_BIN_LT, item, a1);
+                if lv_truth(r, cmp) {
+                    low = mid + 1;
+                } else {
+                    high = mid;
+                }
             }
-            i += 1;
-        }
-        *result = lv_num(f64::from(i));
+            low + 1
+        } else {
+            let mut i = 1u32;
+            while i <= count {
+                let item = lv_at(r, a0, i * stride - (stride - 1));
+                let cmp = binary_guarded(r, LB_BIN_LT, item, a1);
+                if !lv_truth(r, cmp) {
+                    break;
+                }
+                i += 1;
+            }
+            i
+        };
+        *result = lv_num(f64::from(pos));
         return true;
     }
     if ln == LN_GETONE
@@ -4642,18 +4871,14 @@ unsafe fn builtin(
             return true;
         }
         *result = if is_list { lv_at(r, *args, 1) } else { *args };
-        let op_str = if ln == LN_MIN {
-            c"<".as_ptr()
-        } else {
-            c">".as_ptr()
-        };
+        let op_id = if ln == LN_MIN { LB_BIN_LT } else { LB_BIN_GT };
         for i in 1..count {
             let value = if is_list {
                 lv_at(r, *args, i + 1)
             } else {
                 *args.add(i as usize)
             };
-            let cmp = lv_binary(r, op_str, value, *result);
+            let cmp = binary_guarded(r, op_id, value, *result);
             if lv_truth(r, cmp) {
                 *result = value;
             }
@@ -5822,18 +6047,6 @@ unsafe fn abort_run(r: *mut lv_runtime_t) -> bool {
     true
 }
 
-#[inline]
-unsafe fn step_frame(r: *mut lv_runtime_t, f: *mut lv_frame_t) -> lv_flow_t {
-    if !(*(*f).handler).code.is_null() {
-        lv_vm_step(r, f)
-    } else if let Some(step_fn) = (*(*f).handler).step {
-        step_fn(r, f)
-    } else {
-        lv_fail(r, c"missing handler step".as_ptr());
-        LV_RETURN
-    }
-}
-
 unsafe fn invoke_builtin(
     r: *mut lv_runtime_t,
     f: *mut lv_frame_t,
@@ -5854,17 +6067,63 @@ unsafe fn invoke_builtin(
     invoke(r, f, name, argc, args, expression, false)
 }
 
+#[inline(always)]
+pub(crate) unsafe fn should_collect(r: *const lv_runtime_t) -> bool {
+    let allocs = (*r).allocations_since_gc;
+    if allocs >= LV_OBJECTS / 2 {
+        return true;
+    }
+    if (*r).object_count > LV_OBJECTS - 64 || (*r).heap_used > (LV_HEAP_BYTES * 7) / 8 {
+        return allocs != 0;
+    }
+    if allocs >= 64
+        && ((*r).object_count > LV_OBJECTS - 256 || (*r).heap_used > LV_HEAP_BYTES / 2)
+    {
+        return true;
+    }
+    false
+}
+
+struct RunBudget<'a> {
+    remaining: &'a mut u32,
+    count_steps: bool,
+    check_gc: bool,
+}
+
+unsafe fn step_frame_budgeted(
+    r: *mut lv_runtime_t,
+    f: *mut lv_frame_t,
+    budget: Option<RunBudget<'_>>,
+) -> lv_flow_t {
+    if !(*(*f).handler).code.is_null() {
+        lv_vm_run_frame(r, f, budget)
+    } else if let Some(step_fn) = (*(*f).handler).step {
+        step_fn(r, f)
+    } else {
+        lv_fail(r, c"missing handler step".as_ptr());
+        LV_RETURN
+    }
+}
+
 unsafe fn atomic_call(r: *mut lv_runtime_t, depth: u32, mut flow: lv_flow_t) -> lv_t {
     abort_run(r);
     if flow == LV_YIELD {
         lv_fail(r, c"yielding expression call".as_ptr());
     }
     let limit = lv_expression_steps(r);
-    let mut steps = 0u32;
-    while !(*r).failed && (*r).depth > depth && steps < limit {
-        steps += 1;
+    let mut rem = limit;
+    while !(*r).failed && (*r).depth > depth && rem != 0 {
+        rem -= 1;
         let child = (*r).frames.as_mut_ptr().add(((*r).depth - 1) as usize);
-        flow = step_frame(r, child);
+        flow = step_frame_budgeted(
+            r,
+            child,
+            Some(RunBudget {
+                remaining: &mut rem,
+                count_steps: false,
+                check_gc: false,
+            }),
+        );
         if abort_run(r) {
             break;
         }
@@ -5940,11 +6199,19 @@ pub unsafe extern "C" fn lv_call_method(
         lv_fail(r, c"yielding expression method".as_ptr());
     }
     let limit = lv_expression_steps(r);
-    let mut steps = 0u32;
-    while !(*r).failed && (*r).depth > depth && steps < limit {
-        steps += 1;
+    let mut rem = limit;
+    while !(*r).failed && (*r).depth > depth && rem != 0 {
+        rem -= 1;
         let child = (*r).frames.as_mut_ptr().add(((*r).depth - 1) as usize);
-        flow = step_frame(r, child);
+        flow = step_frame_budgeted(
+            r,
+            child,
+            Some(RunBudget {
+                remaining: &mut rem,
+                count_steps: false,
+                check_gc: false,
+            }),
+        );
         if abort_run(r) {
             break;
         }
@@ -5977,20 +6244,26 @@ pub unsafe extern "C" fn lv_dispatch_method(
         lv_fail(r, c"yielding expression method".as_ptr());
     }
     let limit = lv_expression_steps(r);
-    let mut steps = 0u32;
-    while !(*r).failed && (*r).depth > depth && steps < limit {
-        steps += 1;
-        if (*r).atomic_depth == 0 {
-            if (*r).allocations_since_gc >= LV_OBJECTS / 2
-                || (*r).object_count > LV_OBJECTS - 256
-                || (*r).heap_used > LV_HEAP_BYTES / 2
-            {
+    let mut rem = limit;
+    while !(*r).failed && (*r).depth > depth && rem != 0 {
+        rem -= 1;
+        let can_gc = (*r).atomic_depth == 0;
+        if can_gc {
+            if should_collect(r) {
                 lv_collect(r);
             }
             (*r).step_serial = (*r).allocation_serial;
         }
         let child = (*r).frames.as_mut_ptr().add(((*r).depth - 1) as usize);
-        flow = step_frame(r, child);
+        flow = step_frame_budgeted(
+            r,
+            child,
+            Some(RunBudget {
+                remaining: &mut rem,
+                count_steps: false,
+                check_gc: can_gc,
+            }),
+        );
         if abort_run(r) {
             break;
         }
@@ -6012,22 +6285,20 @@ pub unsafe extern "C" fn lv_run(r: *mut lv_runtime_t, mut budget: c_uint) -> boo
     while !(*r).failed && (*r).depth != 0 && budget != 0 {
         budget -= 1;
         (*r).steps = (*r).steps.wrapping_add(1);
-        if (*r).allocations_since_gc >= LV_OBJECTS / 2
-            || (*r).object_count > LV_OBJECTS - 256
-            || (*r).heap_used > LV_HEAP_BYTES / 2
-        {
+        if should_collect(r) {
             lv_collect(r);
         }
         (*r).step_serial = (*r).allocation_serial;
         let frame = (*r).frames.as_mut_ptr().add(((*r).depth - 1) as usize);
-        let flow = if !(*(*frame).handler).code.is_null() {
-            lv_vm_run_frame(r, frame, Some(&mut budget))
-        } else if let Some(step_fn) = (*(*frame).handler).step {
-            step_fn(r, frame)
-        } else {
-            lv_fail(r, c"missing handler step".as_ptr());
-            LV_RETURN
-        };
+        let flow = step_frame_budgeted(
+            r,
+            frame,
+            Some(RunBudget {
+                remaining: &mut budget,
+                count_steps: true,
+                check_gc: true,
+            }),
+        );
         if abort_run(r) {
             break;
         }
@@ -6116,7 +6387,7 @@ unsafe fn op_args(r: *mut lv_runtime_t, f: *mut lv_frame_t, count: u32) -> *cons
 
 #[inline(always)]
 unsafe fn op_integer(value: i32) -> lv_t {
-    lv_num(f64::from(value))
+    lv_make(LV_NUMBER, value)
 }
 
 #[inline(always)]
@@ -6398,7 +6669,7 @@ unsafe fn op_reference(r: *mut lv_runtime_t, f: *mut lv_frame_t, index: u32) {
 #[inline(always)]
 unsafe fn op_call(r: *mut lv_runtime_t, f: *mut lv_frame_t, index: u32, argc: u32) {
     let args = op_args(r, f, argc);
-    let val = lv_call(r, f, op_bind(r, f, index), argc, args);
+    let val = lv_call_pooled(r, f, op_bind(r, f, index), argc, args);
     op_push(r, f, val);
 }
 
@@ -7065,7 +7336,7 @@ pub unsafe extern "C" fn lv_literal(r: *mut lv_runtime_t, mut text: *const c_cha
 unsafe fn lv_vm_run_frame(
     r: *mut lv_runtime_t,
     f: *mut lv_frame_t,
-    mut budget: Option<&mut u32>,
+    mut budget: Option<RunBudget<'_>>,
 ) -> lv_flow_t {
     let code = (*(*f).handler).code;
     let code_size = (*(*f).handler).code_size;
@@ -7165,19 +7436,21 @@ unsafe fn lv_vm_run_frame(
             LB_JUMP => {
                 pc = read_u16(code, &mut pc);
                 (*f).pc = pc;
-                let keep_going = match budget.as_deref_mut() {
+                let keep_going = match budget.as_mut() {
                     Some(b)
-                        if *b != 0
+                        if *b.remaining != 0
                             && !(*r).failed
                             && !(*r).aborted
-                            && (*r).allocations_since_gc < LV_OBJECTS / 2
-                            && (*r).object_count <= LV_OBJECTS - 256
-                            && (*r).heap_used <= LV_HEAP_BYTES / 2
+                            && (!b.check_gc || !should_collect(r))
                             && pc < code_size =>
                     {
-                        *b -= 1;
-                        (*r).steps = (*r).steps.wrapping_add(1);
-                        (*r).step_serial = (*r).allocation_serial;
+                        *b.remaining -= 1;
+                        if b.count_steps {
+                            (*r).steps = (*r).steps.wrapping_add(1);
+                        }
+                        if b.check_gc {
+                            (*r).step_serial = (*r).allocation_serial;
+                        }
                         true
                     }
                     _ => false,
@@ -7195,19 +7468,21 @@ unsafe fn lv_vm_run_frame(
                 let no = read_u16(code, &mut pc);
                 op_branch(r, f, yes, no);
                 pc = (*f).pc;
-                let keep_going = match budget.as_deref_mut() {
+                let keep_going = match budget.as_mut() {
                     Some(b)
-                        if *b != 0
+                        if *b.remaining != 0
                             && !(*r).failed
                             && !(*r).aborted
-                            && (*r).allocations_since_gc < LV_OBJECTS / 2
-                            && (*r).object_count <= LV_OBJECTS - 256
-                            && (*r).heap_used <= LV_HEAP_BYTES / 2
+                            && (!b.check_gc || !should_collect(r))
                             && pc < code_size =>
                     {
-                        *b -= 1;
-                        (*r).steps = (*r).steps.wrapping_add(1);
-                        (*r).step_serial = (*r).allocation_serial;
+                        *b.remaining -= 1;
+                        if b.count_steps {
+                            (*r).steps = (*r).steps.wrapping_add(1);
+                        }
+                        if b.check_gc {
+                            (*r).step_serial = (*r).allocation_serial;
+                        }
                         true
                     }
                     _ => false,

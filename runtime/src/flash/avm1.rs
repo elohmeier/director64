@@ -3,8 +3,9 @@
 //!
 //! Replaces `runtime/flash/avm1.c`.
 
+use core::cell::RefCell;
 use core::ffi::{c_char, c_uint, c_void};
-use core::mem::size_of;
+use core::mem::{MaybeUninit, size_of};
 use core::ptr;
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -23,6 +24,38 @@ const AVM_ROOTS: usize = 4096;
 const AVM_FUNCTIONS: usize = 512;
 const AVM_POOLS: usize = 64;
 const AVM_ARGUMENTS: usize = 64;
+
+#[inline]
+unsafe fn copy_c_uninit(dst: &mut [MaybeUninit<c_char>], bytes: &[u8]) -> *const c_char {
+    unsafe {
+        let p = dst.as_mut_ptr() as *mut u8;
+        ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
+        *p.add(bytes.len()) = 0;
+        p as *const c_char
+    }
+}
+
+#[inline]
+fn format_u32_c<'a>(buf: &'a mut [MaybeUninit<c_char>; 16], mut n: u32) -> *const c_char {
+    let mut tmp = [0u8; 10];
+    let mut len = 0usize;
+    loop {
+        tmp[len] = b'0' + (n % 10) as u8;
+        len += 1;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    let p = buf.as_mut_ptr() as *mut u8;
+    unsafe {
+        for i in 0..len {
+            *p.add(i) = tmp[len - 1 - i];
+        }
+        *p.add(len) = 0;
+        p as *const c_char
+    }
+}
 const AVM_FRAME_ROOT: usize = 514;
 const AVM_REGISTER_ROOT: usize = AVM_FRAME_ROOT + AVM_FRAMES * 4;
 
@@ -786,14 +819,14 @@ pub unsafe extern "C" fn dg_avm1_flags(
                 continue;
             }
             let nb = cstr_bytes(lv_cstr((*vm).r, name));
-            let mut stable = [0 as c_char; 1024];
+            let mut stable = [MaybeUninit::<c_char>::uninit(); 1024];
             if nb.len() >= stable.len() {
                 avm_fail_str(vm, "property name exceeds capacity");
                 return;
             }
-            write_c_buf(&mut stable, nb);
-            let attrs = ((avm_attributes(vm, object, stable.as_ptr()) | set) & !clear) & 7;
-            avm_own_set(vm, flags, stable.as_ptr(), lv_num(f64::from(attrs)));
+            let stable_ptr = copy_c_uninit(&mut stable, nb);
+            let attrs = ((avm_attributes(vm, object, stable_ptr) | set) & !clear) & 7;
+            avm_own_set(vm, flags, stable_ptr, lv_num(f64::from(attrs)));
         }
     }
 }
@@ -865,13 +898,12 @@ unsafe fn avm_get(
 ) -> lv_t {
     unsafe {
         let kb = cstr_bytes(key);
-        let mut stable = [0 as c_char; 1024];
+        let mut stable = [MaybeUninit::<c_char>::uninit(); 1024];
         if kb.len() >= stable.len() {
             avm_fail_str(v, "property name exceeds capacity");
             return 0;
         }
-        write_c_buf(&mut stable, kb);
-        let key_ptr = stable.as_ptr();
+        let key_ptr = copy_c_uninit(&mut stable, kb);
         let mut value: lv_t = 0;
         if let Some(host_get) = (*v).host.get {
             if host_get((*v).context, as_opaque(v), object, key_ptr, &raw mut value) {
@@ -927,13 +959,12 @@ pub unsafe extern "C" fn dg_avm1_set(
             return;
         }
         let kb = cstr_bytes(key);
-        let mut stable = [0 as c_char; 1024];
+        let mut stable = [MaybeUninit::<c_char>::uninit(); 1024];
         if kb.len() >= stable.len() {
             avm_fail_str(vm, "property name exceeds capacity");
             return;
         }
-        write_c_buf(&mut stable, kb);
-        let key_ptr = stable.as_ptr();
+        let key_ptr = copy_c_uninit(&mut stable, kb);
         let mut owner = object;
         let mut depth = 0u32;
         while lv_type(owner) == LV_PROPLIST {
@@ -1355,9 +1386,15 @@ unsafe fn avm_variable(
                 object = host_target((*v).context, as_opaque(v), avm_scope(v, AVM_TARGET), key);
             }
             if object == 0 {
-                let mut nested = [0 as c_char; 1024];
+                let mut nested = [MaybeUninit::<c_char>::uninit(); 1024];
                 let mut ignored: lv_t = 0;
-                object = avm_variable(v, key, &raw mut ignored, nested.as_mut_ptr(), nested.len());
+                object = avm_variable(
+                    v,
+                    key,
+                    &raw mut ignored,
+                    nested.as_mut_ptr() as *mut c_char,
+                    nested.len(),
+                );
             }
             let tail_len = nb.len() - (pos + 1);
             ptr::copy(key.add(pos + 1), key, tail_len + 1);
@@ -1541,20 +1578,22 @@ unsafe fn avm_enter(
                 avm_own_set(v, locals, c"super".as_ptr(), super_obj);
             }
         }
-        let arguments = dg_avm1_object(as_opaque(v), 0);
-        if (flags & 8) == 0 {
-            avm_own_set(v, locals, c"arguments".as_ptr(), arguments);
+        let mut arguments: lv_t = 0;
+        if (flags & 8) == 0 || (flags & 4) != 0 {
+            arguments = dg_avm1_object(as_opaque(v), 0);
+            if (flags & 8) == 0 {
+                avm_own_set(v, locals, c"arguments".as_ptr(), arguments);
+            }
+            let mut key = [MaybeUninit::<c_char>::uninit(); 16];
+            for i in 0..argc {
+                let key_ptr = format_u32_c(&mut key, i);
+                avm_own_set(v, arguments, key_ptr, *args.add(i as usize));
+            }
+            avm_own_set(v, arguments, c"length".as_ptr(), lv_num(f64::from(argc)));
+            avm_own_set(v, arguments, c"callee".as_ptr(), fn_val);
+            dg_avm1_flags(as_opaque(v), arguments, c"length".as_ptr(), 1, 0);
+            dg_avm1_flags(as_opaque(v), arguments, c"callee".as_ptr(), 1, 0);
         }
-        for i in 0..argc {
-            let mut key = [0 as c_char; 16];
-            let s = i.to_string();
-            write_c_buf(&mut key, s.as_bytes());
-            avm_own_set(v, arguments, key.as_ptr(), *args.add(i as usize));
-        }
-        avm_own_set(v, arguments, c"length".as_ptr(), lv_num(f64::from(argc)));
-        avm_own_set(v, arguments, c"callee".as_ptr(), fn_val);
-        dg_avm1_flags(as_opaque(v), arguments, c"length".as_ptr(), 1, 0);
-        dg_avm1_flags(as_opaque(v), arguments, c"callee".as_ptr(), 1, 0);
 
         let mut at = 0u32;
         for i in 0..function.argument_count {
@@ -1691,8 +1730,8 @@ unsafe fn avm_call(
             avm_fail_str(v, "argument capacity exceeded");
             return false;
         }
-        let mut held = [0 as lv_t; AVM_ARGUMENTS + 2];
-        let held_ptr = held.as_mut_ptr();
+        let mut held = [MaybeUninit::<lv_t>::uninit(); AVM_ARGUMENTS + 2];
+        let held_ptr = held.as_mut_ptr() as *mut lv_t;
         *held_ptr = fn_val;
         *held_ptr.add(1) = receiver;
         for i in 0..argc as usize {
@@ -1826,7 +1865,7 @@ pub unsafe extern "C" fn dg_avm1_invoke(
     }
 }
 
-unsafe fn avm_name(v: *mut Avm1, value: lv_t, out: &mut [c_char]) -> bool {
+unsafe fn avm_name(v: *mut Avm1, value: lv_t, out: &mut [MaybeUninit<c_char>]) -> bool {
     unsafe {
         let text = dg_avm1_string(as_opaque(v), value);
         let s = cstr_bytes(lv_cstr((*v).r, text));
@@ -1834,12 +1873,12 @@ unsafe fn avm_name(v: *mut Avm1, value: lv_t, out: &mut [c_char]) -> bool {
             avm_fail_str(v, "action name exceeds capacity");
             return false;
         }
-        write_c_buf(out, s);
+        copy_c_uninit(out, s);
         !(*(*v).r).failed
     }
 }
 
-unsafe fn avm_arguments(v: *mut Avm1, args: &mut [lv_t; AVM_ARGUMENTS]) -> u32 {
+unsafe fn avm_arguments(v: *mut Avm1, args: &mut [MaybeUninit<lv_t>; AVM_ARGUMENTS]) -> u32 {
     unsafe {
         let count = dg_avm1_number(as_opaque(v), avm_pop(v));
         if !count.is_finite()
@@ -1852,7 +1891,7 @@ unsafe fn avm_arguments(v: *mut Avm1, args: &mut [lv_t; AVM_ARGUMENTS]) -> u32 {
         }
         let n = count as u32;
         for i in 0..n as usize {
-            args[i] = avm_pop(v);
+            args[i].write(avm_pop(v));
         }
         n
     }
@@ -2153,42 +2192,82 @@ unsafe fn avm_push_data(v: *mut Avm1, f: *mut AvmFrame, data: *const u8, size: u
     }
 }
 
+struct BoundaryEntry {
+    code: usize,
+    length: u32,
+    bits: Vec<u64>,
+}
+
+thread_local! {
+    static BOUNDARY_CACHE: RefCell<Vec<BoundaryEntry>> = const { RefCell::new(Vec::new()) };
+}
+
 unsafe fn avm_boundary(f: *const AvmFrame, target: u32) -> bool {
     unsafe {
-        let mut at = 0u32;
-        while at < target {
-            if at >= (*f).length {
-                return false;
-            }
-            let opcode = u32::from(*(*f).code.add(at as usize));
-            at += 1;
-            let mut length = 0u32;
-            if opcode >= 128 {
-                if (*f).length - at < 2 {
-                    return false;
-                }
-                length = u32::from(*(*f).code.add(at as usize))
-                    | (u32::from(*(*f).code.add(at as usize + 1)) << 8);
-                at += 2;
-                if length > (*f).length - at {
-                    return false;
-                }
-            }
-            let mut end = at + length;
-            if opcode == 0x9b || opcode == 0x8e {
-                if length < 2 {
-                    return false;
-                }
-                let body = u32::from(*(*f).code.add((end - 2) as usize))
-                    | (u32::from(*(*f).code.add((end - 1) as usize)) << 8);
-                if body > (*f).length - end {
-                    return false;
-                }
-                end += body;
-            }
-            at = end;
+        let code = (*f).code;
+        let length = (*f).length;
+        if target > length {
+            return false;
         }
-        at == target
+        let code_key = code as usize;
+        BOUNDARY_CACHE.with(|cell| {
+            let mut cache = cell.borrow_mut();
+            if let Some(pos) = cache
+                .iter()
+                .position(|e| e.code == code_key && e.length == length)
+            {
+                let entry = &cache[pos];
+                let idx = (target >> 6) as usize;
+                return idx < entry.bits.len() && ((entry.bits[idx] >> (target & 63)) & 1) != 0;
+            }
+            let words = ((length as usize) + 64) >> 6;
+            let mut bits = vec![0u64; words];
+            let mut at = 0u32;
+            loop {
+                bits[(at >> 6) as usize] |= 1u64 << (at & 63);
+                if at >= length {
+                    break;
+                }
+                let opcode = u32::from(*code.add(at as usize));
+                at += 1;
+                let mut op_len = 0u32;
+                if opcode >= 128 {
+                    if length - at < 2 {
+                        break;
+                    }
+                    op_len = u32::from(*code.add(at as usize))
+                        | (u32::from(*code.add(at as usize + 1)) << 8);
+                    at += 2;
+                    if op_len > length - at {
+                        break;
+                    }
+                }
+                let mut end = at + op_len;
+                if opcode == 0x9b || opcode == 0x8e {
+                    if op_len < 2 {
+                        break;
+                    }
+                    let body = u32::from(*code.add((end - 2) as usize))
+                        | (u32::from(*code.add((end - 1) as usize)) << 8);
+                    if body > length - end {
+                        break;
+                    }
+                    end += body;
+                }
+                at = end;
+            }
+            let idx = (target >> 6) as usize;
+            let ok = idx < bits.len() && ((bits[idx] >> (target & 63)) & 1) != 0;
+            if cache.len() >= 16 {
+                cache.remove(0);
+            }
+            cache.push(BoundaryEntry {
+                code: code_key,
+                length,
+                bits,
+            });
+            ok
+        })
     }
 }
 
@@ -2234,7 +2313,7 @@ unsafe fn avm_step(v: *mut Avm1) {
         let data = (*f).code.add((*f).pc as usize);
         (*f).pc += size;
 
-        let mut held = [0 as lv_t; AVM_ARGUMENTS + 4];
+        let mut held = [MaybeUninit::<lv_t>::uninit(); AVM_ARGUMENTS + 4];
         let mut span = lv_root_span_t {
             next: (*(*v).r).external_roots,
             values: held.as_mut_ptr() as *const lv_t,
@@ -2247,7 +2326,8 @@ unsafe fn avm_step(v: *mut Avm1) {
         (*(*v).r).step_serial = (*(*v).r).step_serial.wrapping_add(1);
         (*(*v).r).steps = (*(*v).r).steps.wrapping_add(1);
 
-        let mut name = [0 as c_char; 1024];
+        let mut name = [MaybeUninit::<c_char>::uninit(); 1024];
+        let name_ptr = name.as_ptr() as *const c_char;
         let mut at = 0u32;
 
         match opcode {
@@ -2305,12 +2385,12 @@ unsafe fn avm_step(v: *mut Avm1) {
                 let a = avm_pop(v);
                 if avm_name(v, a, &mut name) {
                     let mut owner: lv_t = 0;
-                    let mut key = [0 as c_char; 1024];
+                    let mut key = [MaybeUninit::<c_char>::uninit(); 1024];
                     let val = avm_variable(
                         v,
-                        name.as_ptr(),
+                        name_ptr,
                         &raw mut owner,
-                        key.as_mut_ptr(),
+                        key.as_mut_ptr() as *mut c_char,
                         key.len(),
                     );
                     avm_push(v, val);
@@ -2322,18 +2402,15 @@ unsafe fn avm_step(v: *mut Avm1) {
                 if avm_name(v, a, &mut name) {
                     if opcode == 0x3c {
                         let scopes = avm_scope(v, AVM_SCOPE);
-                        avm_own_set(v, lv_at((*v).r, scopes, 1), name.as_ptr(), b);
+                        avm_own_set(v, lv_at((*v).r, scopes, 1), name_ptr, b);
                     } else {
                         let mut owner: lv_t = 0;
-                        let mut key = [0 as c_char; 1024];
-                        let _ = avm_variable(
-                            v,
-                            name.as_ptr(),
-                            &raw mut owner,
-                            key.as_mut_ptr(),
-                            key.len(),
-                        );
-                        dg_avm1_set(as_opaque(v), owner, key.as_ptr(), b);
+                        let mut key = [MaybeUninit::<c_char>::uninit(); 1024];
+                        let key_ptr = key.as_mut_ptr() as *mut c_char;
+                        let _ = avm_variable(v, name_ptr, &raw mut owner, key_ptr, key.len());
+                        if !(*(*v).r).failed {
+                            dg_avm1_set(as_opaque(v), owner, key_ptr, b);
+                        }
                     }
                 }
             }
@@ -2455,7 +2532,7 @@ unsafe fn avm_step(v: *mut Avm1) {
                 let b = avm_pop(v);
                 let a = avm_pop(v);
                 if avm_name(v, b, &mut name) {
-                    let ok = dg_avm1_delete(as_opaque(v), a, name.as_ptr());
+                    let ok = dg_avm1_delete(as_opaque(v), a, name_ptr);
                     avm_push(v, dg_avm1_boolean(ok));
                 }
             }
@@ -2463,40 +2540,37 @@ unsafe fn avm_step(v: *mut Avm1) {
                 let a = avm_pop(v);
                 if avm_name(v, a, &mut name) {
                     let mut owner: lv_t = 0;
-                    let mut key = [0 as c_char; 1024];
-                    let _ = avm_variable(
-                        v,
-                        name.as_ptr(),
-                        &raw mut owner,
-                        key.as_mut_ptr(),
-                        key.len(),
-                    );
-                    let ok = dg_avm1_delete(as_opaque(v), owner, key.as_ptr());
-                    avm_push(v, dg_avm1_boolean(ok));
+                    let mut key = [MaybeUninit::<c_char>::uninit(); 1024];
+                    let key_ptr = key.as_mut_ptr() as *mut c_char;
+                    let _ = avm_variable(v, name_ptr, &raw mut owner, key_ptr, key.len());
+                    if !(*(*v).r).failed {
+                        let ok = dg_avm1_delete(as_opaque(v), owner, key_ptr);
+                        avm_push(v, dg_avm1_boolean(ok));
+                    }
                 }
             }
             0x3d | 0x40 | 0x52 | 0x53 => {
-                let mut args = [0 as lv_t; AVM_ARGUMENTS];
+                let mut args = [MaybeUninit::<lv_t>::uninit(); AVM_ARGUMENTS];
                 let mut receiver = avm_scope(v, AVM_TARGET);
                 let mut fn_val: lv_t = 0;
                 let mut owner: lv_t = 0;
                 let a = avm_pop(v);
                 if opcode == 0x52 || opcode == 0x53 {
                     receiver = avm_pop(v);
-                    if lv_type(a) == LV_VOID || (avm_name(v, a, &mut name) && name[0] == 0) {
+                    if lv_type(a) == LV_VOID || (avm_name(v, a, &mut name) && *name_ptr == 0) {
                         fn_val = receiver;
                     } else if !(*(*v).r).failed {
-                        fn_val = avm_get(v, receiver, name.as_ptr(), &raw mut owner);
+                        fn_val = avm_get(v, receiver, name_ptr, &raw mut owner);
                     }
                 } else if dg_avm1_callable(as_opaque(v), a) {
                     fn_val = a;
                 } else if avm_name(v, a, &mut name) {
-                    let mut key = [0 as c_char; 1024];
+                    let mut key = [MaybeUninit::<c_char>::uninit(); 1024];
                     fn_val = avm_variable(
                         v,
-                        name.as_ptr(),
+                        name_ptr,
                         &raw mut receiver,
-                        key.as_mut_ptr(),
+                        key.as_mut_ptr() as *mut c_char,
                         key.len(),
                     );
                 }
@@ -2508,7 +2582,7 @@ unsafe fn avm_step(v: *mut Avm1) {
                         receiver,
                         owner,
                         count,
-                        args.as_ptr(),
+                        args.as_ptr() as *const lv_t,
                         true,
                         opcode == 0x40 || opcode == 0x53,
                     );
@@ -2524,7 +2598,7 @@ unsafe fn avm_step(v: *mut Avm1) {
                 let a = avm_pop(v);
                 if avm_name(v, a, &mut name) {
                     let scopes = avm_scope(v, AVM_SCOPE);
-                    avm_own_set(v, lv_at((*v).r, scopes, 1), name.as_ptr(), 0);
+                    avm_own_set(v, lv_at((*v).r, scopes, 1), name_ptr, 0);
                 }
             }
             0x42 | 0x43 => {
@@ -2549,19 +2623,20 @@ unsafe fn avm_step(v: *mut Avm1) {
                     let constructor = dg_avm1_get(as_opaque(v), (*v).roots[AVM_GLOBAL], ctor_name);
                     let proto = dg_avm1_get(as_opaque(v), constructor, c"prototype".as_ptr());
                     let object = dg_avm1_object(as_opaque(v), proto);
+                    let mut idx_buf = [MaybeUninit::<c_char>::uninit(); 16];
                     for i in 0..(count as u32) {
                         if (*(*v).r).failed {
                             break;
                         }
                         let a = avm_pop(v);
-                        if opcode == 0x43 {
+                        let prop_ptr = if opcode == 0x43 {
                             let k = avm_pop(v);
                             avm_name(v, k, &mut name);
+                            name_ptr
                         } else {
-                            let s = i.to_string();
-                            write_c_buf(&mut name, s.as_bytes());
-                        }
-                        avm_own_set(v, object, name.as_ptr(), a);
+                            format_u32_c(&mut idx_buf, i)
+                        };
+                        avm_own_set(v, object, prop_ptr, a);
                     }
                     if opcode == 0x42 {
                         avm_own_set(v, object, c"length".as_ptr(), lv_num(count));
@@ -2697,7 +2772,7 @@ unsafe fn avm_step(v: *mut Avm1) {
                 let b = avm_pop(v);
                 let a = avm_pop(v);
                 if avm_name(v, b, &mut name) {
-                    let val = dg_avm1_get(as_opaque(v), a, name.as_ptr());
+                    let val = dg_avm1_get(as_opaque(v), a, name_ptr);
                     avm_push(v, val);
                 }
             }
@@ -2706,7 +2781,7 @@ unsafe fn avm_step(v: *mut Avm1) {
                 let b = avm_pop(v);
                 let a = avm_pop(v);
                 if avm_name(v, b, &mut name) {
-                    dg_avm1_set(as_opaque(v), a, name.as_ptr(), c);
+                    dg_avm1_set(as_opaque(v), a, name_ptr, c);
                 }
             }
             0x50 | 0x51 => {
@@ -2734,12 +2809,12 @@ unsafe fn avm_step(v: *mut Avm1) {
                 let mut a = avm_pop(v);
                 if opcode == 0x46 && avm_name(v, a, &mut name) {
                     let mut owner: lv_t = 0;
-                    let mut key = [0 as c_char; 1024];
+                    let mut key = [MaybeUninit::<c_char>::uninit(); 1024];
                     a = avm_variable(
                         v,
-                        name.as_ptr(),
+                        name_ptr,
                         &raw mut owner,
-                        key.as_mut_ptr(),
+                        key.as_mut_ptr() as *mut c_char,
                         key.len(),
                     );
                 }
@@ -2905,7 +2980,9 @@ unsafe fn avm_run_until(v: *mut Avm1, mut budget: u32, depth: u32) -> dg_avm1_st
             budget -= 1;
             avm_step(v);
         }
-        lv_collect((*v).r);
+        if crate::lingo::should_collect((*v).r) {
+            lv_collect((*v).r);
+        }
         if (*(*v).r).failed {
             DG_AVM1_ERROR
         } else if (*v).depth > depth {

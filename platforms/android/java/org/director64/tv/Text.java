@@ -20,6 +20,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -30,6 +31,9 @@ import org.json.JSONObject;
  * from the disc or the port's substitute, at its authored size, alignment, ascent and line height.
  */
 final class Text {
+  private static final Pattern NEWLINES = Pattern.compile("\r\n|\r|\n");
+  private static final Pattern AFTER_SPACE = Pattern.compile("(?<= )");
+
   private final Map<Integer, Typeface> fonts = new HashMap<>();
   private final Typeface monogram;
   private final float monogramSize;
@@ -39,6 +43,10 @@ final class Text {
   private Canvas alphaCanvas;
   private ByteBuffer alphaBuffer;
   private int alphaScratchW, alphaScratchH;
+  private Bitmap argbScratch;
+  private Canvas argbCanvas;
+  private int[] argbPixels;
+  private int argbScratchW, argbScratchH;
 
   Text(AssetManager assets, File cache) {
     monogram = Typeface.createFromAsset(assets, "monogram.ttf");
@@ -79,8 +87,10 @@ final class Text {
       for (byte value : hash.digest()) digest.append(String.format(java.util.Locale.ROOT, "%02x", value & 255));
       // Equal byte counts do not identify a font across game/package updates.
       File file = new File(cache, "font-" + name + "-" + digest + ".ttf");
-      try (FileOutputStream out = new FileOutputStream(file)) {
-        out.write(blob, offset, length);
+      if (!file.exists() || file.length() != length) {
+        try (FileOutputStream out = new FileOutputStream(file)) {
+          out.write(blob, offset, length);
+        }
       }
       fonts.put(Integer.parseInt(name), Typeface.createFromFile(file));
     }
@@ -97,9 +107,9 @@ final class Text {
   // Director wraps a text member's paragraphs at its box width, on spaces.
   private List<String> lines(String text, int width) {
     List<String> out = new ArrayList<>();
-    for (String paragraph : text.split("\r\n|\r|\n", -1)) {
+    for (String paragraph : NEWLINES.split(text, -1)) {
       StringBuilder line = new StringBuilder();
-      for (String word : paragraph.split("(?<= )")) {
+      for (String word : AFTER_SPACE.split(paragraph)) {
         if (line.length() > 0 && paint.measureText(line + stripEnd(word)) > width) {
           out.add(line.toString());
           line.setLength(0);
@@ -138,7 +148,7 @@ final class Text {
       paint.setTextSize(monogramSize);
       step = 13;
       int at = 0;
-      for (String row : text.split("\r\n|\r|\n", -1)) {
+      for (String row : NEWLINES.split(text, -1)) {
         rows.add(row);
         starts.add(new int[] {at});
         at += row.length();
@@ -154,7 +164,7 @@ final class Text {
         while (end < text.length() && text.charAt(end) != '\r' && text.charAt(end) != '\n') end++;
         StringBuilder line = new StringBuilder();
         int lineStart = start, at = start;
-        for (String word : text.substring(start, end).split("(?<= )")) {
+        for (String word : AFTER_SPACE.split(text.substring(start, end))) {
           if (line.length() > 0 && paint.measureText(line + stripEnd(word)) > width) {
             rows.add(line.toString());
             starts.add(new int[] {lineStart});
@@ -242,7 +252,7 @@ final class Text {
       paint.setTypeface(monogram);
       paint.setTextSize(monogramSize);
       paint.setTextAlign(Paint.Align.LEFT);
-      String[] rows = text.split("\r\n|\r|\n", -1);
+      String[] rows = NEWLINES.split(text, -1);
       for (int i = 0; i < rows.length; i++) canvas.drawText(rows[i], 0, 12 + i * 13, paint);
     } else {
       paint.setTypeface(type);
@@ -278,7 +288,7 @@ final class Text {
     paint.setUnderlineText((style.face&4)!=0);paint.setStrikeThruText((style.face&8)!=0);
     paint.setTextAlign(Paint.Align.LEFT);paint.setColor(0xff000000|style.color);
   }
-  private RichText.Plan formatted(byte[] utf8,int width,int[] styles) {
+  private RichText.Plan formatted(byte[] utf8,int width,int[] styles,boolean includeBoxes) {
     int[] normalized=styles.clone();
     for(int at=0;at<normalized.length;at+=10)if(normalized[at+5]<=0||normalized[at+6]<=0) {
       richPaint(new RichText.Style(normalized,at));Paint.FontMetrics metrics=paint.getFontMetrics();
@@ -288,15 +298,24 @@ final class Text {
     }
     return RichText.layout(new String(utf8,StandardCharsets.UTF_8),width,normalized,(value,style)->{
       richPaint(style);return paint.measureText(value);
-    });
+    },includeBoxes);
   }
   synchronized short[] layoutRich(byte[] utf8,int width,int height,int[] styles) {
-    return formatted(utf8,width,styles).boxes;
+    return formatted(utf8,width,styles,true).boxes;
   }
   synchronized byte[] rasterizeRich(byte[] utf8,int width,int height,int[] styles) {
-    RichText.Plan plan=formatted(utf8,width,styles);
-    Bitmap bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
-    Canvas canvas=new Canvas(bitmap);canvas.drawColor(Color.TRANSPARENT,PorterDuff.Mode.CLEAR);
+    RichText.Plan plan=formatted(utf8,width,styles,false);
+    if (argbScratch == null || argbScratchW != width || argbScratchH != height) {
+      if (argbScratch != null) argbScratch.recycle();
+      argbScratch = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+      argbCanvas = new Canvas(argbScratch);
+      argbPixels = new int[width * height];
+      argbScratchW = width;
+      argbScratchH = height;
+    }
+    Bitmap bitmap = argbScratch;
+    Canvas canvas = argbCanvas;
+    canvas.drawColor(Color.TRANSPARENT,PorterDuff.Mode.CLEAR);
     for(RichText.Part part:plan.parts)if(part.y<height) {
       richPaint(part.style);
       if(part.style.charSpacing!=0) {
@@ -308,7 +327,8 @@ final class Text {
         }
       } else canvas.drawText(part.text,part.x,part.baseline,paint);
     }
-    int[] pixels=new int[width*height];bitmap.getPixels(pixels,0,width,0,0,width,height);bitmap.recycle();
+    int[] pixels = argbPixels;
+    bitmap.getPixels(pixels,0,width,0,0,width,height);
     byte[] rgba=new byte[pixels.length*4];
     for(int i=0;i<pixels.length;i++) {
       int color=pixels[i];rgba[i*4]=(byte)(color>>16);rgba[i*4+1]=(byte)(color>>8);

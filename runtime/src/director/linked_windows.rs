@@ -960,6 +960,9 @@ pub unsafe extern "C" fn window_access_target(
     mut owner: lv_t,
 ) -> *mut dg_runtime_t {
     unsafe {
+        if (*d).window_parent.is_null() && (*d).window_runtime.is_null() && (*d).tell_depth == 0 {
+            return d;
+        }
         let target = window_target(d);
         let root = window_root(d);
         if lv_type(owner) == LV_SOUND

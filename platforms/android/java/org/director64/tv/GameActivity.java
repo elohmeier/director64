@@ -259,7 +259,7 @@ public final class GameActivity extends Activity implements InputManager.InputDe
     if (stopped) return;
     if (started) pads.expire(android.os.SystemClock.uptimeMillis());
     if (started && showDiagnostics) {
-      overlay.setText(Native.diagnostics() + "\n" + pads.describe() + pads.lastInput);
+      overlay.setText(Native.diagnostics() + "\n" + pads.describe() + pads.lastInputText());
       overlay.measure(0, 0);
       overlay.requestLayout();
     }

@@ -1223,13 +1223,19 @@ pub unsafe extern "C" fn d10_flash_property_get(
     out: *mut lv_t,
 ) -> bool {
     unsafe {
-        if dg_d10_avm_property_get(r, object, name, out) {
+        let d = (*r).context as *mut dg_runtime_t;
+        if !(*d).flash_state.is_null() && dg_d10_avm_property_get(r, object, name, out) {
             return true;
         }
-        let d = (*r).context as *mut dg_runtime_t;
+        if (*d).flash_object_count == 0 {
+            return false;
+        }
         let slot1 = d10_flash_slot(d, object);
+        if slot1 == 0 {
+            return false;
+        }
         let bit = d10_flash_property_bit(name);
-        if slot1 == 0 || bit == 0 {
+        if bit == 0 {
             return false;
         }
         let slot = (slot1 - 1) as usize;

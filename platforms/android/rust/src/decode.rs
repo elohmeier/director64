@@ -863,7 +863,8 @@ impl<'a> OggPacketIter<'a> {
         }
     }
 
-    fn next_packet(&mut self) -> Result<Option<Vec<u8>>, &'static str> {
+    fn next_packet(&mut self) -> Result<Option<&[u8]>, &'static str> {
+        self.partial.clear();
         loop {
             if self.seg_idx >= self.seg_count {
                 if self.page_at >= self.data.len() {
@@ -901,10 +902,12 @@ impl<'a> OggPacketIter<'a> {
             let chunk_start = self.body_at;
             let chunk_end = chunk_start + len;
             self.body_at = chunk_end;
+            if len < 255 && self.partial.is_empty() {
+                return Ok(Some(&self.data[chunk_start..chunk_end]));
+            }
             self.partial.extend_from_slice(&self.data[chunk_start..chunk_end]);
             if len < 255 {
-                let pkt = core::mem::take(&mut self.partial);
-                return Ok(Some(pkt));
+                return Ok(Some(self.partial.as_slice()));
             }
         }
     }
@@ -930,10 +933,12 @@ impl<'a> OggOpusDecoder<'a> {
             return Err("not Ogg Opus");
         }
         let mut iter = OggPacketIter::new(data);
-        let head_pkt = iter
-            .next_packet()?
-            .ok_or("missing OpusHead packet")?;
-        let head = fabric_opus::OpusHead::parse(&head_pkt).map_err(|_| "invalid OpusHead")?;
+        let head = {
+            let head_pkt = iter
+                .next_packet()?
+                .ok_or("missing OpusHead packet")?;
+            fabric_opus::OpusHead::parse(head_pkt).map_err(|_| "invalid OpusHead")?
+        };
         let decoder =
             fabric_opus::MultistreamDecoder::new(&head).map_err(|_| "unsupported Opus layout")?;
         let in_channels = decoder.channels();
@@ -1000,7 +1005,7 @@ impl<'a> OggOpusDecoder<'a> {
             }
             let samples = self
                 .decoder
-                .decode(&pkt)
+                .decode(pkt)
                 .map_err(|_| "corrupt Opus packet")?;
             self.decoded_any = true;
             let frame_count = samples.len() / in_ch;

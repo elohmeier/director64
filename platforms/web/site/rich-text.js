@@ -1,6 +1,6 @@
 // Shared UTF16 ranges, word wrapping and baselines for formatted text. The
 // browser supplies real glyph advances; the Node probe supplies nominal ones.
-export function formatText(text, width, formats, measure) {
+export function formatText(text, width, formats, measure, includeBoxes = true) {
   if (!formats.length || formats[0].offset !== 0) throw new Error('formatted text needs an initial style');
   const at = (offset) => {
     let i = 0; while (i + 1 < formats.length && formats[i + 1].offset <= offset) i++;
@@ -71,15 +71,20 @@ export function formatText(text, width, formats, measure) {
     if (end >= text.length) break;
     paragraph = end + (text.startsWith('\r\n', end) ? 2 : 1);
   }
+  if (!includeBoxes) return {rows, boxes: null, height: y};
   const boxes = new Int16Array(text.length * 4);
   const short = value => Math.max(-32768,Math.min(32767,Math.round(value)));
   for (const line of rows) for (const part of line.parts) {
-    let k = 0, ordinal = 0;
+    let k = 0, ordinal = 0, prevWidth = 0;
+    const spacing = part.style.charSpacing ?? 0;
+    const pad = part.pad ?? 0;
     for (const c of part.text) {
-      const left = part.x + measure(part.text.slice(0, k), part.style) + (part.style.charSpacing ?? 0) * ordinal;
-      const right = part.x + measure(part.text.slice(0, k + c.length), part.style) + (part.style.charSpacing ?? 0) * (ordinal + 1) + (part.pad ?? 0);
+      const nextWidth = measure(part.text.slice(0, k + c.length), part.style);
+      const left = part.x + prevWidth + spacing * ordinal;
+      const right = part.x + nextWidth + spacing * (ordinal + 1) + pad;
       for (let u = 0; u < c.length; u++) boxes.set([short(left), short(part.y),
         short(right - left), short(part.height)], (part.start + k + u) * 4);
+      prevWidth = nextWidth;
       k += c.length; ordinal++;
     }
   }

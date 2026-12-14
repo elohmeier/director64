@@ -123,6 +123,8 @@ def build_native_libs(
             "-C link-arg=-Wl,--build-id "
             "-C link-arg=-Wl,--gc-sections"
         )
+        if abi == "armeabi-v7a":
+            rustflags = f"-C target-feature=+neon {rustflags}"
         existing = env.get("RUSTFLAGS", "").strip()
         env["RUSTFLAGS"] = f"{existing} {rustflags}".strip() if existing else rustflags
         subprocess.run(

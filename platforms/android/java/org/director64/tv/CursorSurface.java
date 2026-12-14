@@ -7,6 +7,7 @@ import android.view.SurfaceView;
 
 /** Android draws standard mouse icons smoothly; authored cursors stay on stage. */
 final class CursorSurface extends SurfaceView {
+  private final PointerIcon[] iconCache = new PointerIcon[5];
   private PointerIcon icon;
   int kind = -1;
   int iconType = PointerIcon.TYPE_NULL;
@@ -17,16 +18,23 @@ final class CursorSurface extends SurfaceView {
   }
 
   void apply(int value) {
+    if (value == kind && icon != null) return;
     kind = value;
+    int slot;
     switch (value) {
-      case 0: iconType = PointerIcon.TYPE_ARROW; break;
-      case 1: iconType = PointerIcon.TYPE_TEXT; break;
+      case 0: iconType = PointerIcon.TYPE_ARROW; slot = 0; break;
+      case 1: iconType = PointerIcon.TYPE_TEXT; slot = 1; break;
       case 2:
-      case 3: iconType = PointerIcon.TYPE_CROSSHAIR; break;
-      case 4: iconType = PointerIcon.TYPE_WAIT; break;
-      default: iconType = PointerIcon.TYPE_NULL; break;
+      case 3: iconType = PointerIcon.TYPE_CROSSHAIR; slot = 2; break;
+      case 4: iconType = PointerIcon.TYPE_WAIT; slot = 3; break;
+      default: iconType = PointerIcon.TYPE_NULL; slot = 4; break;
     }
-    icon = PointerIcon.getSystemIcon(getContext(), iconType);
+    PointerIcon cached = iconCache[slot];
+    if (cached == null) {
+      cached = PointerIcon.getSystemIcon(getContext(), iconType);
+      iconCache[slot] = cached;
+    }
+    icon = cached;
     setPointerIcon(icon);
   }
 

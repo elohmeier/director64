@@ -59,8 +59,23 @@ final class Pads {
   }
 
   private Port active;
+  private Port lastPort;
+  private boolean lastMotion;
   private final Map<Integer, Port> byDevice = new HashMap<>();
   String lastInput = "";
+
+  String lastInputText() {
+    if (lastMotion && lastPort != null) {
+      lastMotion = false;
+      lastPort.last =
+          String.format(
+              java.util.Locale.ROOT,
+              "x %.2f y %.2f z %.2f rz %.2f hat %.0f/%.0f",
+              lastPort.x, lastPort.y, lastPort.rx, lastPort.ry, lastPort.hatX, lastPort.hatY);
+      lastInput = lastPort.name + ": " + lastPort.last;
+    }
+    return lastInput;
+  }
 
   static boolean isController(InputDevice device) {
     if (device == null) return false;
@@ -134,6 +149,8 @@ final class Pads {
     port.lastInput = event.getEventTime();
     port.last = KeyEvent.keyCodeToString(event.getKeyCode()) + (down ? " down" : " up");
     lastInput = port.name + ": " + port.last;
+    lastPort = port;
+    lastMotion = false;
     if (down && event.getRepeatCount() == 0) activate(port);
     if (active == port) send(port);
     return true;
@@ -155,12 +172,8 @@ final class Pads {
     port.hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
     port.hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
     port.lastInput = event.getEventTime();
-    port.last =
-        String.format(
-            java.util.Locale.ROOT,
-            "x %.2f y %.2f z %.2f rz %.2f hat %.0f/%.0f",
-            port.x, port.y, port.rx, port.ry, port.hatX, port.hatY);
-    lastInput = port.name + ": " + port.last;
+    lastPort = port;
+    lastMotion = true;
     boolean moved=(oldX!=port.x||oldY!=port.y) && Math.hypot(port.x,port.y)>DEAD_ZONE;
     boolean rightMoved=(oldRx!=port.rx||oldRy!=port.ry)
         && (Math.abs(port.rx)>.5f||Math.abs(port.ry)>.5f);

@@ -706,6 +706,7 @@ struct entry_t {
     player: *mut player_t,
     asset: [c_char; 64],
     sound: [c_char; 64],
+    audio_duration: f64,
     serial: c_uint,
     open: bool,
     playing: bool,
@@ -718,6 +719,7 @@ impl entry_t {
             player: null_mut(),
             asset: [0; 64],
             sound: [0; 64],
+            audio_duration: -1.0,
             serial: 0,
             open: false,
             playing: false,
@@ -1107,18 +1109,57 @@ unsafe fn convert(p: *mut player_t, image: *mut AImage) -> bool {
                 let vr = planes[2].add((cy0 + y) * (rows[2] as usize) + cx0 * vs);
                 let ud = (*p).u_plane.add(y * uw_usize);
                 let vd = (*p).v_plane.add(y * uw_usize);
-                if us == 1 {
+                if us == 1 && vs == 1 {
                     ptr::copy_nonoverlapping(ur, ud, uw_usize);
-                } else {
-                    for x in 0..uw_usize {
-                        *ud.add(x) = *ur.add(x * us);
-                    }
-                }
-                if vs == 1 {
                     ptr::copy_nonoverlapping(vr, vd, uw_usize);
+                } else if us == 2 && vs == 2 && vr == ur.add(1) {
+                    let mut x = 0usize;
+                    #[cfg(target_arch = "aarch64")]
+                    {
+                        use core::arch::aarch64::*;
+                        while x + 16 <= uw_usize {
+                            let pair = vld2q_u8(ur.add(x * 2));
+                            vst1q_u8(ud.add(x), pair.0);
+                            vst1q_u8(vd.add(x), pair.1);
+                            x += 16;
+                        }
+                    }
+                    while x < uw_usize {
+                        *ud.add(x) = *ur.add(x * 2);
+                        *vd.add(x) = *ur.add(x * 2 + 1);
+                        x += 1;
+                    }
+                } else if us == 2 && vs == 2 && ur == vr.add(1) {
+                    let mut x = 0usize;
+                    #[cfg(target_arch = "aarch64")]
+                    {
+                        use core::arch::aarch64::*;
+                        while x + 16 <= uw_usize {
+                            let pair = vld2q_u8(vr.add(x * 2));
+                            vst1q_u8(vd.add(x), pair.0);
+                            vst1q_u8(ud.add(x), pair.1);
+                            x += 16;
+                        }
+                    }
+                    while x < uw_usize {
+                        *vd.add(x) = *vr.add(x * 2);
+                        *ud.add(x) = *vr.add(x * 2 + 1);
+                        x += 1;
+                    }
                 } else {
-                    for x in 0..uw_usize {
-                        *vd.add(x) = *vr.add(x * vs);
+                    if us == 1 {
+                        ptr::copy_nonoverlapping(ur, ud, uw_usize);
+                    } else {
+                        for x in 0..uw_usize {
+                            *ud.add(x) = *ur.add(x * us);
+                        }
+                    }
+                    if vs == 1 {
+                        ptr::copy_nonoverlapping(vr, vd, uw_usize);
+                    } else {
+                        for x in 0..uw_usize {
+                            *vd.add(x) = *vr.add(x * vs);
+                        }
                     }
                 }
             }
@@ -1564,7 +1605,10 @@ pub unsafe extern "C" fn video_update(
         // The movie's sound: started (or re-seeked) when it plays and the time
         // jumped, stopped when it stops, pitched by the rate.
         if (*e).sound[0] != 0 {
-            let play = rate > 0.0 && (time600 / 600.0) < audio_duration((*e).sound.as_ptr());
+            if (*e).audio_duration < 0.0 {
+                (*e).audio_duration = audio_duration((*e).sound.as_ptr());
+            }
+            let play = rate > 0.0 && (time600 / 600.0) < (*e).audio_duration;
             if play && (!(*e).playing || (*e).serial != serial) {
                 audio_play_video(sprite, (*e).sound.as_ptr(), time600 / 600.0);
             } else if !play && (*e).playing {
@@ -1950,6 +1994,7 @@ mod tests {
                 player: &mut p,
                 asset: [0; 64],
                 sound: [0; 64],
+                audio_duration: -1.0,
                 serial: 0,
                 open: true,
                 playing: false,

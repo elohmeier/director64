@@ -10,8 +10,10 @@
 use core::cell::RefCell;
 use core::ffi::{c_char, c_int, c_uint, c_void};
 use core::fmt::Write as _;
-use core::mem::{size_of, zeroed};
+use core::mem::{MaybeUninit, size_of, zeroed};
 use core::ptr;
+
+use crate::compositor::simd;
 
 use crate::c_abi::{
     DG_FIELD_COLOR_ROOT, DG_FIELD_TEXT_ROOT, DG_FLASH_ROOT, DG_HAS_BLEND, DG_SPRITES, LV_COLOR,
@@ -21,7 +23,7 @@ use crate::c_abi::{
     dg_film_asset, dg_film_frame_t, dg_film_layer_t, dg_film_leaf_safe_t, dg_film_storage_pose,
     dg_film_transform_t, dg_film_visual_state, dg_flash_field_find, dg_flash_field_t,
     dg_flash_field_wrap, dg_flash_graphics, dg_flash_instance, dg_flash_instance_t,
-    dg_flash_layer_at, dg_flash_layer_count, dg_flash_layer_view_t, dg_flash_object,
+    dg_flash_layer_view_t, dg_flash_object,
     dg_flash_path_t, dg_flash_plane_t, dg_flash_point_t, dg_flash_root, dg_flash_view,
     dg_flash_view_t, dg_flash_vm, dg_image_matte, dg_linked_begin, dg_linked_end, dg_member,
     dg_member_image, dg_member_pattern, dg_member_t, dg_quad_uv, dg_runtime_t, dg_shape_texture,
@@ -1009,16 +1011,44 @@ unsafe fn dg_flash_raster_graphics(
         if geometric && !path.filled {
             continue;
         }
+        if path.count == 0 {
+            continue;
+        }
         let pts = points.add(path.first as usize);
         let radius = path.line_width.max(1.0 / scale) / 2.0;
-        for y in 0..out_ref.height {
-            for x in 0..out_ref.width {
+        let margin = if path.stroked && !geometric {
+            radius
+        } else {
+            0.0
+        };
+        let pt0 = *pts;
+        let mut pmin_x = pt0.x;
+        let mut pmin_y = pt0.y;
+        let mut pmax_x = pt0.x;
+        let mut pmax_y = pt0.y;
+        for n in 1..path.count as usize {
+            let pt = *pts.add(n);
+            pmin_x = pmin_x.min(pt.x);
+            pmin_y = pmin_y.min(pt.y);
+            pmax_x = pmax_x.max(pt.x);
+            pmax_y = pmax_y.max(pt.y);
+        }
+        let x0 = (((pmin_x - margin) * scale).floor() as i32 - out_ref.left)
+            .clamp(0, out_ref.width as i32) as u32;
+        let y0 = (((pmin_y - margin) * scale).floor() as i32 - out_ref.top)
+            .clamp(0, out_ref.height as i32) as u32;
+        let x1 = (((pmax_x + margin) * scale).ceil() as i32 - out_ref.left)
+            .clamp(0, out_ref.width as i32) as u32;
+        let y1 = (((pmax_y + margin) * scale).ceil() as i32 - out_ref.top)
+            .clamp(0, out_ref.height as i32) as u32;
+        for y in y0..y1 {
+            for x in x0..x1 {
                 let mut fill_n = 0u32;
                 let mut line_n = 0u32;
                 for sy in 0..4u32 {
+                    let py = (out_ref.top as f32 + y as f32 + (sy as f32 + 0.5) / 4.0) / scale;
                     for sx in 0..4u32 {
                         let px = (out_ref.left as f32 + x as f32 + (sx as f32 + 0.5) / 4.0) / scale;
-                        let py = (out_ref.top as f32 + y as f32 + (sy as f32 + 0.5) / 4.0) / scale;
                         if path.filled && dg_flash_path_fill(pts, path.count, px, py) {
                             fill_n += 1;
                         }
@@ -1086,7 +1116,9 @@ unsafe fn dg_flash_raster_instance(
     } else {
         0
     };
-    let count = dg_flash_layer_count(instance) + graphics;
+    let mut flash_views = Vec::new();
+    crate::flash::runtime::dg_flash_layers(instance, &mut flash_views);
+    let count = (flash_views.len() as u32) + graphics;
     let mut layers = vec![DgFlashRasterLayer::default(); count.max(1) as usize];
     let mut left = 0i32;
     let mut top = 0i32;
@@ -1098,10 +1130,11 @@ unsafe fn dg_flash_raster_instance(
         if !ok {
             break;
         }
-        let mut item: dg_flash_layer_view_t = zeroed();
-        if n >= graphics && !dg_flash_layer_at(instance, n - graphics, &mut item) {
-            continue;
-        }
+        let item: dg_flash_layer_view_t = if n >= graphics {
+            flash_views[(n - graphics) as usize]
+        } else {
+            zeroed()
+        };
         let layer = &mut layers[n as usize];
         let p = item.layer;
         let mut child: dg_flash_view_t = zeroed();
@@ -2712,13 +2745,203 @@ fn omp_threads() -> usize {
         std::env::var("OMP_NUM_THREADS")
             .ok()
             .and_then(|s| s.trim().parse::<usize>().ok())
-            .unwrap_or(1)
+            .unwrap_or_else(|| {
+                #[cfg(target_os = "android")]
+                {
+                    std::thread::available_parallelism()
+                        .map(|n| n.get())
+                        .unwrap_or(1)
+                        .min(4)
+                }
+                #[cfg(not(target_os = "android"))]
+                {
+                    1
+                }
+            })
             .clamp(1, 64)
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+mod row_pool {
+    use std::sync::{Condvar, Mutex, OnceLock};
+
+    struct Job {
+        generation: u64,
+        worker_count: usize,
+        remaining: usize,
+        run: Option<unsafe fn(usize, *const ())>,
+        ctx: usize,
+    }
+
+    struct Pool {
+        dispatch_lock: Mutex<()>,
+        state: Mutex<Job>,
+        cv_work: Condvar,
+        cv_done: Condvar,
+    }
+
+    static POOL: OnceLock<Pool> = OnceLock::new();
+    static WORKERS_SPAWNED: OnceLock<()> = OnceLock::new();
+
+    fn pool() -> &'static Pool {
+        POOL.get_or_init(|| Pool {
+            dispatch_lock: Mutex::new(()),
+            state: Mutex::new(Job {
+                generation: 0,
+                worker_count: 0,
+                remaining: 0,
+                run: None,
+                ctx: 0,
+            }),
+            cv_work: Condvar::new(),
+            cv_done: Condvar::new(),
+        })
+    }
+
+    pub(super) fn dispatch<F>(nthreads: usize, max_threads: usize, f: F)
+    where
+        F: Fn(usize) + Sync,
+    {
+        let p = pool();
+        WORKERS_SPAWNED.get_or_init(|| {
+            let bg = max_threads.saturating_sub(1);
+            for wid in 1..=bg {
+                let _ = std::thread::Builder::new()
+                    .name(format!("d64-comp-{wid}"))
+                    .spawn(move || {
+                        let mut seen = 0u64;
+                        loop {
+                            let (run_fn, ctx) = {
+                                let mut st = p.state.lock().unwrap();
+                                while st.generation == seen {
+                                    st = p.cv_work.wait(st).unwrap();
+                                }
+                                seen = st.generation;
+                                if wid <= st.worker_count {
+                                    (st.run, st.ctx)
+                                } else {
+                                    (None, 0)
+                                }
+                            };
+                            if let Some(run_fn) = run_fn {
+                                unsafe { run_fn(wid, ctx as *const ()) };
+                                let mut st = p.state.lock().unwrap();
+                                st.remaining -= 1;
+                                if st.remaining == 0 {
+                                    p.cv_done.notify_one();
+                                }
+                            }
+                        }
+                    });
+            }
+        });
+
+        unsafe fn trampoline<F: Fn(usize) + Sync>(tid: usize, ctx: *const ()) {
+            unsafe {
+                let f = &*(ctx as *const F);
+                f(tid);
+            }
+        }
+
+        let _guard = p.dispatch_lock.lock().unwrap();
+        let bg_needed = nthreads - 1;
+        {
+            let mut st = p.state.lock().unwrap();
+            st.run = Some(trampoline::<F>);
+            st.ctx = (&raw const f) as usize;
+            st.worker_count = bg_needed;
+            st.remaining = bg_needed;
+            st.generation = st.generation.wrapping_add(1);
+            p.cv_work.notify_all();
+        }
+        f(0);
+        let mut st = p.state.lock().unwrap();
+        while st.remaining != 0 {
+            st = p.cv_done.wait(st).unwrap();
+        }
+        st.run = None;
+    }
+}
+
+/// Precomputed inverse bilinear/affine quad UV evaluator.
+#[derive(Copy, Clone)]
+struct QuadUv {
+    q0: f32,
+    q1: f32,
+    bx: f32,
+    by: f32,
+    cx: f32,
+    cy: f32,
+    ex: f32,
+    ey: f32,
+    inv_det: f32,
+    affine: bool,
+    valid: bool,
+}
+
+impl QuadUv {
+    #[inline]
+    fn new(q: &[f32; 8]) -> Self {
+        let bx = q[2] - q[0];
+        let by = q[3] - q[1];
+        let cx = q[6] - q[0];
+        let cy = q[7] - q[1];
+        let ex = q[0] - q[2] + q[4] - q[6];
+        let ey = q[1] - q[3] + q[5] - q[7];
+        let det = bx * cy - by * cx;
+        let valid = det.abs() >= 0.0001f32;
+        Self {
+            q0: q[0],
+            q1: q[1],
+            bx,
+            by,
+            cx,
+            cy,
+            ex,
+            ey,
+            inv_det: if valid { 1.0 / det } else { 0.0 },
+            affine: ex == 0.0 && ey == 0.0,
+            valid,
+        }
+    }
+
+    #[inline(always)]
+    fn eval(&self, x: f32, y: f32) -> Option<(f32, f32)> {
+        if !self.valid {
+            return None;
+        }
+        let dx = x - self.q0;
+        let dy = y - self.q1;
+        let mut u = (dx * self.cy - dy * self.cx) * self.inv_det;
+        let mut v = (self.bx * dy - self.by * dx) * self.inv_det;
+        if !self.affine {
+            for _ in 0..6 {
+                let px = self.q0 + self.bx * u + self.cx * v + self.ex * u * v - x;
+                let py = self.q1 + self.by * u + self.cy * v + self.ey * u * v - y;
+                let ux = self.bx + self.ex * v;
+                let uy = self.by + self.ey * v;
+                let vx = self.cx + self.ex * u;
+                let vy = self.cy + self.ey * u;
+                let det = ux * vy - uy * vx;
+                if det.abs() < 0.0001f32 {
+                    return None;
+                }
+                let inv = 1.0 / det;
+                u -= (px * vy - py * vx) * inv;
+                v -= (ux * py - uy * px) * inv;
+            }
+        }
+        if u >= 0.0 && u < 1.0 && v >= 0.0 && v < 1.0 {
+            Some((u, v))
+        } else {
+            None
+        }
+    }
+}
+
 /// Runs `f(y, row, &mut acc)` for each row `y in ct..cb` over disjoint
-/// destination row slices, parallelizing across scoped threads when
+/// destination row slices, parallelizing across a persistent worker pool when
 /// `OMP_NUM_THREADS > 1` (on non-wasm32) and `area >= WC_PARALLEL_PIXELS`.
 #[allow(clippy::too_many_arguments)]
 fn for_each_row_parallel<Acc, F, R>(
@@ -2732,7 +2955,7 @@ fn for_each_row_parallel<Acc, F, R>(
     reduce: R,
 ) -> Acc
 where
-    Acc: Copy + Send,
+    Acc: Copy + Send + Sync,
     F: Fn(i32, &mut [u32], &mut Acc) + Sync,
     R: Fn(Acc, Acc) -> Acc,
 {
@@ -2751,32 +2974,34 @@ where
             let nthreads = threads.min((row_count + 7) / 8);
             if nthreads > 1 {
                 let rows_per_thread = (row_count + nthreads - 1) / nthreads;
+                let actual_chunks = (row_count + rows_per_thread - 1) / rows_per_thread;
                 let mut accs = [init; 64];
-                let active_accs = &mut accs[..nthreads];
-                std::thread::scope(|scope| {
-                    let mut rest = rows_slice;
-                    let mut y_base = ct;
-                    for slot in active_accs.iter_mut() {
-                        if rest.is_empty() {
-                            break;
-                        }
-                        let take_rows = rows_per_thread.min(rest.len() / stride_w);
-                        let (chunk, tail) = rest.split_at_mut(take_rows * stride_w);
-                        rest = tail;
-                        let y0 = y_base;
-                        y_base += take_rows as i32;
-                        let f_ref = &f;
-                        scope.spawn(move || {
-                            let mut local = *slot;
-                            for (i, row) in chunk.chunks_exact_mut(stride_w).enumerate() {
-                                f_ref(y0 + i as i32, row, &mut local);
-                            }
-                            *slot = local;
-                        });
+                let base_ptr = rows_slice.as_mut_ptr() as usize;
+                let accs_ptr = accs.as_mut_ptr() as usize;
+                let f_ref = &f;
+                row_pool::dispatch(actual_chunks, threads, |tid| {
+                    let row_start = tid * rows_per_thread;
+                    let take_rows = rows_per_thread.min(row_count.saturating_sub(row_start));
+                    if take_rows == 0 {
+                        return;
+                    }
+                    let y0 = ct + row_start as i32;
+                    let chunk = unsafe {
+                        core::slice::from_raw_parts_mut(
+                            (base_ptr as *mut u32).add(row_start * stride_w),
+                            take_rows * stride_w,
+                        )
+                    };
+                    let mut local = init;
+                    for (i, row) in chunk.chunks_exact_mut(stride_w).enumerate() {
+                        f_ref(y0 + i as i32, row, &mut local);
+                    }
+                    unsafe {
+                        *(accs_ptr as *mut Acc).add(tid) = local;
                     }
                 });
                 let mut total = init;
-                for &a in active_accs.iter() {
+                for &a in &accs[..actual_chunks] {
                     total = reduce(total, a);
                 }
                 return total;
@@ -3507,19 +3732,23 @@ unsafe fn draw_bitmap(
     let force_op = (*image).force_opaque;
 
     if plain {
-        let mut columns = [0u32; WC_MAX_WIDTH as usize];
+        let mut columns = [MaybeUninit::<u32>::uninit(); WC_MAX_WIDTH as usize];
         let mut first = cr;
         let mut last = cl;
         let unit_x = span_x == i64::from(w);
         let unit_y = span_y == i64::from(h);
+        let mut unit_base_x = 0u32;
         if unit_x {
             let cov_l = l + source_x + cover_l as i32;
             let cov_r = l + source_x + cover_r as i32;
             first = cl.max(cov_l);
             last = cr.min(cov_r);
             if first < last {
-                for x in first..last {
-                    columns[x as usize] = (x - l - source_x) as u32;
+                unit_base_x = (first - l - source_x) as u32;
+                if has_cov {
+                    for x in first..last {
+                        columns[x as usize].write((x - l - source_x) as u32);
+                    }
                 }
             }
         } else {
@@ -3529,7 +3758,7 @@ unsafe fn draw_bitmap(
                 if sx >= w {
                     sx = w - 1;
                 }
-                columns[x as usize] = sx.wrapping_sub(source_x as u32);
+                columns[x as usize].write(sx.wrapping_sub(source_x as u32));
                 if i64::from(sx) >= i64::from(source_x) + i64::from(cover_l)
                     && i64::from(sx) < i64::from(source_x) + i64::from(cover_r)
                 {
@@ -3540,6 +3769,7 @@ unsafe fn draw_bitmap(
                 }
             }
         }
+        let columns_ref = SyncConstPtr(columns.as_ptr() as *const u32);
         let mut alpha_lut = [0u8; 256];
         if opacity < 100 {
             for k in 0..256u32 {
@@ -3588,7 +3818,7 @@ unsafe fn draw_bitmap(
                 if !has_cov && unit_x {
                     let src_span = unsafe {
                         core::slice::from_raw_parts(
-                            source.add(columns[first as usize] as usize),
+                            source.add(unit_base_x as usize),
                             (last - first) as usize,
                         )
                     };
@@ -3598,44 +3828,24 @@ unsafe fn draw_bitmap(
                             for (dst, &src) in dst_span.iter_mut().zip(src_span.iter()) {
                                 *dst = src | 0xff00_0000;
                             }
-                        } else {
-                            for (dst, &src) in dst_span.iter_mut().zip(src_span.iter()) {
-                                *dst = dg_rgba_blend(*dst, src & 0xffffff, flat_alpha);
-                            }
+                        } else if flat_alpha != 0 {
+                            simd::blend_opaque_span_const(dst_span, src_span, flat_alpha);
                         }
                     } else if full_op {
-                        for (dst, &pixel) in dst_span.iter_mut().zip(src_span.iter()) {
-                            let coverage = pixel >> 24;
-                            if coverage == 0 {
-                                continue;
-                            }
-                            if coverage == 255 {
-                                *dst = pixel;
-                            } else {
-                                *dst = dg_rgba_blend(*dst, pixel & 0xffffff, coverage);
-                            }
-                        }
+                        simd::blend_span_alpha(dst_span, src_span);
                     } else {
-                        for (dst, &pixel) in dst_span.iter_mut().zip(src_span.iter()) {
-                            let coverage = pixel >> 24;
-                            if coverage == 0 {
-                                continue;
-                            }
-                            *dst = dg_rgba_blend(
-                                *dst,
-                                pixel & 0xffffff,
-                                u32::from(alpha_lut[coverage as usize]),
-                            );
-                        }
+                        simd::blend_span_alpha_lut(dst_span, src_span, &alpha_lut);
                     }
                 } else if !has_cov && force_op && full_op {
+                    let cols = columns_ref.get();
                     for x in first..last {
-                        let sx = columns[x as usize] as usize;
+                        let sx = unsafe { *cols.add(x as usize) } as usize;
                         row[x as usize] = unsafe { *source.add(sx) } | 0xff00_0000;
                     }
                 } else if !has_cov && !force_op && full_op {
+                    let cols = columns_ref.get();
                     for x in first..last {
-                        let sx = columns[x as usize] as usize;
+                        let sx = unsafe { *cols.add(x as usize) } as usize;
                         let pixel = unsafe { *source.add(sx) };
                         let coverage = pixel >> 24;
                         if coverage == 0 {
@@ -3649,13 +3859,14 @@ unsafe fn draw_bitmap(
                         }
                     }
                 } else {
+                    let cols = columns_ref.get();
                     let cov_row = if has_cov {
                         unsafe { img_cov_ptr.get().add((sy as usize) * (stride as usize)) }
                     } else {
                         ptr::null()
                     };
                     for x in first..last {
-                        let sx = columns[x as usize] as usize;
+                        let sx = unsafe { *cols.add(x as usize) } as usize;
                         let pixel = unsafe { *source.add(sx) };
                         let coverage = if !cov_row.is_null() {
                             u32::from(unsafe { *cov_row.add(sx) })
@@ -3689,35 +3900,65 @@ unsafe fn draw_bitmap(
         return;
     }
 
-    let mut columns = [0u32; WC_MAX_WIDTH as usize];
+    let mut columns = [MaybeUninit::<u32>::uninit(); WC_MAX_WIDTH as usize];
     let mut mapped = !transformed;
     if d10 && (!(*image).linked_member.is_null() || (*c).film_transform_count != 0) {
         mapped = false;
     }
+    let mapped_unit_x = mapped && span_x == i64::from(w);
+    let mapped_unit_y = mapped && span_y == i64::from(h);
+    let mut unit_axes_x = false;
+    let mut unit_base_x = 0u32;
     if mapped {
-        let mut first = cr;
-        let mut last = cl;
-        for x in cl..cr {
-            let mut sx = ((i64::from(x - l) * 2 + 1) * i64::from(w) / (span_x * 2)) as u32;
-            if sx >= w {
-                sx = w - 1;
-            }
-            columns[x as usize] = sx;
-            if i64::from(sx) >= i64::from(source_x) + i64::from(cover_l)
-                && i64::from(sx) < i64::from(source_x) + i64::from(cover_r)
-            {
-                if x < first {
-                    first = x;
+        if mapped_unit_x {
+            let cov_l = l + source_x + cover_l as i32;
+            let cov_r = l + source_x + cover_r as i32;
+            let img_l = l + source_x;
+            let img_r = l + source_x + img_w as i32;
+            cl = cl.max(cov_l).max(img_l);
+            cr = cr.min(cov_r).min(img_r);
+            if cl < cr {
+                unit_axes_x = true;
+                unit_base_x = (cl - l - source_x) as u32;
+                let need_cols = !(modern && d85 && ink == 9 && opacity > 0 && !has_cov && !force_op);
+                if need_cols {
+                    for x in cl..cr {
+                        columns[x as usize].write((x - l - source_x) as u32);
+                    }
                 }
-                last = x + 1;
             }
+        } else {
+            let mut first = cr;
+            let mut last = cl;
+            for x in cl..cr {
+                let mut sx = ((i64::from(x - l) * 2 + 1) * i64::from(w) / (span_x * 2)) as u32;
+                if sx >= w {
+                    sx = w - 1;
+                }
+                columns[x as usize].write(sx);
+                if i64::from(sx) >= i64::from(source_x) + i64::from(cover_l)
+                    && i64::from(sx) < i64::from(source_x) + i64::from(cover_r)
+                {
+                    if x < first {
+                        first = x;
+                    }
+                    last = x + 1;
+                }
+            }
+            cl = first;
+            cr = last;
         }
-        cl = first;
-        cr = last;
     }
-    let mut film_rows = [0u32; WC_MAX_HEIGHT as usize];
+    let mut film_rows = [MaybeUninit::<u32>::uninit(); WC_MAX_HEIGHT as usize];
     let film_stack_count = (*c).film_transform_count;
-    let film_stack_copy = (*c).film_transform;
+    let mut film_stack_copy: [dg_film_transform_t; 16] = zeroed();
+    if film_stack_count != 0 {
+        ptr::copy_nonoverlapping(
+            (*c).film_transform.as_ptr(),
+            film_stack_copy.as_mut_ptr(),
+            film_stack_count as usize,
+        );
+    }
     let film_axes = d10
         && film_stack_count != 0
         && !transformed
@@ -3730,7 +3971,7 @@ unsafe fn draw_bitmap(
         let mut last = cl;
         for x in cl..cr {
             let mut sample_x = 0.0f32;
-            columns[x as usize] = u32::MAX;
+            columns[x as usize].write(u32::MAX);
             if !dg_film_transform_x(stack, x as f32 + 0.5, &mut sample_x)
                 || sample_x < l as f32
                 || sample_x >= r as f32
@@ -3738,7 +3979,7 @@ unsafe fn draw_bitmap(
                 continue;
             }
             let u = (sample_x - l as f32) / span_x as f32;
-            columns[x as usize] = (u * w as f32) as u32;
+            columns[x as usize].write((u * w as f32) as u32);
             if x < first {
                 first = x;
             }
@@ -3746,7 +3987,7 @@ unsafe fn draw_bitmap(
         }
         for y in ct..cb {
             let mut sample_y = 0.0f32;
-            film_rows[y as usize] = u32::MAX;
+            film_rows[y as usize].write(u32::MAX);
             if !dg_film_transform_y(stack, y as f32 + 0.5, &mut sample_y)
                 || sample_y < t as f32
                 || sample_y >= b as f32
@@ -3754,41 +3995,50 @@ unsafe fn draw_bitmap(
                 continue;
             }
             let v = (sample_y - t as f32) / span_y as f32;
-            film_rows[y as usize] = (v * h as f32) as u32;
+            film_rows[y as usize].write((v * h as f32) as u32);
         }
         cl = first;
         cr = last;
     }
     let axes = mapped || film_axes;
-    let mut unit_axes_x = false;
-    if axes {
+    if axes && !mapped_unit_x {
         for x in cl..cr {
-            let mut sx = columns[x as usize];
+            let mut sx = unsafe { columns[x as usize].assume_init() };
             if sx == u32::MAX {
                 continue;
             }
             if sx >= w {
                 sx = w - 1;
             }
-            columns[x as usize] = if i64::from(sx) < i64::from(source_x)
-                || i64::from(sx) >= i64::from(source_x) + i64::from(img_w)
-            {
-                u32::MAX
-            } else {
-                sx.wrapping_sub(source_x as u32)
-            };
+            columns[x as usize].write(
+                if i64::from(sx) < i64::from(source_x)
+                    || i64::from(sx) >= i64::from(source_x) + i64::from(img_w)
+                {
+                    u32::MAX
+                } else {
+                    sx.wrapping_sub(source_x as u32)
+                },
+            );
         }
-        if cl < cr && columns[cl as usize] != u32::MAX {
+        if cl < cr && unsafe { columns[cl as usize].assume_init() } != u32::MAX {
             unit_axes_x = true;
-            let base = columns[cl as usize];
+            let base = unsafe { columns[cl as usize].assume_init() };
+            unit_base_x = base;
             for x in (cl + 1)..cr {
-                if columns[x as usize] != base + (x - cl) as u32 {
+                if unsafe { columns[x as usize].assume_init() } != base + (x - cl) as u32 {
                     unit_axes_x = false;
                     break;
                 }
             }
         }
     }
+    let columns_ref = SyncConstPtr(columns.as_ptr() as *const u32);
+    let film_rows_ref = SyncConstPtr(film_rows.as_ptr() as *const u32);
+    let quad_uv = if transformed {
+        QuadUv::new(&q)
+    } else {
+        QuadUv::new(&[0.0; 8])
+    };
     let stage_pal = if modern {
         dg_stage_palette(d)
     } else {
@@ -3876,8 +4126,11 @@ unsafe fn draw_bitmap(
         |y, row, acc| {
             let mut row_source = 0u32;
             if mapped {
-                row_source =
-                    ((i64::from(y - t) * 2 + 1) * i64::from(h) / (span_y * 2)) as u32;
+                row_source = if mapped_unit_y {
+                    (y - t) as u32
+                } else {
+                    ((i64::from(y - t) * 2 + 1) * i64::from(h) / (span_y * 2)) as u32
+                };
                 if row_source >= h {
                     row_source = h - 1;
                 }
@@ -3888,10 +4141,11 @@ unsafe fn draw_bitmap(
                 }
             }
             if film_axes {
-                if film_rows[y as usize] == u32::MAX {
+                let fr = unsafe { *film_rows_ref.get().add(y as usize) };
+                if fr == u32::MAX {
                     return;
                 }
-                row_source = film_rows[y as usize];
+                row_source = fr;
             }
             if cr > cl {
                 acc.scanned += (cr - cl) as u64;
@@ -3907,47 +4161,37 @@ unsafe fn draw_bitmap(
                 }
                 row_source = row_source.wrapping_sub(source_y as u32);
             }
-            // Specialized contiguous Mask9 fast path.
+            // Specialized contiguous Mask9 fast path (SIMD).
             if axes && fast_mask9 && !has_cov && !force_op && unit_axes_x {
                 let n = (cr - cl) as usize;
                 let src_span = unsafe {
                     core::slice::from_raw_parts(
                         img_pixels_ptr
                             .get()
-                            .add((row_source as usize) * (stride as usize) + columns[cl as usize] as usize),
+                            .add((row_source as usize) * (stride as usize) + unit_base_x as usize),
                         n,
                     )
                 };
                 let dst_span = &mut row[cl as usize..cr as usize];
                 acc.sampled += n as u64;
-                for (dst, &pixel) in dst_span.iter_mut().zip(src_span.iter()) {
-                    let coverage = pixel >> 24;
-                    if coverage == 0 {
-                        continue;
-                    }
-                    if (*dst >> 24) == 255 {
-                        *dst = dg_rgba_mask_ink_w(
-                            *dst,
-                            pixel,
-                            coverage,
-                            mask9_op_weight,
-                            mask9_identity_color,
-                            fore,
-                            back,
-                        );
-                        acc.mask_fast += 1;
-                    } else {
-                        arithmetic(true, dst, pixel, 9, coverage, opacity, fore, back);
-                    }
-                }
+                acc.mask_fast += simd::mask9_span_fast(
+                    dst_span,
+                    src_span,
+                    mask9_op_weight,
+                    mask9_identity_color,
+                    fore,
+                    back,
+                    opacity,
+                );
                 return;
             }
             // Specialized scaled/gapped axes Mask9 path.
             if axes && fast_mask9 && !has_cov && !force_op {
+                let cols = columns_ref.get();
                 let src_row =
                     unsafe { img_pixels_ptr.get().add((row_source as usize) * (stride as usize)) };
                 for x in cl..cr {
-                    let sx = columns[x as usize];
+                    let sx = unsafe { *cols.add(x as usize) };
                     if sx == u32::MAX {
                         continue;
                     }
@@ -3977,11 +4221,12 @@ unsafe fn draw_bitmap(
             }
             // Specialized axes ink 36 without arithmetic/D8.5 color controls.
             if axes && is_ink36 && !use_arith && !has_cov && img_depth != 1 {
+                let cols = columns_ref.get();
                 let src_row =
                     unsafe { img_pixels_ptr.get().add((row_source as usize) * (stride as usize)) };
                 let full_op = opacity >= 100;
                 for x in cl..cr {
-                    let sx = columns[x as usize];
+                    let sx = unsafe { *cols.add(x as usize) };
                     if sx == u32::MAX {
                         continue;
                     }
@@ -4007,10 +4252,11 @@ unsafe fn draw_bitmap(
                 }
                 return;
             }
+            let cols = columns_ref.get();
             for x in cl..cr {
                 let (sx, sy);
                 if axes {
-                    let col = columns[x as usize];
+                    let col = unsafe { *cols.add(x as usize) };
                     if col == u32::MAX {
                         continue;
                     }
@@ -4056,9 +4302,11 @@ unsafe fn draw_bitmap(
                         }
                     }
                     if transformed {
-                        if !unsafe { dg_quad_uv(q.as_ptr(), sample_x, sample_y, &mut u, &mut v) } {
+                        let Some((uu, vv)) = quad_uv.eval(sample_x, sample_y) else {
                             continue;
-                        }
+                        };
+                        u = uu;
+                        v = vv;
                         if modern && sprite_custom_quad {
                             if sprite_flip_h {
                                 u = 1.0 - u;
@@ -4386,9 +4634,10 @@ unsafe fn draw_flash_field(
     }
     let width = layout.width;
     let height = layout.height;
-    let stage_bytes = wc_stage_bytes(c);
+    let max_rows = height.min((*c).height);
+    let scratch_bytes = (max_rows as usize) * ((*c).width as usize) * size_of::<u32>();
     let plane = c_malloc((width as usize) * (height as usize) * size_of::<u32>()) as *mut u32;
-    let scratch = c_malloc(stage_bytes) as *mut u32;
+    let scratch = c_malloc(scratch_bytes.max(4)) as *mut u32;
     if plane.is_null() || scratch.is_null() {
         c_free(plane as *mut u8);
         c_free(scratch as *mut u8);
@@ -4430,9 +4679,14 @@ unsafe fn draw_flash_field(
     ];
     let mut top = 0u32;
     while top < height && !(*(*d).values).failed {
+        let rows = (height - top).min((*c).height);
+        let clear_bytes = (rows as usize) * ((*c).width as usize) * size_of::<u32>();
+        (*c).clip_b = rows as i32;
         let mut left = 0u32;
         while left < width && !(*(*d).values).failed {
-            ptr::write_bytes(scratch as *mut u8, 0, stage_bytes);
+            let cols = (width - left).min((*c).width);
+            (*c).clip_r = cols as i32;
+            ptr::write_bytes(scratch as *mut u8, 0, clear_bytes);
             draw_flash_overlays(
                 c,
                 d,
@@ -4444,8 +4698,6 @@ unsafe fn draw_flash_field(
                 (*layer).name,
                 true,
             );
-            let rows = (height - top).min((*c).height);
-            let cols = (width - left).min((*c).width);
             for y in 0..rows {
                 ptr::copy_nonoverlapping(
                     scratch.add((y as usize) * ((*c).width as usize)),
@@ -4540,12 +4792,16 @@ unsafe fn wc_flash_asset(
     }
     let iw = (*image).width;
     let ih = (*image).height;
-    for y in 0..rh {
-        let sy = (y * ih / rh) as usize;
-        for x in 0..rw {
-            let sx = (x * iw / rw) as usize;
-            *(*out).pixels.add((y as usize) * (rw as usize) + (x as usize)) =
-                *(*image).pixels.add(sy * (iw as usize) + sx);
+    if rw == iw && rh == ih {
+        ptr::copy_nonoverlapping((*image).pixels, (*out).pixels, (rw as usize) * (rh as usize));
+    } else {
+        for y in 0..rh {
+            let sy = (y * ih / rh) as usize;
+            for x in 0..rw {
+                let sx = (x * iw / rw) as usize;
+                *(*out).pixels.add((y as usize) * (rw as usize) + (x as usize)) =
+                    *(*image).pixels.add(sy * (iw as usize) + sx);
+            }
         }
     }
     true
@@ -4574,8 +4830,9 @@ unsafe fn wc_flash_text(
     if !dg_flash_raster_allocate(d, out, left, top, left + width as i32, top + height as i32) {
         return false;
     }
-    let stage_bytes = wc_stage_bytes(c);
-    let scratch = c_malloc(stage_bytes) as *mut u32;
+    let max_rows = height.min((*c).height);
+    let scratch_bytes = (max_rows as usize) * ((*c).width as usize) * size_of::<u32>();
+    let scratch = c_malloc(scratch_bytes.max(4)) as *mut u32;
     if scratch.is_null() {
         c_free((*out).pixels as *mut u8);
         (*out).pixels = ptr::null_mut();
@@ -4622,9 +4879,14 @@ unsafe fn wc_flash_text(
     ];
     let mut y = 0u32;
     while y < height && !(*(*d).values).failed {
+        let rows = (height - y).min((*c).height);
+        let clear_bytes = (rows as usize) * ((*c).width as usize) * size_of::<u32>();
+        (*c).clip_b = rows as i32;
         let mut x = 0u32;
         while x < width && !(*(*d).values).failed {
-            ptr::write_bytes(scratch as *mut u8, 0, stage_bytes);
+            let cols = (width - x).min((*c).width);
+            (*c).clip_r = cols as i32;
+            ptr::write_bytes(scratch as *mut u8, 0, clear_bytes);
             draw_flash_overlays(
                 c,
                 d,
@@ -4636,8 +4898,6 @@ unsafe fn wc_flash_text(
                 ptr::null(),
                 true,
             );
-            let rows = (height - y).min((*c).height);
-            let cols = (width - x).min((*c).width);
             for row in 0..rows {
                 ptr::copy_nonoverlapping(
                     scratch.add((row as usize) * ((*c).width as usize)),
@@ -5051,9 +5311,10 @@ unsafe fn draw_transformed_text(
         );
         return;
     }
-    let stage_bytes = wc_stage_bytes(c);
+    let max_rows = height.min((*c).height);
+    let scratch_bytes = (max_rows as usize) * ((*c).width as usize) * size_of::<u32>();
     let plane = c_malloc((width as usize) * (height as usize) * size_of::<u32>()) as *mut u32;
-    let scratch = c_malloc(stage_bytes) as *mut u32;
+    let scratch = c_malloc(scratch_bytes.max(4)) as *mut u32;
     if plane.is_null() || scratch.is_null() {
         c_free(plane as *mut u8);
         c_free(scratch as *mut u8);
@@ -5076,12 +5337,15 @@ unsafe fn draw_transformed_text(
     (*c).film_transform_count = 0;
     let mut y = 0u32;
     while y < height && !(*(*d).values).failed {
+        let rows = (height - y).min((*c).height);
+        let clear_bytes = (rows as usize) * ((*c).width as usize) * size_of::<u32>();
+        (*c).clip_b = rows as i32;
         let mut x = 0u32;
         while x < width && !(*(*d).values).failed {
-            ptr::write_bytes(scratch as *mut u8, 0, stage_bytes);
-            draw_sprite(c, d, channel, &flat, -(x as i32), -(y as i32));
-            let rows = (height - y).min((*c).height);
             let cols = (width - x).min((*c).width);
+            (*c).clip_r = cols as i32;
+            ptr::write_bytes(scratch as *mut u8, 0, clear_bytes);
+            draw_sprite(c, d, channel, &flat, -(x as i32), -(y as i32));
             for row in 0..rows {
                 ptr::copy_nonoverlapping(
                     scratch.add((row as usize) * ((*c).width as usize)),
@@ -5419,7 +5683,6 @@ unsafe fn draw_sprite(
             c_free(key.data);
             return;
         }
-        let stage_bytes = wc_stage_bytes(c);
         let mut plane =
             c_malloc((crop.width as usize) * (crop.height as usize) * size_of::<u32>()) as *mut u32;
         if (*c).film_scratch[(*c).film_depth as usize].is_null() {
@@ -5450,9 +5713,14 @@ unsafe fn draw_sprite(
         (*c).target = (*c).film_scratch[depth_idx];
         let mut top = 0u32;
         while top < crop.height && !(*values).failed {
+            let tile_rows = (crop.height - top).min((*c).height);
+            let clear_bytes = (tile_rows as usize) * ((*c).width as usize) * size_of::<u32>();
+            (*c).clip_b = tile_rows as i32;
             let mut left = 0u32;
             while left < crop.width && !(*values).failed {
-                ptr::write_bytes(target(c) as *mut u8, 0, stage_bytes);
+                let tile_cols = (crop.width - left).min((*c).width);
+                (*c).clip_r = tile_cols as i32;
+                ptr::write_bytes(target(c) as *mut u8, 0, clear_bytes);
                 for layer_idx in 0..usize::from((*frame).count) {
                     if (*values).failed {
                         break;
@@ -6278,13 +6546,32 @@ unsafe fn draw_sprite(
         }
         wc_gpu_prepare_cpu(c, shape_l, shape_t, shape_r, shape_b);
         let mapped_shape = transformed || (d10 && (*c).film_transform_count != 0);
+        let shape_quad_uv = if transformed {
+            QuadUv::new(&shape_quad)
+        } else {
+            QuadUv::new(&[0.0; 8])
+        };
         let tgt = target(c);
         let cw = (*c).width as usize;
         for y in shape_t..shape_b {
             let mut spans = [shape_l - l, shape_r - l, 0, 0];
+            let mut stroke_spans = [0i32; 4];
+            let mut stroke_n = 0u32;
             let n = if mapped_shape {
                 1
             } else {
+                if filled && line != 0 {
+                    stroke_n = dg_shape_spans(
+                        kind,
+                        shape_width,
+                        shape_height,
+                        y - t,
+                        line,
+                        false,
+                        reverse_line,
+                        stroke_spans.as_mut_ptr(),
+                    );
+                }
                 dg_shape_spans(
                     kind,
                     r - l,
@@ -6344,11 +6631,9 @@ unsafe fn draw_sprite(
                         }
                     }
                     if transformed {
-                        let mut u = 0.0f32;
-                        let mut v = 0.0f32;
-                        if !dg_quad_uv(shape_quad.as_ptr(), sample_x, sample_y, &mut u, &mut v) {
+                        let Some((mut u, mut v)) = shape_quad_uv.eval(sample_x, sample_y) else {
                             continue;
-                        }
+                        };
                         if modern && (*s).custom_quad {
                             if (*s).flip_h {
                                 u = 1.0 - u;
@@ -6382,18 +6667,27 @@ unsafe fn draw_sprite(
                     }
                     let stage_x = (sample_x.floor() as i32) - ox;
                     let stage_y = (sample_y.floor() as i32) - oy;
-                    let stroke = filled
-                        && line != 0
-                        && dg_shape_contains(
-                            kind,
-                            shape_width,
-                            shape_height,
-                            shape_x,
-                            shape_y,
-                            line,
-                            false,
-                            reverse_line,
-                        );
+                    let stroke = if filled && line != 0 {
+                        if !mapped_shape {
+                            (stroke_n >= 1 && shape_x >= stroke_spans[0] && shape_x < stroke_spans[1])
+                                || (stroke_n >= 2
+                                    && shape_x >= stroke_spans[2]
+                                    && shape_x < stroke_spans[3])
+                        } else {
+                            dg_shape_contains(
+                                kind,
+                                shape_width,
+                                shape_height,
+                                shape_x,
+                                shape_y,
+                                line,
+                                false,
+                                reverse_line,
+                            )
+                        }
+                    } else {
+                        false
+                    };
                     let bit = stroke || dg_shape_pattern(pattern, stage_x, stage_y);
                     let use_tile = !tile.is_null() && !stroke;
                     let mut sample = 0u32;

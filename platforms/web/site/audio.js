@@ -157,8 +157,8 @@ function parseOggOpus(bytes) {
     descriptionBytes: packets[0], chunks, data,
   };
 }
-export async function decodeOggOpusSound(context, bytes) {
-  return decodeOpusPackets(context, parseOggOpus(bytes), true);
+export async function decodeOggOpusSound(context, bytes, parsed = null) {
+  return decodeOpusPackets(context, parsed ?? parseOggOpus(bytes), true);
 }
 const OGG_PRIME_PACKETS = 35; // 700 ms decoded -> 600 ms exact prime window
 const OGG_PRIME_FRAMES = 28800; // 0.600 s at 48 kHz
@@ -264,13 +264,13 @@ export class AudioEngine {
     wav.channels.forEach((samples, c) => buffer.copyToChannel(samples, c));
     return this.keep(name, {buffer, rate: wav.rate, frames: wav.frames});
   }
-  whenLoaded(name) {
+  whenLoaded(name, parsedOgg = null) {
     const entry = this.buffers.get(name);
     if (entry) return Promise.resolve(entry);
     if (!this.decoding.has(name)) {
       const bytes = this.lookup(name);
       const decoding = (bytes ? (isOggOpus(bytes)
-        ? decodeOggOpusSound(this.context, bytes)
+        ? decodeOggOpusSound(this.context, bytes, parsedOgg)
         : decodeOpusSound(this.context, bytes)) : Promise.reject(new Error(`missing sound ${name}`)))
         .then((decoded) => this.keep(name, decoded))
         .finally(() => this.decoding.delete(name));
@@ -317,12 +317,13 @@ export class AudioEngine {
       console.warn(error);
     });
   }
-  playProgressiveOgg(channel, bytes, fullPromise, looping, loopStart, loopEnd) {
-    let parsed;
-    try {
-      parsed = parseOggOpus(bytes);
-    } catch {
-      return false;
+  playProgressiveOgg(channel, bytes, fullPromise, looping, loopStart, loopEnd, parsed = null) {
+    if (!parsed) {
+      try {
+        parsed = parseOggOpus(bytes);
+      } catch {
+        return false;
+      }
     }
     if (parsed.chunks.length <= OGG_PRIME_PACKETS || parsed.frames <= OGG_PRIME_FRAMES) {
       return false;
@@ -426,8 +427,10 @@ export class AudioEngine {
     if (!this.buffers.has(name) && typeof AudioDecoder !== "undefined") {
       const bytes = this.lookup(name);
       if (bytes && isOggOpus(bytes)) {
-        const full = this.whenLoaded(name);
-        if (this.playProgressiveOgg(channel, bytes, full, looping, loopStart, loopEnd)) return;
+        let parsed = null;
+        try { parsed = parseOggOpus(bytes); } catch { /* fall through */ }
+        const full = this.whenLoaded(name, parsed);
+        if (parsed && this.playProgressiveOgg(channel, bytes, full, looping, loopStart, loopEnd, parsed)) return;
       }
     }
     this.whenReady(channel, name, ({buffer, rate, frames}, offset) => {
@@ -452,8 +455,10 @@ export class AudioEngine {
     this.stop(channel);
     if (!bytes || channel >= this.voices.length) return;
     if (isOggOpus(bytes) && typeof AudioDecoder !== "undefined") {
-      const full = decodeOggOpusSound(this.context, bytes);
-      if (this.playProgressiveOgg(channel, bytes, full, false, 0, 0)) return;
+      let parsed = null;
+      try { parsed = parseOggOpus(bytes); } catch { /* fall through */ }
+      const full = decodeOggOpusSound(this.context, bytes, parsed);
+      if (parsed && this.playProgressiveOgg(channel, bytes, full, false, 0, 0, parsed)) return;
       const token = {requested: this.context.currentTime, pausedAt: null, held: 0};
       this.pending[channel] = token;
       full.then(({buffer}) => {

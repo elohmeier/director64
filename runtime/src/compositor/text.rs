@@ -545,7 +545,9 @@ pub unsafe extern "C" fn wc_draw_text(
                 slot = entry;
                 break;
             }
-            if (*entry).coverage.is_null() || (*entry).last < (*oldest).last {
+            if ((*entry).coverage.is_null() && (*entry).rgba.is_null())
+                || (*entry).last < (*oldest).last
+            {
                 oldest = entry;
             }
         }
@@ -774,32 +776,35 @@ pub unsafe extern "C" fn wc_draw_text(
         let stage_w = (*c).width as usize;
         let cov = (*slot).coverage;
         let rp = (*slot).runs;
-        for y in 0..visible_height {
-            if t + y < (*c).clip_t || t + y >= (*c).clip_b {
-                continue;
-            }
-            for x in 0..width {
-                if l + x < (*c).clip_l || l + x >= (*c).clip_r {
-                    continue;
-                }
-                let idx = ((y + scroll) as usize) * (width as usize) + (x as usize);
-                let coverage = u32::from(*cov.add(idx));
-                let run = if !rp.is_null() {
-                    u32::from(*rp.add(idx))
-                } else {
-                    0
-                };
-                if coverage != 0 {
-                    let rgb = if run != 0 && run <= run_count {
-                        (*runs.add((run - 1) as usize)).rgb
-                    } else {
-                        color
-                    };
-                    blend(
-                        dst_base.add(((t + y) as usize) * stage_w + ((l + x) as usize)),
-                        rgb,
-                        coverage * alpha / 255,
-                    );
+        let y_start = (0).max((*c).clip_t - t);
+        let y_end = visible_height.min((*c).clip_b - t);
+        let x_start = (0).max((*c).clip_l - l);
+        let x_end = width.min((*c).clip_r - l);
+        if y_start < y_end && x_start < x_end {
+            for y in y_start..y_end {
+                let src_row = ((y + scroll) as usize) * (width as usize);
+                let dst_row = ((t + y) as usize) * stage_w;
+                for x in x_start..x_end {
+                    let idx = src_row + (x as usize);
+                    let coverage = u32::from(*cov.add(idx));
+                    if coverage != 0 {
+                        let run = if !rp.is_null() {
+                            u32::from(*rp.add(idx))
+                        } else {
+                            0
+                        };
+                        let rgb = if run != 0 && run <= run_count {
+                            (*runs.add((run - 1) as usize)).rgb
+                        } else {
+                            color
+                        };
+                        let eff = if alpha == 255 {
+                            coverage
+                        } else {
+                            crate::director::imaging::dg_div255(coverage * alpha)
+                        };
+                        blend(dst_base.add(dst_row + ((l + x) as usize)), rgb, eff);
+                    }
                 }
             }
         }
@@ -1250,18 +1255,26 @@ pub unsafe extern "C" fn wc_member_text_formats(
         }
         let adjusted = &mut *ADJUSTED_FORMATS.get();
         ptr::copy_nonoverlapping(formats, adjusted.as_mut_ptr(), n_fmt);
+        let mut cached_sz: c_uint = 0;
+        let mut cached_font: u8 = 0;
         for f in &mut adjusted[..n_fmt] {
             if flags != 0 {
                 f.layout_flags |= flags as u16;
             }
             if f.font == 0 {
                 let sz = if f.size != 0 { c_uint::from(f.size) } else { 12 };
-                let fb = fallback_font_style(d, sz);
-                if fb.is_null() || (*fb).font_id == 0 {
-                    *count = 0;
-                    return ptr::null();
+                if sz == cached_sz && cached_font != 0 {
+                    f.font = cached_font;
+                } else {
+                    let fb = fallback_font_style(d, sz);
+                    if fb.is_null() || (*fb).font_id == 0 {
+                        *count = 0;
+                        return ptr::null();
+                    }
+                    cached_sz = sz;
+                    cached_font = (*fb).font_id;
+                    f.font = cached_font;
                 }
-                f.font = (*fb).font_id;
             }
         }
         adjusted.as_ptr()

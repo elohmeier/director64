@@ -850,6 +850,11 @@ pub struct d64_gl_t {
     transient_tex: GLuint,
     transient_w: c_uint,
     transient_h: c_uint,
+    bound_prog: GLuint,
+    sprite_inv_set: bool,
+    yuv_inv_set: bool,
+    present_filter_scene: GLenum,
+    present_filter_stage: GLenum,
     video_y_tex: GLuint,
     video_u_tex: GLuint,
     video_v_tex: GLuint,
@@ -1570,6 +1575,11 @@ unsafe fn destroy_gl_objects(gl: *mut d64_gl_t) {
             (*gl).transient_w = 0;
             (*gl).transient_h = 0;
         }
+        (*gl).bound_prog = 0;
+        (*gl).sprite_inv_set = false;
+        (*gl).yuv_inv_set = false;
+        (*gl).present_filter_scene = 0;
+        (*gl).present_filter_stage = 0;
         let vtex = [(*gl).video_y_tex, (*gl).video_u_tex, (*gl).video_v_tex];
         for &t in &vtex {
             if t != 0 {
@@ -1786,6 +1796,11 @@ unsafe extern "C" fn gl_begin_scene(ctx: *mut c_void, width: c_uint, height: c_u
         gl_sys::glEnable(GL_BLEND);
         gl_sys::glBlendEquation(GL_FUNC_ADD);
         gl_sys::glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+        gl_sys::glBindVertexArray((*gl).vao);
+        gl_sys::glActiveTexture(GL_TEXTURE0);
+        (*gl).bound_prog = 0;
+        (*gl).sprite_inv_set = false;
+        (*gl).yuv_inv_set = false;
         (*gl).scene_bound = true;
         true
     }
@@ -1852,15 +1867,20 @@ unsafe extern "C" fn gl_draw_bitmap(ctx: *mut c_void, cmd: *const wc_gpu_bitmap_
             (*cmd).clip_r - (*cmd).clip_l,
             (*cmd).clip_b - (*cmd).clip_t,
         );
-        gl_sys::glUseProgram((*gl).sprite_prog);
-        gl_sys::glUniform2f(
-            (*gl).loc_inv_stage,
-            2.0 / (*gl).stage_w as f32,
-            2.0 / (*gl).stage_h as f32,
-        );
-        gl_sys::glActiveTexture(GL_TEXTURE0);
+        if (*gl).bound_prog != (*gl).sprite_prog {
+            gl_sys::glUseProgram((*gl).sprite_prog);
+            (*gl).bound_prog = (*gl).sprite_prog;
+            if !(*gl).sprite_inv_set {
+                gl_sys::glUniform2f(
+                    (*gl).loc_inv_stage,
+                    2.0 / (*gl).stage_w as f32,
+                    2.0 / (*gl).stage_h as f32,
+                );
+                gl_sys::glUniform1i((*gl).loc_tex, 0);
+                (*gl).sprite_inv_set = true;
+            }
+        }
         gl_sys::glBindTexture(GL_TEXTURE_2D, tex);
-        gl_sys::glUniform1i((*gl).loc_tex, 0);
         gl_sys::glUniform2i(
             (*gl).loc_src_size,
             (*cmd).source_width as GLint,
@@ -1933,9 +1953,7 @@ unsafe extern "C" fn gl_draw_bitmap(ctx: *mut c_void, cmd: *const wc_gpu_bitmap_
             ]
         };
         gl_sys::glUniform2fv((*gl).loc_quad, 4, quad.as_ptr());
-        gl_sys::glBindVertexArray((*gl).vao);
         gl_sys::glDrawArrays(GL_TRIANGLES, 0, 6);
-        gl_sys::glBindVertexArray(0);
         true
     }
 }
@@ -2060,12 +2078,21 @@ unsafe extern "C" fn gl_draw_video_yuv(ctx: *mut c_void, cmd: *const wc_gpu_vide
             (*cmd).clip_r - (*cmd).clip_l,
             (*cmd).clip_b - (*cmd).clip_t,
         );
-        gl_sys::glUseProgram((*gl).yuv_prog);
-        gl_sys::glUniform2f(
-            (*gl).loc_yuv_inv_stage,
-            2.0 / (*gl).stage_w as f32,
-            2.0 / (*gl).stage_h as f32,
-        );
+        if (*gl).bound_prog != (*gl).yuv_prog {
+            gl_sys::glUseProgram((*gl).yuv_prog);
+            (*gl).bound_prog = (*gl).yuv_prog;
+            if !(*gl).yuv_inv_set {
+                gl_sys::glUniform2f(
+                    (*gl).loc_yuv_inv_stage,
+                    2.0 / (*gl).stage_w as f32,
+                    2.0 / (*gl).stage_h as f32,
+                );
+                gl_sys::glUniform1i((*gl).loc_yuv_y, 0);
+                gl_sys::glUniform1i((*gl).loc_yuv_u, 1);
+                gl_sys::glUniform1i((*gl).loc_yuv_v, 2);
+                (*gl).yuv_inv_set = true;
+            }
+        }
         let quad: [f32; 8] = if (*cmd).has_quad {
             (*cmd).quad
         } else {
@@ -2083,13 +2110,10 @@ unsafe extern "C" fn gl_draw_video_yuv(ctx: *mut c_void, cmd: *const wc_gpu_vide
         gl_sys::glUniform2fv((*gl).loc_yuv_quad, 4, quad.as_ptr());
         gl_sys::glActiveTexture(GL_TEXTURE0);
         gl_sys::glBindTexture(GL_TEXTURE_2D, (*gl).video_y_tex);
-        gl_sys::glUniform1i((*gl).loc_yuv_y, 0);
         gl_sys::glActiveTexture(GL_TEXTURE1);
         gl_sys::glBindTexture(GL_TEXTURE_2D, (*gl).video_u_tex);
-        gl_sys::glUniform1i((*gl).loc_yuv_u, 1);
         gl_sys::glActiveTexture(GL_TEXTURE2);
         gl_sys::glBindTexture(GL_TEXTURE_2D, (*gl).video_v_tex);
-        gl_sys::glUniform1i((*gl).loc_yuv_v, 2);
         gl_sys::glUniform2i(
             (*gl).loc_yuv_size,
             (*cmd).width as GLint,
@@ -2102,9 +2126,7 @@ unsafe extern "C" fn gl_draw_video_yuv(ctx: *mut c_void, cmd: *const wc_gpu_vide
             if (*cmd).flip_v { 1 } else { 0 },
         );
         gl_sys::glUniform1ui((*gl).loc_yuv_opacity, (*cmd).opacity);
-        gl_sys::glBindVertexArray((*gl).vao);
         gl_sys::glDrawArrays(GL_TRIANGLES, 0, 6);
-        gl_sys::glBindVertexArray(0);
         gl_sys::glActiveTexture(GL_TEXTURE0);
         true
     }
@@ -2214,8 +2236,10 @@ unsafe extern "C" fn gl_end_scene(ctx: *mut c_void) {
         if !(*gl).scene_bound {
             return;
         }
+        gl_sys::glBindVertexArray(0);
         gl_sys::glDisable(GL_SCISSOR_TEST);
         gl_sys::glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        (*gl).bound_prog = 0;
         (*gl).scene_bound = false;
     }
 }
@@ -2375,8 +2399,17 @@ unsafe fn present_to_default_fb(
         } else {
             GL_LINEAR
         };
-        gl_sys::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter as GLint);
-        gl_sys::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter as GLint);
+        let cached_filter = if gpu_rendered {
+            &mut (*gl).present_filter_scene
+        } else {
+            &mut (*gl).present_filter_stage
+        };
+        if *cached_filter != filter {
+            gl_sys::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter as GLint);
+            gl_sys::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter as GLint);
+            *cached_filter = filter;
+        }
+        (*gl).bound_prog = 0;
         gl_sys::glUniform1i((*gl).loc_present_tex, 0);
         gl_sys::glBindVertexArray((*gl).vao);
         gl_sys::glDrawArrays(GL_TRIANGLES, 0, 3);
