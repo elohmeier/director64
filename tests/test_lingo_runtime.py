@@ -747,3 +747,52 @@ int main(int argc,char **argv) {
 }
 '''
     run_lingo(tmp_path, source, body, version=version, extended=True)
+
+
+@pytest.mark.parametrize("version", [600, 850])
+def test_modal_expressions_resume_once_with_saved_operands(tmp_path, version):
+    source = """-- cast: Internal; member: 1; type: MovieScript; name: fixture
+global path, cancelled, finished
+on start
+  finished = 0
+  set path to "prefix/" & choose()
+  set cancelled to baGetFilename("open", "", "", "", 0, "Open", 0)
+  set finished to finished + 1
+end
+on choose
+  return displayOpen(new(xtra("fileio")))
+end
+"""
+    run_lingo(tmp_path, source, r"""
+#include "director.h"
+#include "user_files.h"
+static lv_runtime_t r;
+static dg_runtime_t d;
+static lv_t global(const char *name) {
+    int index=lv_global_id(&r,name);
+    assert(index>=0);
+    return r.globals[index];
+}
+int main(int argc, char **argv) {
+    (void)argc;
+    load_fixture(argv[1]);
+    dg_user_reset();
+    dg_init(&d,&r,(dg_platform_t){0},NULL,global_names,global_count,1);
+    r.current=fixture;
+    assert(lv_start(&r,fixture,"start",1,0,NULL));
+    assert(lv_run(&r,500) && r.yielded && dg_user_request());
+    unsigned id=dg_user_request()->id;
+    lv_collect(&r);
+    assert(lv_run(&r,500) && r.yielded && dg_user_request()->id==id);
+    assert(dg_user_reply(id,"input.txt",NULL,0,NULL,0,0));
+    assert(lv_run(&r,500) && r.yielded && dg_user_request());
+    const char *path=lv_cstr(&r,global("path"));
+    assert(!strncmp(path,"prefix/",7) && strstr(path,"input.txt"));
+    assert(dg_user_request()->id!=id && lv_integer(&r,global("finished"))==0);
+    assert(dg_user_cancel(dg_user_request()->id));
+    assert(lv_run(&r,500) && !r.depth && !dg_user_request());
+    assert(lv_type(global("cancelled"))==LV_STRING && !*lv_cstr(&r,global("cancelled")));
+    assert(lv_integer(&r,global("finished"))==1);
+    dg_user_reset();
+}
+""", version=version, extended=True)

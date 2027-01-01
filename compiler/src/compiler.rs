@@ -150,6 +150,16 @@ fn special_call(name: &str) -> bool {
     matches!(name, "do" | "new" | "call" | "save")
 }
 
+/// Function-style host calls can install a wait frame in user_files.rs.
+/// Method expressions already use this continuation path unconditionally.
+fn waits_for_player(name: &str) -> bool {
+    matches!(name,
+        "displayopen" | "displaysave" | "closefile" | "dispose"
+        | "filesaveasdialog" | "fx_filesaveasdialog" | "fx_fileopendialog" | "bagetfilename"
+        | "print" | "printpreview" | "exportjpg" | "exportpng" | "imagesavetofile" | "stagetofile"
+    )
+}
+
 pub struct Compiler<'a> {
     handler: Handler,
     globals: &'a HashMap<String, usize>,
@@ -593,7 +603,7 @@ impl<'a> Compiler<'a> {
                         self.text_property_owner(argument,"hilite")?;
                     } else {self.expr(argument)?;}
                 }
-                if self.custom_calls.contains(name) {
+                if self.custom_calls.contains(name) || waits_for_player(name) {
                     // An expression handler can show a dialogue and wait for
                     // input. The state splits at the call; the values beneath
                     // the arguments simply stay on the rooted stack across
