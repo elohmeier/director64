@@ -1961,14 +1961,16 @@ unsafe fn load_vectors(l: &mut Loader<'_>) -> bool {
                 if handles.is_null() || hflags.is_null() {
                     return false;
                 }
+                let mut point_count = 0;
                 for k in 0..vertices {
                     if l.reader.failed {
                         break;
                     }
                     let mask = l.reader.u8();
-                    if mask > 3 {
+                    if mask > 4 {
                         return l.reader.fail("invalid vector handle mask");
                     }
+                    point_count += usize::from(mask != 4);
                     *hflags.add(k) = mask;
                     for j in 0..4usize {
                         let c = l.reader.f64();
@@ -1977,6 +1979,9 @@ unsafe fn load_vectors(l: &mut Loader<'_>) -> bool {
                         }
                         *handles.add(k * 4 + j) = c;
                     }
+                }
+                if point_count < 2 {
+                    return l.reader.fail("invalid vector vertex count");
                 }
                 (*v).handles = handles;
                 (*v).handle_flags = hflags;

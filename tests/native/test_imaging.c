@@ -110,8 +110,7 @@ static void vector_patches(void) {
   lv_set(&values,NULL,"vertexlist",alpha_member,lv_list(&values,3,
       (lv_t[]){vertex(0,0),vertex(1,0),vertex(0,1)},false));
   assert(pixel(saved_alpha,4,4)==0);
-  // member.addVertex(index, point) inserts a vertex and re-renders; [#newCurve]
-  // markers in vertexList are accepted (Loewenzahn 7 Fotolabor lasso).
+  // Inserting before [#newCurve] extends the first contour and preserves the separator.
   lv_t new_curve = lv_list(&values, 1, (lv_t[]){lv_symbol(&values, "newcurve")}, false);
   lv_set(&values, NULL, "vertexlist", alpha_member,
          lv_list(&values, 3, (lv_t[]){vertex(0, 0), vertex(6, 0), new_curve}, false));
@@ -119,7 +118,10 @@ static void vector_patches(void) {
   call("addvertex", 3, (lv_t[]){alpha_member, lv_num(3), lv_point(&values, 0, 6)});
   assert(!values.failed);
   lv_t after_add = lv_get(&values, NULL, "vertexlist", alpha_member);
-  assert(lv_count(&values, after_add) == 3);
+  assert(lv_count(&values, after_add) == 4);
+  lv_t separator = lv_at(&values, after_add, 4);
+  assert(lv_count(&values, separator) == 1);
+  assert(lv_id(lv_at(&values, separator, 1)) == lv_id(lv_at(&values, new_curve, 1)));
   lv_t third = lv_get(&values, NULL, "vertex", lv_at(&values, after_add, 3));
   assert(lv_integer(&values, lv_at(&values, third, 2)) == 6);
 }

@@ -222,17 +222,18 @@ frames strictly increase, and the loader requires exact byte consumption.
 Script, tempo, delay and behavior fields stay zero for film children. Native
 tracks and expanded Flash frames cannot coexist on one member.
 
-Optional `VECT` records retain editable straight vector polygons without
-changing the `MOVI` layout. The section begins with a u32 record count. Each
-record stores member ID u32, vertex count u16 (2..1024), flags u8 (fill 1,
-closed 2), reserved zero u8, stroke width f64 (0..255), stroke RGB u32 and fill
-RGB u32 (each 0xRRGGBB), followed by horizontal/vertical f64 pairs. Coordinates
-must be finite and within +/-65535. Missing, repeated or non-vector member IDs
-are rejected. Valid empty editor templates, compound paths separated by
-`[#newCurve]`, and Bezier vertices with `handle1`/`handle2` retain their original
-static SWF raster rather than an invented editable polygon. A package without
-this section retains its static raster artwork;
-attempting a live vertex edit without retained metadata fails explicitly.
+Optional `VECT` records retain editable vector paths alongside the static SWF
+raster. The section begins with a u32 record count. Each record stores member ID
+u32, vertex list length u16 (2..1024), flags u8 (fill 1, closed 2, fixed
+registration point 4, extra vertex data 8), reserved zero u8, stroke width f64
+(0..255), stroke and fill RGB u32 (each 0xRRGGBB), and horizontal/vertical f64
+pairs. When flag 8 is set, each list entry additionally has a u8 mask and four
+f64 coordinates for `handle1` and `handle2`. Mask bits 0 and 1 mark the
+corresponding handles as present. Mask value 4 represents a `[#newCurve]`
+separator with unused coordinates. Coordinates must be finite and within
++/-65535. A list must contain at least two vertices. The loader rejects
+missing, repeated or non-vector member IDs. Empty and single-point source
+templates retain their static raster. A live edit requires retained metadata.
 
 The optional `TRAN` section preserves transition cast descriptors without
 changing `MOVI`: u32 count, then count × (u32 member id; u16 duration in

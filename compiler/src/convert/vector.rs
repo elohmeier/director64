@@ -1,5 +1,5 @@
-//! Original vectorShape descriptor facts retained for live straight polygons.
-//! The FLSH v23/v26 descriptors store stroke/fill colors and a Lingo value list;
+//! Original vectorShape descriptor facts retained for live editing.
+//! FLSH descriptors store stroke/fill colors and a Lingo value list;
 //! Point values use Director's on-disk vertical/horizontal order. Raster SWF
 //! remains the original static presentation for shapes outside this subset.
 use serde_json::{Value, json};
@@ -77,7 +77,7 @@ pub fn vector_shape_model(payload: &[u8]) -> R<Option<Value>> {
             .map(|b| u32::from_be_bytes(b.try_into().unwrap()))
     };
     let version = word(8);
-    if payload.get(..4) != Some(b"FLSH") || !matches!(version, Some(23 | 26)) {
+    if payload.get(..4) != Some(b"FLSH") || !matches!(version, Some(22 | 23 | 26)) {
         return Ok(None);
     }
     if word(4) != Some(payload.len() as u32) || payload.len() < 236 {
@@ -118,17 +118,17 @@ pub fn vector_shape_model(payload: &[u8]) -> R<Option<Value>> {
     let mut vertices = Vec::new();
     let mut handles_out: Vec<Value> = Vec::new();
     let mut curved = false;
-    let mut compound = false;
+    let mut point_count = 0;
     for _ in 0..count {
         let kind = r.word()?;
         if kind == 7 {
             // Director stores a contour boundary as the one-element list
-            // [#newCurve], interspersed with vertex property lists. The
-            // original XMED SWF already retains its compound fill and holes.
+            // [#newCurve], interspersed with vertex property lists.
             if r.word()? != 1 || r.symbol()? != "newCurve" {
                 return Err("invalid vector contour separator".into());
             }
-            compound = true;
+            vertices.push(Value::Null);
+            handles_out.push(json!([0, 0, 0, 0, 0]));
             continue;
         }
         if kind != 10 {
@@ -163,6 +163,7 @@ pub fn vector_shape_model(payload: &[u8]) -> R<Option<Value>> {
         curved |= mask != 0;
         let (h1x, h1y) = h1.unwrap_or((0, 0));
         let (h2x, h2y) = h2.unwrap_or((0, 0));
+        point_count += 1;
         vertices.push(json!([x, y]));
         handles_out.push(json!([h1x, h1y, h2x, h2y, mask]));
     }
@@ -181,8 +182,8 @@ pub fn vector_shape_model(payload: &[u8]) -> R<Option<Value>> {
             return Ok(None);
         }
     }
-    // Empty/single-point editor templates and compound paths remain static SWF.
-    if vertices.len() < 2 || compound {
+    // Empty/single-point editor templates remain static SWF.
+    if point_count < 2 {
         return Ok(None);
     }
     let center_reg_point = word(16).is_none_or(|v| v != 0);

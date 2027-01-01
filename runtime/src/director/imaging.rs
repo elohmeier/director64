@@ -1627,6 +1627,8 @@ unsafe fn imaging_pixel_index(
 // Live vector shape vertices & rasterization
 // ---------------------------------------------------------------------------
 
+const VECTOR_NEW_CURVE: u8 = 4;
+
 unsafe fn imaging_vector_get(d: *mut dg_runtime_t, member: u32, out: *mut lv_t) -> bool {
     unsafe {
         let m = dg_member(d, member);
@@ -1673,6 +1675,11 @@ unsafe fn imaging_vector_get(d: *mut dg_runtime_t, member: u32, out: *mut lv_t) 
         }
         let mut vertices = Vec::with_capacity(count as usize);
         for i in 0..count as usize {
+            if !hflags.is_null() && *hflags.add(i) == VECTOR_NEW_CURVE {
+                let separator = lv_symbol((*d).values, c"newCurve".as_ptr());
+                vertices.push(lv_list((*d).values, 1, &separator, false));
+                continue;
+            }
             let mut pairs = [0 as lv_t; 6];
             let mut n = 0usize;
             pairs[n] = lv_symbol((*d).values, c"vertex".as_ptr());
@@ -1768,104 +1775,64 @@ unsafe fn imaging_polygon_stroke(
     }
 }
 
-unsafe fn imaging_vector_flatten(
-    points: *const f64,
-    handles: *const f64,
-    hflags: *const u8,
-    count: u32,
+fn imaging_vector_flatten<'a>(
+    points: &'a [[f64; 2]],
+    handles: Option<&[[f64; 4]]>,
+    flags: &[u8],
     closed: bool,
-    out_count: &mut u32,
-) -> *mut f64 {
-    unsafe {
-        if handles.is_null() || hflags.is_null() || count == 0 {
-            *out_count = count;
-            return core::ptr::null_mut();
-        }
-        let mut any_curve = false;
-        let segs = if closed {
-            count
-        } else {
-            count.saturating_sub(1)
-        };
-        for i in 0..segs as usize {
-            let j = (i + 1) % (count as usize);
-            if ((*hflags.add(i) & 1) != 0
-                && (*handles.add(i * 4) != 0.0 || *handles.add(i * 4 + 1) != 0.0))
-                || ((*hflags.add(j) & 2) != 0
-                    && (*handles.add(j * 4 + 2) != 0.0 || *handles.add(j * 4 + 3) != 0.0))
-            {
-                any_curve = true;
-                break;
-            }
-        }
-        if !any_curve {
-            *out_count = count;
-            return core::ptr::null_mut();
-        }
-        const STEPS: u32 = 16;
-        let cap = (segs as usize) * (STEPS as usize) + 1;
-        let flat = c_malloc(cap * 2 * core::mem::size_of::<f64>()) as *mut f64;
-        if flat.is_null() {
-            *out_count = 0;
-            return core::ptr::null_mut();
-        }
-        let mut n = 0usize;
-        for i in 0..segs as usize {
-            let j = (i + 1) % (count as usize);
-            let x0 = *points.add(i * 2);
-            let y0 = *points.add(i * 2 + 1);
-            let x3 = *points.add(j * 2);
-            let y3 = *points.add(j * 2 + 1);
-            let curved = ((*hflags.add(i) & 1) != 0
-                && (*handles.add(i * 4) != 0.0 || *handles.add(i * 4 + 1) != 0.0))
-                || ((*hflags.add(j) & 2) != 0
-                    && (*handles.add(j * 4 + 2) != 0.0 || *handles.add(j * 4 + 3) != 0.0));
-            if !curved {
-                *flat.add(n * 2) = x0;
-                *flat.add(n * 2 + 1) = y0;
-                n += 1;
-            } else {
-                let x1 = x0 + if (*hflags.add(i) & 1) != 0 { *handles.add(i * 4) } else { 0.0 };
-                let y1 = y0
-                    + if (*hflags.add(i) & 1) != 0 {
-                        *handles.add(i * 4 + 1)
-                    } else {
-                        0.0
-                    };
-                let x2 = x3
-                    + if (*hflags.add(j) & 2) != 0 {
-                        *handles.add(j * 4 + 2)
-                    } else {
-                        0.0
-                    };
-                let y2 = y3
-                    + if (*hflags.add(j) & 2) != 0 {
-                        *handles.add(j * 4 + 3)
-                    } else {
-                        0.0
-                    };
-                for s in 0..STEPS {
-                    let t = f64::from(s) / f64::from(STEPS);
-                    let u = 1.0 - t;
-                    let b0 = u * u * u;
-                    let b1 = 3.0 * u * u * t;
-                    let b2 = 3.0 * u * t * t;
-                    let b3 = t * t * t;
-                    *flat.add(n * 2) = b0 * x0 + b1 * x1 + b2 * x2 + b3 * x3;
-                    *flat.add(n * 2 + 1) = b0 * y0 + b1 * y1 + b2 * y2 + b3 * y3;
-                    n += 1;
-                }
-            }
-        }
-        if !closed {
-            let last = (count - 1) as usize;
-            *flat.add(n * 2) = *points.add(last * 2);
-            *flat.add(n * 2 + 1) = *points.add(last * 2 + 1);
-            n += 1;
-        }
-        *out_count = n as u32;
-        flat
+) -> std::borrow::Cow<'a, [[f64; 2]]> {
+    use std::borrow::Cow;
+
+    let Some(handles) = handles else {
+        return Cow::Borrowed(points);
+    };
+    if flags.iter().all(|&flag| flag == 0) {
+        return Cow::Borrowed(points);
     }
+    let segments = if closed {
+        points.len()
+    } else {
+        points.len() - 1
+    };
+    let mut flat = Vec::new();
+    for i in 0..segments {
+        let j = (i + 1) % points.len();
+        let [x0, y0] = points[i];
+        let [x3, y3] = points[j];
+        let [h1x, h1y] = if flags[i] & 1 != 0 {
+            [handles[i][0], handles[i][1]]
+        } else {
+            [0.0, 0.0]
+        };
+        let [h2x, h2y] = if flags[j] & 2 != 0 {
+            [handles[j][2], handles[j][3]]
+        } else {
+            [0.0, 0.0]
+        };
+        if [h1x, h1y, h2x, h2y] == [0.0; 4] {
+            flat.push(points[i]);
+            continue;
+        }
+        let (x1, y1) = (x0 + h1x, y0 + h1y);
+        let (x2, y2) = (x3 + h2x, y3 + h2y);
+        const STEPS: u32 = 16;
+        for step in 0..STEPS {
+            let t = f64::from(step) / f64::from(STEPS);
+            let u = 1.0 - t;
+            let b0 = u * u * u;
+            let b1 = 3.0 * u * u * t;
+            let b2 = 3.0 * u * t * t;
+            let b3 = t * t * t;
+            flat.push([
+                b0 * x0 + b1 * x1 + b2 * x2 + b3 * x3,
+                b0 * y0 + b1 * y1 + b2 * y2 + b3 * y3,
+            ]);
+        }
+    }
+    if !closed {
+        flat.push(points[points.len() - 1]);
+    }
+    Cow::Owned(flat)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1883,27 +1850,44 @@ unsafe fn imaging_vector_render(
         let mem = dg_member(d, member);
         let v = (*mem).vector_shape;
         let old = dg_imaging_member(d, member);
-        let mut rcount = count;
-        let flat = imaging_vector_flatten(points, handles, hflags, count, (*v).closed, &mut rcount);
-        if rcount == 0 {
-            c_free(points as *mut u8);
-            c_free(handles as *mut u8);
+        let vertices = core::slice::from_raw_parts(points.cast::<[f64; 2]>(), count as usize);
+        let flags = (!hflags.is_null()).then(|| core::slice::from_raw_parts(hflags, count as usize));
+        let controls = (!handles.is_null()).then(|| {
+            core::slice::from_raw_parts(handles.cast::<[f64; 4]>(), count as usize)
+        });
+        let contours = if let Some(flags) = flags {
+            flags
+                .split(|&flag| flag == VECTOR_NEW_CURVE)
+                .filter(|flags| !flags.is_empty())
+                .map(|path| {
+                    let start = path.as_ptr().offset_from(flags.as_ptr()) as usize;
+                    let range = start..start + path.len();
+                    imaging_vector_flatten(
+                        &vertices[range.clone()],
+                        controls.map(|handles| &handles[range]),
+                        path,
+                        (*v).closed,
+                    )
+                })
+                .collect::<Vec<_>>()
+        } else {
+            vec![std::borrow::Cow::Borrowed(vertices)]
+        };
+        let mut bounds = contours.iter().flat_map(|path| path.iter());
+        let Some(&[mut l, mut t]) = bounds.next() else {
+            c_free(points.cast());
+            c_free(handles.cast());
             c_free(hflags);
-            lv_fail((*d).values, c"vector curve allocation failed".as_ptr());
+            lv_fail((*d).values, c"invalid vector vertexList".as_ptr());
             return true;
-        }
-        let rpts: *const f64 = if !flat.is_null() { flat } else { points };
-        let mut l = *rpts;
+        };
         let mut r = l;
-        let mut t = *rpts.add(1);
         let mut b = t;
-        for i in 1..rcount as usize {
-            let px = *rpts.add(i * 2);
-            let py = *rpts.add(i * 2 + 1);
-            l = l.min(px);
-            r = r.max(px);
-            t = t.min(py);
-            b = b.max(py);
+        for &[x, y] in bounds {
+            l = l.min(x);
+            r = r.max(x);
+            t = t.min(y);
+            b = b.max(y);
         }
         let pad = (*v).stroke_width;
         let left = (l - pad).floor() as i32;
@@ -1916,7 +1900,6 @@ unsafe fn imaging_vector_render(
             .saturating_add(imaging_bytes(d) as u64)
             .saturating_add((count as u64) * 2 * (core::mem::size_of::<f64>() as u64));
         if right < left || bottom < top || est_bytes > IMAGE_BUDGET {
-            c_free(flat as *mut u8);
             c_free(points as *mut u8);
             c_free(handles as *mut u8);
             c_free(hflags);
@@ -1925,7 +1908,6 @@ unsafe fn imaging_vector_render(
         }
         let p = dg_imaging_new(d, right - left, bottom - top, 32);
         if p.is_null() {
-            c_free(flat as *mut u8);
             c_free(points as *mut u8);
             c_free(handles as *mut u8);
             c_free(hflags);
@@ -1965,16 +1947,26 @@ unsafe fn imaging_vector_render(
                     for sx in 0..4u32 {
                         let px = f64::from(left) + (x as f64) + (f64::from(sx) + 0.5) / 4.0;
                         let py = f64::from(top) + (y as f64) + (f64::from(sy) + 0.5) / 4.0;
-                        let edge = imaging_polygon_stroke(
-                            rpts,
-                            rcount,
-                            (*v).closed,
-                            (*v).stroke_width / 2.0,
-                            px,
-                            py,
-                        );
-                        let inside =
-                            (*v).filled && imaging_polygon_inside(rpts, rcount, px, py);
+                        let mut edge = false;
+                        let mut inside = false;
+                        for path in &contours {
+                            let path_points = path.as_ptr().cast::<f64>();
+                            let path_count = path.len() as u32;
+                            if imaging_polygon_stroke(
+                                path_points,
+                                path_count,
+                                (*v).closed,
+                                (*v).stroke_width / 2.0,
+                                px,
+                                py,
+                            ) {
+                                edge = true;
+                                break;
+                            }
+                            if (*v).filled {
+                                inside ^= imaging_polygon_inside(path_points, path_count, px, py);
+                            }
+                        }
                         if !edge && !inside {
                             continue;
                         }
@@ -1995,7 +1987,6 @@ unsafe fn imaging_vector_render(
                 *(*p).image.pixels.add(y * pw + x) = pixel;
             }
         }
-        c_free(flat as *mut u8);
         if !old.is_null() {
             (*old).member = 0;
         }
@@ -2041,7 +2032,7 @@ unsafe fn imaging_vector_set(d: *mut dg_runtime_t, member: u32, value: lv_t) -> 
             lv_fail((*d).values, c"invalid vector vertexList".as_ptr());
             return true;
         }
-        let points = c_malloc((raw_count as usize) * 2 * core::mem::size_of::<f64>()) as *mut f64;
+        let points = c_calloc((raw_count as usize) * 2, core::mem::size_of::<f64>()) as *mut f64;
         let mut handles =
             c_calloc((raw_count as usize) * 4, core::mem::size_of::<f64>()) as *mut f64;
         let mut hflags = c_calloc(raw_count as usize, 1);
@@ -2052,14 +2043,16 @@ unsafe fn imaging_vector_set(d: *mut dg_runtime_t, member: u32, value: lv_t) -> 
             lv_fail((*d).values, c"vector vertex allocation failed".as_ptr());
             return true;
         }
-        let mut any_handles = false;
-        let mut count = 0u32;
+        let mut has_flags = false;
+        let mut point_count = 0;
         for i in 0..raw_count {
             let vertex = lv_at((*d).values, value, i + 1);
             if lv_type(vertex) == LV_LIST
                 && lv_count((*d).values, vertex) == 1
                 && cstr_eq_ci(lv_cstr((*d).values, lv_at((*d).values, vertex, 1)), b"newcurve")
             {
+                *hflags.add(i as usize) = VECTOR_NEW_CURVE;
+                has_flags = true;
                 continue;
             }
             let props = if lv_type(vertex) == LV_PROPLIST {
@@ -2084,7 +2077,7 @@ unsafe fn imaging_vector_set(d: *mut dg_runtime_t, member: u32, value: lv_t) -> 
                 lv_fail((*d).values, c"invalid vector vertex coordinate".as_ptr());
                 return true;
             }
-            let idx = count as usize;
+            let idx = i as usize;
             *points.add(idx * 2) = px;
             *points.add(idx * 2 + 1) = py;
             let mut matched = 1u32;
@@ -2102,7 +2095,7 @@ unsafe fn imaging_vector_set(d: *mut dg_runtime_t, member: u32, value: lv_t) -> 
                 *handles.add(idx * 4) = hx;
                 *handles.add(idx * 4 + 1) = hy;
                 *hflags.add(idx) |= 1;
-                any_handles = true;
+                has_flags = true;
                 matched += 1;
             }
             let h2 = imaging_option(d, vertex, c"handle2".as_ptr());
@@ -2119,7 +2112,7 @@ unsafe fn imaging_vector_set(d: *mut dg_runtime_t, member: u32, value: lv_t) -> 
                 *handles.add(idx * 4 + 2) = hx;
                 *handles.add(idx * 4 + 3) = hy;
                 *hflags.add(idx) |= 2;
-                any_handles = true;
+                has_flags = true;
                 matched += 1;
             }
             if matched != props {
@@ -2132,16 +2125,16 @@ unsafe fn imaging_vector_set(d: *mut dg_runtime_t, member: u32, value: lv_t) -> 
                 );
                 return true;
             }
-            count += 1;
+            point_count += 1;
         }
-        if count < 2 {
+        if point_count < 2 {
             c_free(points as *mut u8);
             c_free(handles as *mut u8);
             c_free(hflags);
             lv_fail((*d).values, c"invalid vector vertexList".as_ptr());
             return true;
         }
-        if !any_handles {
+        if !has_flags {
             c_free(handles as *mut u8);
             c_free(hflags);
             handles = core::ptr::null_mut();
@@ -2158,7 +2151,7 @@ unsafe fn imaging_vector_set(d: *mut dg_runtime_t, member: u32, value: lv_t) -> 
         } else {
             (*v).fill
         };
-        imaging_vector_render(d, member, points, handles, hflags, count, stroke, fill)
+        imaging_vector_render(d, member, points, handles, hflags, raw_count, stroke, fill)
     }
 }
 

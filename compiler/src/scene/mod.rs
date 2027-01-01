@@ -59,13 +59,18 @@ fn vector_shape(value: &Value) -> Result<Option<VectorShape>, String> {
     if value.is_null() { return Ok(None); }
     let vertices = value["vertices"].as_array().ok_or("invalid vector vertex list")?;
     if !(2..=1024).contains(&vertices.len()) { return Err("invalid vector vertex count".into()); }
+    let contours = vertices.iter().map(Value::is_null).collect::<Vec<_>>();
+    if contours.iter().filter(|&&separator| !separator).count() < 2 {
+        return Err("invalid vector vertex count".into());
+    }
     let vertices = vertices.iter().map(|v| {
+        if v.is_null() { return Ok((0.0, 0.0)); }
         let pair = v.as_array().filter(|v| v.len() == 2).ok_or("invalid vector vertex")?;
         let x = pair[0].as_f64().filter(|v| v.is_finite() && v.abs() <= 65535.0).ok_or("invalid vector x")?;
         let y = pair[1].as_f64().filter(|v| v.is_finite() && v.abs() <= 65535.0).ok_or("invalid vector y")?;
         Ok((x, y))
     }).collect::<Result<Vec<_>, String>>()?;
-    let handles = match value.get("handles") {
+    let mut handles = match value.get("handles") {
         None | Some(Value::Null) => None,
         Some(raw) => {
             let arr = raw.as_array().filter(|a| a.len() == vertices.len()).ok_or("invalid vector handle list")?;
@@ -78,6 +83,12 @@ fn vector_shape(value: &Value) -> Result<Option<VectorShape>, String> {
             Some(parsed)
         }
     };
+    if contours.contains(&true) {
+        let entries = handles.get_or_insert_with(|| vec![(0.0, 0.0, 0.0, 0.0, 0); vertices.len()]);
+        for (entry, separator) in entries.iter_mut().zip(contours) {
+            if separator { *entry = (0.0, 0.0, 0.0, 0.0, 4); }
+        }
+    }
     let width = value["strokeWidth"].as_f64().filter(|v| v.is_finite() && (0.0..=255.0).contains(v)).ok_or("invalid vector stroke width")?;
     let color = |name: &str| value[name].as_u64().filter(|v| *v <= 0xffffff).map(|v| v as u32).ok_or("invalid vector color");
     let fixed_reg_point = match value.get("centerRegPoint") {

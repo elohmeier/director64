@@ -1,6 +1,7 @@
 // Source-free live vector field feedback: resize an authored rectangle and
 // change stroke/fill before and after placement without recoloring snapshots.
 #include "compositor.h"
+#include "director_internal.h"
 #include "flash_runtime.h"
 #include <assert.h>
 #include <stdio.h>
@@ -194,6 +195,42 @@ int main(void) {
  lv_t readback2 = lv_get(&values, NULL, "vertexlist", fixed_owner);
  lv_t h1_rb2 = lv_get(&values, NULL, "handle1", lv_at(&values, readback2, 1));
  assert(lv_integer(&values, lv_at(&values, h1_rb2, 2)) == 20);
+
+ // A compound polygon retains its hole and leaves no edge between contours.
+ const int contours[8][2] = {{-16,-12},{16,-12},{16,12},{-16,12},
+                              {-6,-5},{6,-5},{6,5},{-6,5}};
+ lv_t compound_entries[10];
+ const lv_t separator = lv_symbol(&values, "newCurve");
+ compound_entries[4] = lv_list(&values, 1, &separator, false);
+ compound_entries[9] = compound_entries[4];
+ for (unsigned i = 0; i < 8; i++) {
+   const lv_t pair[] = {lv_symbol(&values, "vertex"),
+                        lv_point(&values, contours[i][0], contours[i][1])};
+   compound_entries[i + (i >= 4)] = lv_list(&values, 2, pair, true);
+ }
+ lv_set(&values, NULL, "vertexlist", fixed_owner, lv_list(&values, 10, compound_entries, false));
+ const dg_pixel_image_t *compound = dg_member_image(&director, members[1].id);
+ assert(compound && compound->width == 36 && compound->height == 28);
+ assert(compound->pixels[14 * 36 + 18] >> 24 == 0);
+ assert(compound->pixels[17 * 36 + 7] == 0xff00ff00);
+ assert(compound->pixels[14 * 36 + 28] == 0xff00ff00);
+ lv_set(&values, NULL, "fillcolor", fixed_owner, lv_make(LV_COLOR, 0x0000ff));
+ compound = dg_member_image(&director, members[1].id);
+ assert(compound->pixels[14 * 36 + 28] == 0xffff0000);
+
+ // addVertex indexes the complete vertex list, including contour separators.
+ lv_t result;
+ const lv_t add_args[] = {fixed_owner, lv_num(10), lv_point(&values, -6, 0)};
+ assert(dg_imaging_call(&director, "addVertex", 3, add_args, &result));
+ lv_t updated = lv_get(&values, NULL, "vertexlist", fixed_owner);
+ assert(lv_count(&values, updated) == 11);
+ for (unsigned i = 5; i <= 11; i += 6) {
+   const lv_t entry = lv_at(&values, updated, i);
+   assert(lv_count(&values, entry) == 1);
+   assert(!strcmp(lv_cstr(&values, lv_at(&values, entry, 1)), lv_cstr(&values, separator)));
+ }
+ lv_t inserted = lv_get(&values, NULL, "vertex", lv_at(&values, updated, 10));
+ assert(lv_integer(&values, lv_at(&values, inserted, 1)) == -6);
 
  assert(!values.failed);
  wc_release(&cached);wc_release(&uncached);dg_images_dispose(&director);

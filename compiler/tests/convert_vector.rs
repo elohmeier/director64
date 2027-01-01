@@ -137,7 +137,7 @@ fn director_ten_descriptor_retains_authored_points_and_style_with_checked_traile
 }
 
 #[test]
-fn empty_templates_and_contour_markers_preserve_the_static_source_shape() {
+fn empty_templates_preserve_the_static_source_shape() {
     let mut empty = descriptor();
     empty.truncate(236);
     empty[232..236].copy_from_slice(&0u32.to_be_bytes());
@@ -145,18 +145,27 @@ fn empty_templates_and_contour_markers_preserve_the_static_source_shape() {
     let len = empty.len() as u32;
     empty[4..8].copy_from_slice(&len.to_be_bytes());
     assert!(vector_shape_model(&empty).unwrap().is_none());
+}
+
+#[test]
+fn director_eight_five_retains_compound_vertex_lists() {
     let mut compound = descriptor();
+    compound[8..12].copy_from_slice(&22u32.to_be_bytes());
     compound[232..236].copy_from_slice(&4u32.to_be_bytes());
+    let remainder = compound.split_off(270);
     word(&mut compound, 7);
     word(&mut compound, 1);
     word(&mut compound, 2);
     word(&mut compound, 8);
     compound.extend_from_slice(b"newCurve");
+    let marker_end = compound.len();
+    compound.extend(remainder);
+    word(&mut compound, 0);
     let len = compound.len() as u32;
     compound[4..8].copy_from_slice(&len.to_be_bytes());
-    assert!(vector_shape_model(&compound).unwrap().is_none());
-    let last = compound.len() - 8;
-    compound[last..].copy_from_slice(b"badCurve");
+    let model = vector_shape_model(&compound).unwrap().unwrap();
+    assert_eq!(model["vertices"], json!([[-8, 3], null, [9, -4], [2, 11]]));
+    compound[marker_end - 8..marker_end].copy_from_slice(b"badCurve");
     assert!(
         vector_shape_model(&compound)
             .unwrap_err()
