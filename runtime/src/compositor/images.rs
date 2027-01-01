@@ -1703,7 +1703,10 @@ pub unsafe extern "C" fn wc_film_leaf_safe(
         {
             return false;
         }
-        if matches!((*member).type_, 4 | 6 | 11 | 14) {
+        if matches!((*member).type_, 4 | 6 | 11 | 14)
+            || (matches!((*member).type_, 1 | 2 | 5 | 12)
+                && ((*member).width == 0 || (*member).height == 0))
+        {
             return true;
         }
         let mut ink = u32::from((*sprite).value.ink);

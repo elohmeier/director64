@@ -67,6 +67,42 @@
           "label": "room-playback"
         }
       ]
+    },
+    {
+      "name": "garden-fence-game",
+      "description": "Register a player, open the garden through the navigation menu and enter the fence game.",
+      "stage": [800, 600],
+      "covers": ["navigation", "film-loops", "stage-image", "activity-entry"],
+      "steps": [
+        {"command": "step 3600 400 300 0", "expect": {"movie": "R0021.DXR"}, "label": "player-selection"},
+        {"command": "step 12 81 149 0"},
+        {"command": "step 4 81 149 1"},
+        {"command": "step 1800 81 149 0"},
+        {"command": "text 127 ANNA"},
+        {"command": "step 600 400 300 0"},
+        {"command": "step 12 496 200 0"},
+        {"command": "step 4 496 200 1"},
+        {"command": "step 3600 496 200 0"},
+        {"command": "step 3600 400 300 0"},
+        {"command": "step 12 142 289 0"},
+        {"command": "step 4 142 289 1"},
+        {"command": "step 4200 142 289 0", "expect": {"movie": "R0051.DXR"}, "label": "kitchen"},
+        {"command": "step 6 84 571 0"},
+        {"command": "step 4 84 571 1"},
+        {"command": "step 1600 84 571 0"},
+        {"command": "step 6 80 471 0"},
+        {"command": "step 4 80 471 1"},
+        {"command": "step 3200 80 471 0"},
+        {"command": "step 6 80 471 0"},
+        {"command": "step 4 80 471 1"},
+        {"command": "step 2400 80 471 0", "expect": {"movie": "R0041.DXR"}, "label": "garden"},
+        {"command": "step 6 53 185 0"},
+        {"command": "step 4 53 185 1"},
+        {"command": "step 3200 53 185 0"},
+        {"command": "step 6 53 185 0"},
+        {"command": "step 4 53 185 1"},
+        {"command": "step 3200 53 185 0", "expect": {"movie": "R0111.DXR"}, "label": "fence-game"}
+      ]
     }
   ]
 }

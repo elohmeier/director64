@@ -542,6 +542,14 @@ int main(void) {
       director.sprites[1].value.rotation = rotate ? 13 : 0;
       compare(10, 11);
     }
+  // A zero-size authored bitmap in a film loop contributes no pixels.
+  members[8].width = 0;
+  members[8].height = 0;
+  members[8].asset = NULL;
+  place(1);
+  director.sprites[1].value.width = 40;
+  director.sprites[1].value.height = 32;
+  compare(1, 3);
   check_solid_shapes();
   wc_release(&reference);
   wc_release(&actual);
