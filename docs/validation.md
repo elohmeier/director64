@@ -1086,3 +1086,40 @@ call, negation and coordinate mutation with collection between small budgets
 on D8 and D8.5. Numeric contracts check both coordinates, source independence
 and rectangle identity under ASan/UBSan across all seven runtime profiles.
 These are source/reference and runtime checks, not original-projector parity.
+
+## Gameplay regressions observed under Wine
+
+These synthetic inputs live in `tools/reference`. Use the local retail
+edition and run `uv run --locked director64 reference --game GAME --windows-version win7 --experiment NAME`
+with the experiment's file stem. The observations below are from Wine 8.0.
+Native Windows and Android TV still need separate checks.
+
+* For `findus-garden`, `mixed-relations-dsix` ran in START32.EXE 6.0.2r32.
+  Numeric strings compare numerically with a number. For example, "12" is
+  greater than 2. A trailing space changes that result to less than 2.
+  Empty text sorts before zero and compares unequal to it.
+* For `findus-circus`, `indexed-image-readback` wrote all 16 indices of a
+  four-bit System Win image. Reading each pixel returned its original
+  index both as a palette color and as an integer. A 32-bit copy returned
+  RGB. PF2.EXE 9.0r383 loaded PROJ 9.0r371 and IML32 and DIRAPI 8.5.1r104.
+  The port recovers indices for unmodified assets with unambiguous palette
+  metadata and exact RGB555 matches. It keeps RGB fallback for other cases.
+* For `findus-birthday`, `sprite-location-void` set a live sprite to
+  point(14, 21), then assigned VOID. Both readings returned point(14, 21).
+  PF3.EXE 9.0r383 loaded PROJ 9.0r371 and IML32 and DIRAPI 8.5.1r104.
+* For the chess probes, use the same Birthday host. The Fritz launcher
+  stopped at its disc prompt during synthetic startup. In the private
+  reference session, copy the local Fritz SUMO.X32, ACKER.X32 and THRON.X32
+  to the installed game's XTRAS directory before launching PF3.EXE.
+  Run `variant-engine`, `variant-engine-moves`, `variant-engine-edge` and
+  `thron`. The Rust variant tests check the reported moves, turn codes
+  and endings. For example, in the supplied Thron position d3 to d4
+  reaches the white throne and returns ENG_INFO_BLACK_MATE. A subsequent
+  run preserves the terminal reply. The port rotates through sampled
+  starts and uses bounded search. Opponent choices can differ.
+
+The timeout regression checks a 4 ms period over a 60 Hz service tick.
+The port consumes elapsed periods and limits catch-up after a pause.
+This is a scheduling choice tested against the lesson animations.
+ScummVM `41ac2b31847622d0662d22c03fe6979e3b43cfbc` was consulted for
+sprite messaging and timeout behavior in `engines/director/lingo`.
