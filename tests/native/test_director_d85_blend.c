@@ -16,9 +16,14 @@ static lv_flow_t frame_begin(lv_runtime_t *r,lv_frame_t *f){
 static lv_flow_t sprite_begin(lv_runtime_t *r,lv_frame_t *f){
  (void)r;(void)f;order_log[order_count++]=1;return LV_RETURN;
 }
+static lv_flow_t frame_end(lv_runtime_t *r, lv_frame_t *f){
+ (void)r;
+ if(!f->pc++)return LV_YIELD;
+ order_log[order_count++]=2;return LV_RETURN;
+}
 static lv_flow_t jump_exit(lv_runtime_t *r,lv_frame_t *f){
  if(!f->pc++)return lv_invoke(r,f,"go",1,(lv_t[]){lv_num(2)});
- return LV_RETURN;
+ order_log[order_count++]=3;return LV_RETURN;
 }
 static const char *const locals[]={"me"};
 static const lv_handler_t handlers[]={
@@ -30,8 +35,10 @@ static const lv_handler_t handlers[]={
   .arguments=1,.locals=1,.local_names=locals,.step=frame_begin},
  {.name="beginsprite",.member=5,.cast="Internal",.kind="BehaviorScript",
   .arguments=1,.locals=1,.local_names=locals,.step=sprite_begin},
+ {.name="endsprite",.member=3,.cast="Internal",.kind="BehaviorScript",
+  .arguments=1,.locals=1,.local_names=locals,.step=frame_end},
 };
-static const lv_movie_t code={.name="POPUP.DXR",.count=4,.handlers=handlers};
+static const lv_movie_t code={.name="POPUP.DXR",.count=5,.handlers=handlers};
 static const dg_cast_t cast={.name="Internal",.file=1,.cast=1};
 static const dg_member_t members[]={
  {.id=DG_ID(1,1,1),.number=1,.cast=1,.type=1,.width=8,.height=8},
@@ -102,6 +109,9 @@ int main(void){
  for(unsigned i=0;i<6 && director.frame<2;i++)
   assert(dg_tick(&director,0,0,false,1000));
  assert(!values.failed && director.frame==2);
- assert(order_count==2 && order_log[0]==0 && order_log[1]==1);
+ // The suspended go caller can use objects created by the destination's
+ // beginSprite even when leaving the old span had to run its endSprite.
+ assert(order_count==4 && order_log[0]==2 && order_log[1]==0 &&
+        order_log[2]==1 && order_log[3]==3);
  puts("Director 8.5 popup: scripted blend retained within span, channel-0 beginSprite precedes sprites");
 }

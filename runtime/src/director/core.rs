@@ -4824,6 +4824,42 @@ unsafe fn dispatch_frame_begin_sprite(d: *mut dg_runtime_t) {
     }
 }
 
+unsafe fn dispatch_pending_begin_sprites(d: *mut dg_runtime_t) {
+    unsafe {
+        let r = (*d).values;
+        let d85 = dg_p_d85(&(*d).profile);
+        let sprite_limit = dg_p_sprite_limit(&(*d).profile);
+        let frame_behaviors = (*r).roots[DG_BEHAVIOR_ROOT as usize];
+        let frame_begin_ready = (d85 || dg_p_d10(&(*d).profile))
+            && (*d).frame_script_begin_pending
+            && lv_type(frame_behaviors) == LV_LIST
+            && lv_count(r, frame_behaviors) > 0;
+        if (u32::from((*d).begin_cursor) >= sprite_limit && !frame_begin_ready)
+            || ((*d).start_movie_pending && (*r).depth != 0)
+        {
+            return;
+        }
+        if d85 {
+            (*r).roots[DG_HELD_RESULT_ROOT as usize] = (*r).result;
+        }
+        if frame_begin_ready {
+            dispatch_frame_begin_sprite(d);
+        }
+        for i in 1..sprite_limit {
+            if (*r).failed {
+                break;
+            }
+            if (*d).begin_pending[i as usize] {
+                dg_dispatch_begin_sprite(d, i);
+            }
+        }
+        if d85 {
+            (*r).result = (*r).roots[DG_HELD_RESULT_ROOT as usize];
+            (*r).roots[DG_HELD_RESULT_ROOT as usize] = 0;
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn dg_tick(
     d: *mut dg_runtime_t,
@@ -5155,6 +5191,11 @@ unsafe extern "C" fn d6_cleanup_step(r: *mut lv_runtime_t, f: *mut lv_frame_t) -
         }
         (*d).cleanup_active = false;
         (*r).result = *locals.add(7);
+        // A D8.5 go caller may still be on the VM stack. Install and start
+        // destination behaviors before returning control to that caller.
+        if !movie && (*r).depth > 1 && dg_p_d85(&(*d).profile) {
+            dispatch_pending_begin_sprites(d);
+        }
         LV_RETURN
     }
 }
@@ -5422,34 +5463,8 @@ pub unsafe extern "C" fn dg_service(d: *mut dg_runtime_t, mut budget: c_uint) ->
                         break 'step;
                     }
                 }
-                let frame_begin_ready = (d85 || d10)
-                    && (*d).frame_script_begin_pending
-                    && lv_type((*r).roots[DG_BEHAVIOR_ROOT as usize]) == LV_LIST
-                    && lv_count(r, (*r).roots[DG_BEHAVIOR_ROOT as usize]) > 0;
-                if extended
-                    && (u32::from((*d).begin_cursor) < sprite_limit || frame_begin_ready)
-                    && !(*d).cleanup_active
-                    && (!(*d).start_movie_pending || (*r).depth == 0)
-                {
-                    if d85 {
-                        (*r).roots[DG_HELD_RESULT_ROOT as usize] = (*r).result;
-                    }
-                    if frame_begin_ready {
-                        dispatch_frame_begin_sprite(d);
-                    }
-                    for i in 1..sprite_limit {
-                        if (*r).failed {
-                            break;
-                        }
-                        if !(*d).begin_pending[i as usize] {
-                            continue;
-                        }
-                        dg_dispatch_begin_sprite(d, i);
-                    }
-                    if d85 {
-                        (*r).result = (*r).roots[DG_HELD_RESULT_ROOT as usize];
-                        (*r).roots[DG_HELD_RESULT_ROOT as usize] = 0;
-                    }
+                if extended && !(*d).cleanup_active {
+                    dispatch_pending_begin_sprites(d);
                 }
                 if d85
                     && (*d).next_movie[0] != 0
