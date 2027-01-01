@@ -937,7 +937,7 @@ fn user_bitmap_in_state(
     true
 }
 
-unsafe fn user_rect(d: *mut dg_runtime_t, value: lv_t, out: &mut [i32; 4]) -> bool {
+unsafe fn document_values(d: *mut dg_runtime_t, value: lv_t, out: &mut [i32; 4]) -> bool {
     unsafe {
         let r = (*d).values;
         if lv_type(value) != LV_LIST || lv_count(r, value) != 4 {
@@ -952,8 +952,17 @@ unsafe fn user_rect(d: *mut dg_runtime_t, value: lv_t, out: &mut [i32; 4]) -> bo
             }
             out[i] = v;
         }
+        true
+    }
+}
+
+unsafe fn user_rect(d: *mut dg_runtime_t, value: lv_t, out: &mut [i32; 4]) -> bool {
+    unsafe {
+        if !document_values(d, value, out) {
+            return false;
+        }
         if out[2] < out[0] || out[3] < out[1] {
-            lv_script_fail(r, c"invalid document rectangle".as_ptr());
+            lv_script_fail((*d).values, c"invalid document rectangle".as_ptr());
             return false;
         }
         true
@@ -1116,11 +1125,13 @@ unsafe fn user_print_call(
             return true;
         }
         if cstr_eq_ci(name, b"setmargins") && argc == 2 {
-            let mut rect = [0i32; 4];
-            if !user_rect(d, args[1], &mut rect) {
+            // PrintOMatic uses a rect to carry four independent distances
+            // from the paper edges. Opposite margins have no ordering.
+            let mut margins = [0i32; 4];
+            if !document_values(d, args[1], &mut margins) {
                 return false;
             }
-            with_state(|st| st.print_margin = rect);
+            with_state(|st| st.print_margin = margins);
             return true;
         }
         if cstr_eq_ci(name, b"getmargins") {

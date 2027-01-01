@@ -3903,35 +3903,56 @@ pub unsafe extern "C" fn dg_call_value(
             *yield_ = if d85 { (*r).atomic_depth == 0 } else { true };
             return true;
         }
-        if d85 {
-            if ln == LN_PLAY_MOVIE && argc == 1 && !(*d).movie.is_null() {
-                if (*d).play_depth == 4 {
-                    for i in 0..3usize {
-                        (*d).play_return[i] = (*d).play_return[i + 1];
-                        (*d).play_return_frame[i] = (*d).play_return_frame[i + 1];
-                    }
-                    (*d).play_depth -= 1;
-                }
-                let depth = (*d).play_depth as usize;
-                write_c_buf(
-                    &mut (*d).play_return[depth],
-                    cstr_bytes((*(*(*d).movie).code).name),
-                );
-                (*d).play_return_frame[depth] = (*d).frame;
-                (*d).play_depth += 1;
-                return dg_call(r, c"gotomovie".as_ptr(), 1, a, out, yield_);
+        // A same-score play uses an empty movie name on the return stack.
+        // Returning through next_frame preserves the score's live instances.
+        let play_frame = cstr_eq_ci(name, b"play_frame") && argc == 1
+            && matches!(lv_type(args[0]), LV_STRING | LV_NUMBER | LV_SYMBOL);
+        if (play_frame || (d85 && ln == LN_PLAY_MOVIE && argc == 1)) && !(*d).movie.is_null() {
+            let target = if play_frame { dg_frame_number(d, args[0]) } else { 0 };
+            if play_frame && target == 0 {
+                return true;
             }
-            if ln == LN_PLAY_DONE && argc == 0 && (*d).play_depth != 0 {
+            if (*d).play_depth == 4 {
+                for i in 0..3usize {
+                    (*d).play_return[i] = (*d).play_return[i + 1];
+                    (*d).play_return_frame[i] = (*d).play_return_frame[i + 1];
+                }
                 (*d).play_depth -= 1;
-                let depth = (*d).play_depth as usize;
+            }
+            let depth = (*d).play_depth as usize;
+            (*d).play_depth += 1;
+            if play_frame {
+                (*d).play_return[depth][0] = 0;
+                // Channel zero is a score script. Resume on the following
+                // frame so its play command does not immediately run again.
+                (*d).play_return_frame[depth] =
+                    (*d).frame + u32::from((*d).current_event_sprite == 0);
+                (*d).next_frame = target;
+                *yield_ = true;
+                return true;
+            }
+            write_c_buf(
+                &mut (*d).play_return[depth],
+                cstr_bytes((*(*(*d).movie).code).name),
+            );
+            (*d).play_return_frame[depth] = (*d).frame;
+            return dg_call(r, c"gotomovie".as_ptr(), 1, a, out, yield_);
+        }
+        if ln == LN_PLAY_DONE && argc == 0 && (*d).play_depth != 0 {
+            (*d).play_depth -= 1;
+            let depth = (*d).play_depth as usize;
+            let frame = (*d).play_return_frame[depth];
+            if (*d).play_return[depth][0] == 0 {
+                (*d).next_frame = frame;
+            } else {
                 let ret_name = cstr_bytes((*d).play_return[depth].as_ptr()).to_vec();
                 write_c_buf(&mut (*d).next_movie, &ret_name);
                 (*d).next_movie_path[0] = 0;
                 (*d).next_movie_label[0] = 0;
-                (*d).next_movie_frame = (*d).play_return_frame[depth];
-                *yield_ = true;
-                return true;
+                (*d).next_movie_frame = frame;
             }
+            *yield_ = true;
+            return true;
         }
         if ln == LN_PLAY_MOVIE {
             arity!(1);

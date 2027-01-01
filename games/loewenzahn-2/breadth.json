@@ -43,8 +43,8 @@
     },
     {
       "name": "index-encyclopedia",
-      "description": "Use the final page of the activity index to open the encyclopedia.",
-      "covers": ["activity-index", "encyclopedia"],
+      "description": "Open the encyclopedia from the activity index. Print an entry and return to it after dismissing the dialog.",
+      "covers": ["activity-index", "encyclopedia", "play-frame", "print-return"],
       "steps": [
         {"idle": 2640},
         {"command": "step 4 763 579 0"},
@@ -66,7 +66,12 @@
         {"command": "step 4 513 187 0"},
         {"command": "step 4 513 187 1"},
         {"command": "step 180 513 187 0"},
-        {"label": "encyclopedia-open", "expect": {"movie": "LEXIKON.DXR"}}
+        {"label": "encyclopedia-open", "expect": {"movie": "LEXIKON.DXR"}},
+        {"click": [756, 362], "settle": 64},
+        {"click": [744, 176], "settle": 64, "expect": {"movie": "LEXIKON.DXR", "frame": 36}},
+        {"click": [55, 539], "settle": 100, "label": "print-view", "expect": {"frame": 162, "user_request.kind": 4, "user_request.name": "Lexikon.bmp"}},
+        {"command": "document cancel"},
+        {"idle": 180, "label": "entry-restored", "expect": {"movie": "LEXIKON.DXR", "frame": 36, "user_request": null, "script_errors": 0}}
       ]
     },
     {

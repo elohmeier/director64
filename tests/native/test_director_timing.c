@@ -69,7 +69,30 @@ static void boot(unsigned tempo, lv_step_fn step, const char *event) {
 }
 static void tick(void) { assert(dg_tick(&director,0,0,false,DG_SERVICE_BUDGET)); }
 
+static void play_frames(void) {
+  boot(30, NULL, "exitframe");
+  static const dg_label_t label = {"Print", 2};
+  movie.labels = &label;
+  movie.label_count = 1;
+  lv_t result = 0, target = lv_text(&values, "print", false);
+  bool yield = false;
+  director.current_event_sprite = 4;
+  assert(values.services.call(&values, "play_frame", 1, &target, &result, &yield));
+  assert(yield && director.next_frame == 2 && director.play_depth == 1);
+  // A nested frame script resumes one frame later than a sprite event.
+  director.current_event_sprite = 0;
+  target = lv_num(1);
+  assert(values.services.call(&values, "play_frame", 1, &target, &result, &yield));
+  assert(director.next_frame == 1 && director.play_depth == 2);
+  assert(values.services.call(&values, "play_done", 0, NULL, &result, &yield));
+  assert(director.next_frame == 2 && director.play_depth == 1);
+  assert(values.services.call(&values, "play_done", 0, NULL, &result, &yield));
+  assert(director.next_frame == 1 && !director.play_depth && !director.next_movie[0]);
+  assert(!values.failed && !values.script_error_count);
+}
+
 int main(void) {
+  play_frames();
   const unsigned rates[] = {1,2,3,4,5,7,8,9,11,13,25,50,60,120};
   for (unsigned mode=0;mode<3;mode++) {
     for (unsigned i=0;i<sizeof(rates)/sizeof(*rates);i++) {

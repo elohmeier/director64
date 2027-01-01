@@ -2,6 +2,26 @@
   "schema_version": 1,
   "journeys": [
     {
+      "name": "print-recipe",
+      "description": "Open the medieval recipe, request its printout and dismiss the print dialog.",
+      "covers": ["printomatic", "asymmetric-margins", "cancel-print"],
+      "steps": [
+        {"idle": 3660},
+        {"click": [140, 168]},
+        {"click": [365, 562], "settle": 3600},
+        {"click": [400, 300], "settle": 3600},
+        {"command": "step 4 784 297 0"},
+        {"command": "step 4 784 297 1"},
+        {"command": "step 4 528 151 0"},
+        {"command": "step 4 528 151 1"},
+        {"command": "step 180 528 151 0", "expect": {"movie": "MITTELA.DXR", "frame": 140}},
+        {"command": "step 2 87 556 0"},
+        {"command": "step 2 87 556 1", "label": "print-ready", "expect": {"user_request.kind": 4, "user_request.size": 1505550}},
+        {"command": "document cancel"},
+        {"command": "step 64 87 556 0", "label": "print-dismissed", "expect": {"movie": "MITTELA.DXR", "frame": 140, "user_request": null, "script_errors": 0}}
+      ]
+    },
+    {
       "name": "alarm-clock-activities",
       "description": "Ring the bedside alarm, follow its hotspot into the clock topic, open the first activity, return and choose the second.",
       "covers": ["bedroom-alarm", "clock-activities", "return-to-topic"],

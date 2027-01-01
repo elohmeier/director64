@@ -167,7 +167,8 @@ def run_script(game: GameSpec, plan: dict, output: Path, *, date=None) -> dict:
                 if "command" in action:
                     command = action["command"]
                     if (not command.strip() or "\n" in command or "\r" in command or
-                            command.split()[0] not in {"step", "pad", "text", "key", "reboot"}):
+                            (command != "document cancel" and
+                             command.split()[0] not in {"step", "pad", "text", "key", "reboot"})):
                         raise ValueError(f"journey cannot inject runtime state: {command}")
                     send(command)
                 elif "idle" in action:

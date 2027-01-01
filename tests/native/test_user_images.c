@@ -105,6 +105,13 @@ int main(void) {
   lv_t xtra = invoke("xtra", 1, (lv_t[]){text("PrintOMatic")});
   assert(lv_type(xtra) == LV_XTRA);
   lv_t doc = invoke("new", 1, &xtra);
+  invoke("setMargins", 2, (lv_t[]){doc, lv_rect(&values, 56, 52, 55, 45)});
+  lv_t margins = invoke("getMargins", 1, &doc);
+  const int expected[] = {56, 52, 55, 45};
+  for (unsigned i = 0; i < 4; ++i)
+    assert(lv_integer(&values, lv_at(&values, margins, i + 1)) == expected[i]);
+  assert(lv_integer(&values, invoke("getPageWidth", 1, &doc)) == 484);
+  assert(lv_integer(&values, invoke("getPageHeight", 1, &doc)) == 745);
   invoke("setMargins", 2, (lv_t[]){doc, lv_rect(&values, 20, 20, 20, 20)});
   assert(lv_integer(&values, invoke("getPageWidth", 1, &doc)) == 555);
   invoke("newFrame", 2, (lv_t[]){doc, lv_rect(&values, 0, 0, 2, 2)});

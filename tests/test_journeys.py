@@ -97,7 +97,9 @@ def test_script_alert_and_dirty_shutdown_cannot_pass(tmp_path, monkeypatch, fail
         journeys.run_script(game, {"steps": [{"idle": 1}]}, tmp_path / "out")
 
 
-@pytest.mark.parametrize("command", ["movie SECRET.DXR", "", "step 1 0 0 0\nmovie SECRET.DXR"])
+@pytest.mark.parametrize(
+    "command", ["movie SECRET.DXR", "document open bad", "", "step 1 0 0 0\nmovie SECRET.DXR"]
+)
 def test_journey_rejects_state_injection(tmp_path, monkeypatch, command):
     game = synthetic_probe(tmp_path, monkeypatch)
     with pytest.raises(ValueError, match="cannot inject"):
@@ -281,3 +283,11 @@ def test_frame_observations_do_not_enter_the_player_stream(tmp_path, monkeypatch
     first, last = replay["states"]
     assert first["frame_sha256"] != last["frame_sha256"]
     assert not list(output.glob("*.rgba"))
+
+
+def test_journey_can_dismiss_a_print_dialog(tmp_path, monkeypatch):
+    game = synthetic_probe(tmp_path, monkeypatch)
+    output = tmp_path / "out"
+    journeys.run_script(game, {"steps": [{"command": "document cancel"}]}, output)
+    replay = json.loads((output / "replay.json").read_text())
+    assert replay["commands"] == ["document cancel"]
