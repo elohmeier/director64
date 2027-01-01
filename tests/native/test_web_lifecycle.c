@@ -1,5 +1,7 @@
 // Recreate the native host in one process, releasing owned film/image state
 // before host callbacks or package tables become unavailable.
+// Keep the included teardown fixture distinct from the linked Rust host.
+#define d64_shutdown fixture_shutdown
 #include "web_runtime.h"
 #include "package.h"
 #include <assert.h>

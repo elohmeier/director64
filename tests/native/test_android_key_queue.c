@@ -7,7 +7,8 @@
 static dg_runtime_t director;
 static lv_runtime_t values;
 static bool booted;
-#define EMSCRIPTEN_KEEPALIVE
+// Keep this fixture local when the Rust host is linked into the same test.
+#define EMSCRIPTEN_KEEPALIVE static inline
 #include "../../runtime/session/keyboard.inc"
 static unsigned downs, ups;
 static lv_flow_t keyboard(lv_runtime_t *r, lv_frame_t *f) {
