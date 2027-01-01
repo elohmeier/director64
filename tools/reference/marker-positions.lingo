@@ -1,0 +1,12 @@
+global out
+out = new(xtra("fileio"))
+out.createFile("C:\marker-positions.txt")
+out.openFile("C:\marker-positions.txt", 2)
+labels = [1: "first", 40: "second", 80: "third"]
+sort(labels)
+repeat with n in [1, 23, 40, 100]
+  pos = findPos(labels, n)
+  nearPos = findPosNear(labels, n)
+  out.writeString(string([n, voidP(pos), pos, nearPos]) & RETURN)
+end repeat
+out.closeFile()

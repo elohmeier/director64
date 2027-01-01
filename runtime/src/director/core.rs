@@ -42,7 +42,7 @@ use crate::c_abi::{
 use crate::c_alloc::{c_free, c_malloc};
 use crate::c_helpers::{
     cstr_bytes, cstr_eq_ci, cstr_eq_ci_ptr, dg_id, dg_id_cast, dg_id_file, dg_p_cap_keyboard,
-    dg_p_cap_text_box, dg_p_d5, dg_p_d6_plain, dg_p_d10, dg_p_d10_family, dg_p_d85, dg_p_extended,
+    dg_p_cap_text_box, dg_p_d5, dg_p_d6_plain, dg_p_d8, dg_p_d10, dg_p_d10_family, dg_p_d85, dg_p_extended,
     dg_p_modern, dg_p_sound_channels, dg_p_sprite_limit, dg_utf8_next, lv_id, lv_make, lv_name_id,
     lv_type, write_c_buf,
 };
@@ -2575,6 +2575,12 @@ pub unsafe extern "C" fn dg_cursor_set(
             image: 0,
             mask: 0,
         };
+        let sprite = !core::ptr::eq(target, core::ptr::addr_of!((*d).cursor));
+        if sprite && dg_p_d85(&(*d).profile) && lv_type(value) == LV_VOID {
+            // An uninitialized cursor argument clears the sprite override.
+            *target = next;
+            return;
+        }
         if dg_p_d10(&(*d).profile) && lv_type(value) == LV_MEMBER {
             let m = dg_member(d, lv_id(value) as u32);
             if m.is_null()
@@ -2600,8 +2606,7 @@ pub unsafe extern "C" fn dg_cursor_set(
                 dg_error(d, c"cursor bitmap list".as_ptr(), c"empty".as_ptr());
                 return;
             }
-            let sprite85 = dg_p_d85(&(*d).profile)
-                && !core::ptr::eq(target, core::ptr::addr_of!((*d).cursor));
+            let sprite85 = sprite && dg_p_d85(&(*d).profile);
             for i in 0..count.min(2) {
                 let item = lv_at(r, value, i + 1);
                 if lv_type(item) == LV_NUMBER {
@@ -2621,6 +2626,11 @@ pub unsafe extern "C" fn dg_cursor_set(
                 }
                 if !cursor_bitmap_member(m) {
                     let id = lv_id(ref_val) as u32;
+                    // D8 reads back -1 for a pair with an empty first member.
+                    // Keep malformed bitmaps and command-style cursors strict.
+                    let fallback = sprite85
+                        || (sprite && dg_p_d8(&(*d).profile) && i == 0
+                            && m.is_null() && lv_type(item) == LV_MEMBER);
                     crate::diagnostics::feature(|| {
                         let caller = if (*r).depth > 0 {
                             crate::diagnostics::handler_id(
@@ -2629,11 +2639,11 @@ pub unsafe extern "C" fn dg_cursor_set(
                         } else {
                             String::new()
                         };
-                        let event = if sprite85 { "cursor-fallback" } else { "cursor-error" };
+                        let event = if fallback { "cursor-fallback" } else { "cursor-error" };
                         let kind = if m.is_null() { 0 } else { (*m).type_ };
                         format!("{event}/{caller}/{i}/{id}/{kind}")
                     });
-                    if sprite85 {
+                    if fallback {
                         if i == 0 {
                             next.resource = -1;
                             break;

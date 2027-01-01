@@ -1,0 +1,15 @@
+-- Read back a sprite cursor after an uninitialized local is assigned.
+global out
+out = new(xtra("fileio"))
+out.createFile("C:\cursor-void.txt")
+out.openFile("C:\cursor-void.txt", 2)
+w = window("director64-cursor-void")
+w.fileName = the applicationPath & "..\..\..\..\DATA\MPEG\INTRO.DCR"
+w.open()
+tell w
+  sprite(1).cursor = 4
+  out.writeString(string(sprite(1).cursor) & RETURN)
+  sprite(1).cursor = VOID
+  out.writeString(string([sprite(1).cursor, ilk(sprite(1).cursor)]) & RETURN)
+end tell
+out.closeFile()

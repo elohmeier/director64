@@ -47,6 +47,7 @@ DEFAULT_ORACLES: tuple[OracleSpec, ...] = (
     OracleSpec("sound-channel-release", "findus-birthday", 850),
     OracleSpec("keyboard-focus", "loewenzahn-4", 700, extended_d6=True),
     OracleSpec("keyboard-focus", "loewenzahn-5", 800, extended_d6=True),
+    OracleSpec("marker-positions", "loewenzahn-5", 800, extended_d6=True),
     OracleSpec("idle-handler-defaults", "loewenzahn-5", 800, "win7"),
     OracleSpec("list-relations", "findus-mucklas", 800),
     OracleSpec(

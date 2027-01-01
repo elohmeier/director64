@@ -39,6 +39,11 @@ static const dg_movie_t second = {.id=2, .code=code+1, .casts=casts+1, .cast_cou
 static const dg_movie_t shared = {.id=3, .code=code+2, .casts=casts+2, .cast_count=1,
     .members=bitmaps, .member_count=2};
 
+static const dg_movie_t *find_movie(void *context, const char *stem, unsigned file) {
+  (void)context;
+  return (stem ? !strcmp(stem, "video") : file == 2) ? &second : NULL;
+}
+
 static lv_t member(int n, int cast) {
   return lv_reference(&v, "member", lv_num(n), cast ? lv_num(cast) : 0);
 }
@@ -107,5 +112,23 @@ int main(void) {
   assert(dg_seek(&d, 1));
   assert(lv_count(&v, v.roots[DG_BEHAVIOR_ROOT]) == 1 && missing == 1);
   assert(!v.failed);
+  // D8.5 treats a VOID sprite cursor as integer zero, clearing the bitmap pair.
+  lv_set(&v, NULL, "cursor", sprite, 0);
+  assert(!v.failed && !d.sprites[1].cursor.image && !d.sprites[1].cursor.mask);
+  assert(lv_get(&v, NULL, "cursor", sprite) == lv_num(0));
+
+  dg_set_profile(&d, dg_profile_make(800, true, true));
+  // D8 returns -1 for an absent image even with a valid mask (cursor-pair).
+  lv_t absent = lv_reference(&v, "member", lv_text(&v, "absent", false), 0);
+  assert(lv_integer(&v, cursor(absent,mask)) == -1 && !d.sprites[1].cursor.image);
+  assert(lv_type(cursor(image,mask)) == LV_LIST);
+  // Restoring an external archive must work even when every save binding is in use.
+  d.platform.find_movie = find_movie;
+  d.cast_store_count = sizeof(d.cast_stores) / sizeof(*d.cast_stores);
+  for (unsigned i=0; i<d.cast_store_count; i++) d.cast_stores[i].file = i+10;
+  lv_set(&v, NULL, "filename", lv_make(LV_CASTLIB, 2), lv_text(&v, "video", false));
+  assert(!v.failed && !d.cast_swap_count);
+  assert(d.cast_store_count == sizeof(d.cast_stores) / sizeof(*d.cast_stores));
+  for (unsigned i=0; i<d.cast_store_count; i++) assert(d.cast_stores[i].file == i+10);
   puts("D8.5 cast lookup, cursor lists and frame behavior gaps passed");
 }

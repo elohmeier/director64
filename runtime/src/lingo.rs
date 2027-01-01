@@ -47,7 +47,7 @@ use crate::c_abi::{
     lv_services_t, lv_t, lv_type_t,
 };
 use crate::c_helpers::{
-    dg_p_d5, dg_p_d10, dg_p_d85, dg_p_modern, lv_color_index, lv_float, lv_id, lv_is_float, lv_make, lv_numeric,
+    dg_p_d5, dg_p_d8, dg_p_d10, dg_p_d85, dg_p_modern, lv_color_index, lv_float, lv_id, lv_is_float, lv_make, lv_numeric,
     lv_type,
 };
 
@@ -1949,6 +1949,11 @@ unsafe fn format_value(
         return false;
     }
     let ty = lv_type(v);
+    if ty == LV_VOID && depth > 0 && dg_p_d8(&(*r).profile) {
+        let mut w = CBufWriter::new(c_char_buf_as_u8_mut(out, capacity));
+        let _ = write!(w, "<Void>");
+        return w.finish().1;
+    }
     if let Some(fmt_fn) = (*r).services.format {
         if ty == LV_MEMBER || ty == LV_FIELD || ty == LV_CASTLIB {
             return fmt_fn(r, v, out, capacity);
@@ -4555,7 +4560,7 @@ unsafe fn builtin(
         };
         let key = stride == 2 && (ln == LN_FINDPOS || ln == LN_DELETEPROP);
         *result = lv_num(0.0);
-        if dg_p_d85(&(*r).profile) && key && ln == LN_FINDPOS {
+        if (dg_p_d85(&(*r).profile) || dg_p_d8(&(*r).profile)) && key && ln == LN_FINDPOS {
             *result = 0;
         }
         let pairs = (*o).count / stride;

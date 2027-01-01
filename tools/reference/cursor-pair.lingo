@@ -1,0 +1,21 @@
+global out
+out = new(xtra("fileio"))
+out.createFile("C:\cursor-pair.txt")
+out.openFile("C:\cursor-pair.txt", 2)
+w = window("director64-cursor-pair")
+w.fileName = "D:\DATA\FZ\FZ.DCR"
+w.open()
+tell w
+  out.writeString(string([the movieName, the number of castLibs]) & RETURN)
+  repeat with nm in ["links", "linksM", "d64absent"]
+    m = member(nm)
+    out.writeString(string([nm, m.number, m.type, m.name]) & RETURN)
+  end repeat
+  sprite(1).cursor = 4
+  sprite(1).cursor = [member("links"), member("linksM")]
+  out.writeString(string(sprite(1).cursor) & RETURN)
+  sprite(1).cursor = 4
+  sprite(1).cursor = [member("d64absent"), member("d64absent")]
+  out.writeString(string(sprite(1).cursor) & RETURN)
+end tell
+out.closeFile()

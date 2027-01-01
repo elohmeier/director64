@@ -165,3 +165,13 @@ def test_keyboard_focus_full_profiles_match_projector_release():
         )
         assert result["ok"], result["error"]
         assert result["output"].splitlines() == ["-1", "-1", "DIRECTOR64_PROBE_COMPLETE"]
+
+
+def test_d8_marker_positions_match_original_projector():
+    source = (repository() / "tools/reference/marker-positions.lingo").read_text()
+    result = run_probe_in_port(source, director_version=800, extended_d6=True, full_engine=True)
+    assert result["ok"], result["error"]
+    assert result["output"].splitlines() == [
+        "[1, 0, 1, 1]", "[23, 1, <Void>, 2]", "[40, 0, 2, 2]",
+        "[100, 1, <Void>, 4]", "DIRECTOR64_PROBE_COMPLETE",
+    ]

@@ -3184,18 +3184,7 @@ pub unsafe extern "C" fn d10_set(
                     target = find_movie((*d).context, stem.as_ptr(), 0);
                 }
             }
-            if target.is_null() || (*target).id == (*lib).file {
-                if !target.is_null() && (*target).id == (*lib).file {
-                    for i in 0..(*d).cast_swap_count as usize {
-                        if cstr_eq_ci_ptr((*d).cast_swaps[i].name.as_ptr(), (*lib).name) {
-                            for j in i + 1..(*d).cast_swap_count as usize {
-                                (*d).cast_swaps[j - 1] = (*d).cast_swaps[j];
-                            }
-                            (*d).cast_swap_count -= 1;
-                            break;
-                        }
-                    }
-                }
+            if target.is_null() {
                 d10_cast_store_bind(d, lib, stem.as_ptr(), true);
                 return true;
             }
@@ -3207,6 +3196,21 @@ pub unsafe extern "C" fn d10_set(
                     (*d).cast_store_count -= 1;
                     break;
                 }
+            }
+            // A packaged archive is not a mutable save binding. Restoring
+            // the original archive undoes a swap without opening a save file
+            // or clearing the original cast's live members.
+            if (*target).id == (*lib).file {
+                for i in 0..(*d).cast_swap_count as usize {
+                    if cstr_eq_ci_ptr((*d).cast_swaps[i].name.as_ptr(), (*lib).name) {
+                        for j in i + 1..(*d).cast_swap_count as usize {
+                            (*d).cast_swaps[j - 1] = (*d).cast_swaps[j];
+                        }
+                        (*d).cast_swap_count -= 1;
+                        break;
+                    }
+                }
+                return true;
             }
             let mut slot = (*d).cast_swap_count as usize;
             for i in 0..(*d).cast_swap_count as usize {
