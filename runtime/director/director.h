@@ -640,6 +640,7 @@ typedef struct dg_runtime {
   int8_t channel_pan[DG_SOUND_CHANNELS];
   // The Amplitude Xtra: curve samples per second and the channel it follows.
   uint16_t amp_resolution, amp_channel;
+  uint8_t engine[4][128];
   // Whether the edited field's own keyDown handlers passed the typed key.
   bool text_passed;
   uint32_t timeout_length, last_input_tick;

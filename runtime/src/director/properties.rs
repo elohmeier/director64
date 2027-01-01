@@ -2922,6 +2922,42 @@ pub unsafe extern "C" fn dg_call_value(
         } else {
             core::slice::from_raw_parts(a, argc as usize)
         };
+        if d85 && argc > 0 && lv_type(args[0]) == LV_XTRA {
+            let xid = lv_id(args[0]);
+            if xid == 13 && ln == LN_NEW && argc == 1 {
+                for i in 0..4 {
+                    if !lv_has_reference(r, LV_XTRA, 14 + i) {
+                        (*d).engine[i as usize].fill(0);
+                        *out = lv_make(LV_XTRA, 14 + i);
+                        return true;
+                    }
+                }
+                dg_error(d, c"Engine instance capacity".as_ptr(), c"exceeded".as_ptr());
+                return true;
+            }
+            if (14..18).contains(&xid) && argc <= 2 {
+                let number;
+                let arg = if argc == 2 && lv_type(args[1]) == LV_NUMBER {
+                    number = lv_integer(r, args[1]).to_string();
+                    Some(number.as_bytes())
+                } else {
+                    args.get(1).map(|&a| cstr_bytes(lv_cstr(r, a)))
+                };
+                let result = super::engine::call(
+                    &mut (*d).engine[(xid - 14) as usize],
+                    cstr_bytes(name),
+                    arg,
+                );
+                if let Some(text) = result {
+                    let mut buf = [0; 512];
+                    write_c_buf(&mut buf, text.as_bytes());
+                    *out = lv_text(r, buf.as_ptr(), false);
+                } else {
+                    dg_error(d, c"unsupported Engine operation or position".as_ptr(), name);
+                }
+                return true;
+            }
+        }
         if d10 {
             if window_tell(d, ln, argc, a) {
                 return true;
@@ -3435,6 +3471,8 @@ pub unsafe extern "C" fn dg_call_value(
                     1
                 } else if cstr_eq_ci(xtra, b"glu32") {
                     2
+                } else if d85 && cstr_eq_ci(xtra, b"engine") {
+                    13
                 } else if d85 && cstr_eq_ci(xtra, b"xmlparser") {
                     3
                 } else if d85 && cstr_eq_ci(xtra, b"vlist") {
@@ -3456,7 +3494,7 @@ pub unsafe extern "C" fn dg_call_value(
                 } else {
                     0
                 };
-                if id < 1 || id > if d10 { 12 } else { 2 } {
+                if id < 1 || id > if d85 { 13 } else if d10 { 12 } else { 2 } {
                     id = 0;
                 }
                 if id == 0 {

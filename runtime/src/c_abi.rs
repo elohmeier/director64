@@ -1872,6 +1872,7 @@ pub struct dg_runtime {
     pub channel_pan: [i8; 8usize],
     pub amp_resolution: u16,
     pub amp_channel: u16,
+    pub engine: [[u8; 128]; 4],
     pub text_passed: bool,
     pub timeout_length: u32,
     pub last_input_tick: u32,

@@ -3793,6 +3793,9 @@ pub unsafe extern "C" fn dg_sprite_event(
             if !started && (mask & (EVENT_PREPARE | EVENT_ENTER | EVENT_EXIT)) != 0 {
                 (*d).event_quiet[quiet_row(mask)][(channel >> 5) as usize] |= 1u32 << (channel & 31);
             }
+            if started {
+                (*d).current_event_sprite = channel as u16;
+            }
             return started;
         }
         (*d).current_event_sprite = channel as u16;
@@ -4202,6 +4205,11 @@ unsafe fn d6_input(d: *mut dg_runtime_t) -> bool {
             if dg_sprite_event(d, c"mouseenter".as_ptr(), (*d).input_channel, 0) {
                 return true;
             }
+        }
+        // A pending mouseDown already has its target from the displayed
+        // frame. Don't let a roll-out replace that channel before dispatch.
+        if (*d).mouse_pressed || (*d).mouse_down_dispatch {
+            return false;
         }
         if (*d).hover_tick == (*d).ticks {
             return false;

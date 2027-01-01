@@ -904,6 +904,29 @@ pub unsafe extern "C" fn d10_timeouts(d: *mut dg_runtime_t) -> bool {
                 }
                 continue;
             }
+            // A sprite target resolves against the behaviors currently attached
+            // to its channel. A sprite itself is not a script instance.
+            if lv_type(root) == LV_SPRITE {
+                let channel = lv_id(root) as u32;
+                if channel > 0 && channel < dg_p_sprite_limit(&(*d).profile) {
+                    let list = (*r).roots[(DG_BEHAVIOR_ROOT + channel) as usize];
+                    if lv_type(list) == LV_LIST {
+                        for n in 1..=lv_count(r, list) {
+                            if lv_start_method(
+                                r,
+                                lv_at(r, list, n),
+                                (*d).timeouts[idx].handler.as_ptr(),
+                                1,
+                                &ref_val,
+                            ) {
+                                (*d).current_event_sprite = channel as u16;
+                                return true;
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
             if lv_start_method(r, root, (*d).timeouts[idx].handler.as_ptr(), 1, &ref_val) {
                 return true;
             }

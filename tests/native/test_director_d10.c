@@ -1,4 +1,4 @@
-#include "director.h"
+#include "director_internal.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -61,13 +61,23 @@ static lv_flow_t up(lv_runtime_t *v,lv_frame_t *f) {
  assert(lv_numeric(v->result)==99);return LV_RETURN;
 }
 static lv_flow_t global(lv_runtime_t *v,lv_frame_t *f) {(void)v;(void)f;global_calls++;return LV_RETURN;}
+static unsigned timer_calls;
+static lv_flow_t timer(lv_runtime_t *v, lv_frame_t *f) {
+  (void)v;
+  assert(d.current_event_sprite == 63);
+  assert(lv_type(f->locals[0]) == LV_INSTANCE);
+  assert(lv_type(f->locals[1]) == LV_TIMEOUT);
+  timer_calls++;
+  return LV_RETURN;
+}
 static const lv_handler_t handlers[]={
+ {.name="tick",.member=1,.cast="Internal",.kind="BehaviorScript",.arguments=2,.locals=2,.step=timer},
  {.name="mouseup",.member=1,.cast="Internal",.kind="BehaviorScript",.step=up},
  {.name="helper",.member=1,.cast="Internal",.kind="BehaviorScript",.arguments=1,.locals=1,.step=local},
  {.name="helper",.member=2,.cast="Internal",.kind="MovieScript",.step=global},
  {.name="mouseup",.member=2,.cast="Internal",.kind="MovieScript",.step=global},
 };
-static const lv_movie_t code={"D10.DXR",4,handlers,NULL, NULL, NULL, NULL, 0};
+static const lv_movie_t code={"D10.DXR",5,handlers,NULL, NULL, NULL, NULL, 0};
 static const dg_cast_t casts[]={{.name="Internal",.file=1,.cast=1},{.name="Extra",.file=1,.cast=2}};
 // The recorded dynamic surface of a converted Flash card: feedback-state
 // frame labels and one named edit-text field with measured advances.
@@ -465,6 +475,14 @@ int main(void) {
   call("new", 3, (lv_t[]){to, lv_num(500), lv_symbol(&r, "tick")});
   call("forget", 2, (lv_t[]){to, lv_num(2000)});
   assert(!r.failed && lv_count(&r, lv_get(&r, NULL, "timeoutlist", (lv_t){0})) == 0);
+  // Sprite-targeted timeouts resolve the live behavior on the channel.
+  lv_t target = lv_make(LV_SPRITE, 63);
+  lv_t listener = lv_instance(&r, lv_make(LV_SCRIPT, 0x210001));
+  call("new", 4, (lv_t[]){to, lv_num(0), lv_symbol(&r, "tick"), target});
+  lv_set(&r, NULL, "scriptinstancelist", target, lv_list(&r, 1, &listener, false));
+  assert(d10_timeouts(&d) && lv_run(&r, 100) && timer_calls == 1);
+  call("forget", 1, &to);
+  lv_set(&r, NULL, "scriptinstancelist", target, 0);
   // window.modal & window.close().
   lv_t w = lv_make(LV_WINDOW, 1);
   lv_set(&r, NULL, "modal", w, lv_num(1));

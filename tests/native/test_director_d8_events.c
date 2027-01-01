@@ -35,6 +35,7 @@ static lv_flow_t later(lv_runtime_t *r, lv_frame_t *f) {
 static lv_flow_t cast(lv_runtime_t *r, lv_frame_t *f) {
   (void)r;
   (void)f;
+  if (count == 2) assert(director.current_event_sprite == 799);
   order[count++] = 'C';
   return LV_RETURN;
 }

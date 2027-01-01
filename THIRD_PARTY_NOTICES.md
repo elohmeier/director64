@@ -21,6 +21,7 @@ builtin font.
 
 | Component | Used for | License |
 | --- | --- | --- |
+| cozy-chess and cozy-chess-types | Legal chess moves for the Director 8.5 Engine Xtra | MIT — [licenses/cozy-chess.txt](licenses/cozy-chess.txt) |
 | [ProjectorRays](https://github.com/ProjectorRays/ProjectorRays) 1.1.1 (npm `projectorrays`), unmodified | Director file parser in the converter (`node_modules/projectorrays`) | MPL-2.0 — [licenses/MPL-2.0.txt](licenses/MPL-2.0.txt) |
 | [mpg123](https://www.mpg123.de/) (libmpg123), linked into the ProjectorRays build | MP3 decoding inside the parser | LGPL-2.1 — [licenses/LGPL-2.1.txt](licenses/LGPL-2.1.txt); source at https://www.mpg123.de/, build recipe in the ProjectorRays repository |
 | [zlib](https://zlib.net/) 1.3.1, linked into the ProjectorRays build | Decompression inside the parser | zlib (below); Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler |
