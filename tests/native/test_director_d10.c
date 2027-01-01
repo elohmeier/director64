@@ -210,6 +210,13 @@ int main(void) {
  lv_t added=lv_instance(&r,lv_make(LV_SCRIPT,0x210001));
  call("append",2,(lv_t[]){behaviors,added});
  assert(!r.failed && lv_numeric(lv_get(&r,NULL,"spritenum",added))==8);
+ lv_t replacement=lv_instance(&r,lv_make(LV_SCRIPT,0x210001));
+ lv_set(&r,NULL,"scriptinstancelist",dynamic,lv_list(&r,1,&replacement,false));
+ assert(!r.failed && lv_numeric(lv_get(&r,NULL,"spritenum",replacement))==8);
+ lv_t parent=lv_instance(&r,lv_make(LV_SCRIPT,0x210002));
+ lv_set(&r,NULL,"ancestor",replacement,parent);
+ lv_set(&r,NULL,"channel",parent,lv_num(18));
+ assert(lv_numeric(lv_index_get(&r,replacement,lv_text(&r,"channel",true)))==18);
  lv_set(&r,NULL,"scriptinstancelist",dynamic,lv_list(&r,0,NULL,false));
  lv_t sprite=lv_make(LV_SPRITE, 1);
  lv_set(&r,NULL,"membernum",sprite,lv_num(10));

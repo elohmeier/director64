@@ -1602,6 +1602,20 @@ pub unsafe extern "C" fn dg_set_value(
                 }
                 if ln == LN_SCRIPTINSTANCELIST {
                     (*r).roots[(DG_BEHAVIOR_ROOT as usize) + (lv_id(owner) as usize)] = value;
+                    if (*d).profile.version == 1000 && lv_type(value) == LV_LIST {
+                        for i in 1..=lv_count(r, value) {
+                            let behavior = lv_at(r, value, i);
+                            if lv_type(behavior) == LV_INSTANCE {
+                                crate::c_abi::lv_set(
+                                    r,
+                                    core::ptr::null_mut(),
+                                    c"spritenum".as_ptr(),
+                                    behavior,
+                                    lv_num(f64::from(lv_id(owner))),
+                                );
+                            }
+                        }
+                    }
                     dg_event_channel_changed(d, lv_id(owner) as c_uint);
                     return;
                 }

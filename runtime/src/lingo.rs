@@ -2738,7 +2738,16 @@ pub unsafe extern "C" fn lv_index_get(r: *mut lv_runtime_t, mut owner: lv_t, key
                 }
             }
         }
-        let index = prop_index(r, owner, key);
+        // A D10 instance can expose its ancestor's properties both as
+        // obj.prop and as obj[#prop]. Lists still use their own key table.
+        let index = if (*r).profile.version == 1000
+            && lv_type(owner) == LV_INSTANCE
+            && matches!(lv_type(key), LV_SYMBOL | LV_STRING)
+        {
+            inherited_property(r, &mut owner, lv_cstr(r, key))
+        } else {
+            prop_index(r, owner, key)
+        };
         return if index != 0 { lv_at(r, owner, index) } else { 0 };
     }
     lv_at(r, owner, lv_integer(r, key) as u32)
