@@ -48,6 +48,20 @@
           "label": "garden-playback"
         }
       ]
+    },
+    {
+      "name": "hat-menu-credits",
+      "description": "Open the hat menu, confirm the exit prompt and reach the credits.",
+      "stage": [640, 480],
+      "covers": ["profile-selection", "menu", "exit-confirmation", "credits"],
+      "steps": [
+        {"idle": 3600, "expect": {"movie": "WALK.DXR", "frame": 351}},
+        {"click": [585, 422], "settle": 600, "expect": {"globals.g_vaktvald": "1"}},
+        {"click": [600, 25], "settle": 700, "expect": {"globals.hattopen": "1"}, "label": "hat-open"},
+        {"click": [537, 25], "settle": 700},
+        {"command": "step 40 473 468 1"},
+        {"command": "step 1200 473 468 0", "expect": {"movie": "CREDITS.DXR"}, "label": "credits"}
+      ]
     }
   ]
 }

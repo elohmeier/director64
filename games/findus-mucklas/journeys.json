@@ -3,6 +3,27 @@
   "journeys": [
     {"name": "full_journey", "legacy": "full_journey", "activity": true, "description": "Create and reload a player, solve the clock puzzle, save and reload its reward.", "covers": ["startup", "profiles", "navigation", "activity", "reward", "save", "reboot", "reload"]},
     {
+      "name": "inventions-cycle", "stage": [640, 480],
+      "description": "Visit all nine bedroom inventions in order and cycle back to the first.",
+      "covers": ["navigation", "invention-selection", "wraparound"],
+      "steps": [
+        {"idle": 18000, "expect": {"movie": "LO.DXR"}},
+        {"sprite": 17, "settle": 600},
+        {"sprite": 40, "settle": 2400, "expect": {"movie": "HUSET.DXR"}},
+        {"sprite": 14, "settle": 6000},
+        {"sprite": 17, "settle": 6000, "expect": {"movie": "UFAP.DXR", "globals.guppspelstatus": "3"}, "label": "first-invention"},
+        {"click": [65, 450], "settle": 900, "expect": {"movie": "UFTD.DXR", "globals.guppspelstatus": "3"}, "label": "second-invention"},
+        {"click": [65, 450], "settle": 900, "expect": {"movie": "UFSD.DXR", "globals.guppspelstatus": "3"}, "label": "third-invention"},
+        {"click": [65, 450], "settle": 900, "expect": {"movie": "UFGU.DXR", "globals.guppspelstatus": "3"}, "label": "fourth-invention"},
+        {"click": [65, 450], "settle": 900, "expect": {"movie": "UFRK.DXR", "globals.guppspelstatus": "3"}, "label": "fifth-invention"},
+        {"click": [65, 450], "settle": 900, "expect": {"movie": "UFGR.DXR", "globals.guppspelstatus": "3"}, "label": "sixth-invention"},
+        {"click": [65, 450], "settle": 900, "expect": {"movie": "UFKV.DXR", "globals.guppspelstatus": "3"}, "label": "seventh-invention"},
+        {"click": [65, 450], "settle": 900, "expect": {"movie": "UFOS.DXR", "globals.guppspelstatus": "3"}, "label": "eighth-invention"},
+        {"click": [65, 450], "settle": 900, "expect": {"movie": "UFFF.DXR", "globals.guppspelstatus": "3"}, "label": "ninth-invention"},
+        {"click": [65, 450], "settle": 900, "expect": {"movie": "UFAP.DXR", "globals.guppspelstatus": "3"}, "label": "cycle-complete"}
+      ]
+    },
+    {
       "name": "train-station-soak", "stage": [640, 480],
       "description": "Create a player and run ten simulated minutes in the bedroom train station, a reported slowdown scene.",
       "covers": ["startup", "profiles", "navigation", "train-station", "long-session-performance"],
