@@ -1,0 +1,21 @@
+-- Compare an existing property against a missing one with identical writes.
+-- The missing case stops before the "after" line in IML32 8.5.1r104.
+out = new(xtra("FileIO"))
+out.createFile("C:\void-index-assignment.txt")
+scores = [#lesson: [3,0]]
+repeat with keyName in [#lesson, #hall]
+  value = getaProp(scores, keyName)
+  out.openFile("C:\void-index-assignment.txt", 2)
+  out.setPosition(out.getLength())
+  out.writeString("before " & string(keyName) & " missing=" & string(voidP(value)) & RETURN)
+  out.closeFile()
+  value[1] = 0
+  out.openFile("C:\void-index-assignment.txt", 2)
+  out.setPosition(out.getLength())
+  out.writeString("after " & string(keyName) & RETURN)
+  out.closeFile()
+end repeat
+out.openFile("C:\void-index-assignment.txt", 2)
+out.setPosition(out.getLength())
+out.writeString("finished" & RETURN)
+out.closeFile()

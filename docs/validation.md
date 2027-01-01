@@ -1123,3 +1123,12 @@ The port consumes elapsed periods and limits catch-up after a pause.
 This is a scheduling choice tested against the lesson animations.
 ScummVM `41ac2b31847622d0662d22c03fe6979e3b43cfbc` was consulted for
 sprite messaging and timeout behavior in `engines/director/lingo`.
+
+The `void-index-assignment` probe checks the failure seen when a trophy
+shortcut runs in a hall without a matching lesson. Under the Birthday
+host above, the private FileIO log recorded the lookup and successful
+assignment for the existing lesson, followed by `before hall missing=1`.
+Neither the line after that assignment nor the final completion marker
+appeared. The runner reports an incomplete experiment. This isolates the
+missing-value operation without asserting that the full Fritz projector
+displays the same error text.
