@@ -3673,6 +3673,30 @@ unsafe fn seek_now(d: *mut dg_runtime_t, mut frame: u32) -> bool {
                 if id != (*d).sounds[ch] {
                     let m = dg_member(d, id);
                     if !m.is_null() && (*m).type_ != 6 {
+                        // D6 scores can reference a non-sound member here.
+                        // That playback request leaves the active sound alone.
+                        // ScummVM 41ac2b31847622d0662d22c03fe6979e3b43cfbc,
+                        // DirectorSound::playCastMember, agrees.
+                        if (*d).profile.version == 600 {
+                            if let Some(trace) = (*d).platform.trace {
+                                let mut message = b"SCORE_SOUND_WRONG_TYPE movie=".to_vec();
+                                message.extend_from_slice(cstr_bytes((*(*(*d).movie).code).name));
+                                message.extend_from_slice(
+                                    format!(
+                                        " frame={frame} channel={} cast={} member={} type={}",
+                                        ch + 1,
+                                        dg_id_cast(id),
+                                        (*m).number,
+                                        (*m).type_,
+                                    )
+                                    .as_bytes(),
+                                );
+                                let mut buf = [0 as c_char; 256];
+                                write_c_buf(&mut buf, &message);
+                                trace((*d).context, buf.as_ptr());
+                            }
+                            continue;
+                        }
                         dg_error(
                             d,
                             c"score sound missing".as_ptr(),

@@ -99,6 +99,49 @@ static bool hit(void *ctx, const dg_member_t *m, unsigned ink, int x, int y) {
   (void)y;
   return x >= 5;
 }
+
+static void record_sound(void *ctx, unsigned channel, const dg_member_t *member) {
+  unsigned *sound = ctx;
+  assert(channel < 2 && (!member || member->type == 6));
+  sound[channel] = member ? member->number : 0;
+}
+
+static void trace_sound(void *ctx, const char *message) {
+  unsigned *sound = ctx;
+  if (!strncmp(message, "SCORE_SOUND_WRONG_TYPE ", 23)) {
+    assert(!strcmp(message, "SCORE_SOUND_WRONG_TYPE movie=SYNTHETIC.DXR frame=2 channel=1 cast=1 member=2 type=8"));
+    sound[2]++;
+  }
+}
+
+static void wrong_type_score_sound(void) {
+  static const dg_member_t score_members[] = {
+      {.id = 0x210001, .number = 1, .cast = 1, .type = 6},
+      {.id = 0x210002, .number = 2, .cast = 1, .type = 8}};
+  static const dg_delta_t deltas[] = {
+      {.channel = 4, .mask = DG_MEMBER, .value = {.member = 0x210001}},
+      {.channel = 4, .mask = DG_MEMBER, .value = {.member = 0x210002}},
+      {.channel = 3, .mask = DG_MEMBER, .value = {.member = 0x210001}},
+      {.channel = 4, .mask = DG_MEMBER},
+      {.channel = 3, .mask = DG_MEMBER}};
+  static const dg_frame_t sound_frames[] = {{0, 1}, {1, 2}, {3, 2}};
+  dg_movie_t sound_movie = movie;
+  sound_movie.members = score_members;
+  sound_movie.frames = sound_frames;
+  sound_movie.frame_count = 3;
+  sound_movie.deltas = deltas;
+  unsigned sound[3] = {0};
+  dg_init(&director, &values, (dg_platform_t){.sound = record_sound, .trace = trace_sound},
+          sound, NULL, 0, 1);
+  assert(dg_enter(&director, &sound_movie, 1, NULL, 0));
+  assert(sound[0] == 1 && sound[1] == 0 && sound[2] == 0);
+  unsigned serial = director.sound_serial[0];
+  assert(dg_seek(&director, 2) && !values.failed && director.frame == 2);
+  assert(sound[0] == 1 && sound[1] == 1 && sound[2] == 1);
+  assert(director.sounds[0] == 0x210001 && director.sound_serial[0] == serial);
+  assert(dg_seek(&director, 3) && sound[0] == 0 && sound[1] == 0);
+}
+
 int main(void) {
   dg_init(&director, &values, (dg_platform_t){.hit = hit}, NULL, names, 1, 1);
   assert(dg_enter(&director, &movie, 1, NULL, 0));
@@ -190,6 +233,7 @@ int main(void) {
   assert(dg_tick(&director, 16, 15, true, 100));
   assert(director.mouse_pressed);
   assert(!values.failed);
+  wrong_type_score_sound();
   puts("Director: frame continuation, exact cast dispatch, matte hits, sprite "
        "trails, timer waits OK");
 }

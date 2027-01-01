@@ -521,7 +521,7 @@ def plockspl(p, mode):
         p.step(9, xs[target] if target is not None else 320, 380)
     assert p.value("gAntalGuldFeather") == 1, "twenty caught feathers reward"
     p.step(2500)
-    p.click(*p.member_point(147), after=100)
+    p.click(*p.member_point(45), after=100)
     p.until(lambda s: s["movie"] == "MVEGGEN.DXR")
     p.step(1800)
     assert p.state["frame"] == 2
