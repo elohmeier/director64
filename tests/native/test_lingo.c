@@ -180,6 +180,18 @@ int main(void) {
   assert(!strcmp(lv_cstr(&runtime, joined), "abc DEF"));
   assert(lv_truth(&runtime, lv_binary(&runtime, "contains", joined,
                                       lv_text(&runtime, "C d", false))));
+  // Behavior parameters store colors and quoted text as data.
+  lv_t data = lv_literal(&runtime,
+      "[#tint: rgb( 18, 52, 86 ), #label: \"start \" & QUOTE & \"item\" & quote & \".\"]");
+  assert(lv_type(data) == LV_PROPLIST && lv_count(&runtime, data) == 2);
+  lv_t tint = lv_at(&runtime, data, 2);
+  assert(lv_type(tint) == LV_COLOR && lv_id(tint) == 0x123456);
+  assert(!strcmp(lv_cstr(&runtime, lv_at(&runtime, data, 4)), "start \"item\"."));
+  assert(lv_type(lv_literal(&runtime, "rgb(0,0,256)")) == LV_VOID);
+  assert(lv_type(lv_literal(&runtime, "rgb(1,2)")) == LV_VOID);
+  assert(lv_type(lv_literal(&runtime, "rgb(1,2,#x)")) == LV_VOID);
+  assert(lv_type(lv_literal(&runtime, "\"a\" & QUOTE & runSomething()")) == LV_VOID);
+  assert(lv_type(lv_literal(&runtime, "\"a\" & QUOT")) == LV_VOID);
   assert(lv_type(lv_literal(&runtime, "runSomething()")) == LV_VOID);
   assert(lv_type(lv_literal(&runtime, "[1,broken]")) == LV_VOID);
   assert(lv_type(lv_literal(&runtime, "1e999")) == LV_VOID);

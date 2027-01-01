@@ -13,6 +13,7 @@ import signal
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
@@ -90,9 +91,13 @@ def expect(state: dict, expected: dict, previous=None) -> None:
                 ok = isinstance(actual, (int, float)) and actual >= wanted["gte"]
             elif set(wanted) == {"change"}:
                 before = field_value(previous, path)
-                ok = (type(actual) in (float, int) and type(before) in (float, int)
-                      and ((wanted["change"] == "increased" and actual > before)
-                           or (wanted["change"] == "unchanged" and actual == before)))
+                if path == "frame_sha256" and wanted["change"] == "changed":
+                    ok = (isinstance(actual, str) and isinstance(before, str)
+                          and len(actual) == len(before) == 64 and actual != before)
+                else:
+                    ok = (type(actual) in (float, int) and type(before) in (float, int)
+                          and ((wanted["change"] == "increased" and actual > before)
+                               or (wanted["change"] == "unchanged" and actual == before)))
             elif set(wanted) == {"property", "equals"}:
                 value = scalar_property(actual, wanted["property"])
                 ok = value is not None and type(value) is type(wanted["equals"]) and (
@@ -114,6 +119,8 @@ def run_script(game: GameSpec, plan: dict, output: Path, *, date=None) -> dict:
 
     output.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
+    if any("frame_sha256" in step.get("expect", {}) for step in plan["steps"]):
+        env["DIRECTOR64_PROBE_CAPTURE"] = str(output.resolve())
     if date:
         env["DIRECTOR64_PROBE_DATE"] = date
     probe = Probe(probe_path(game), game.data["port"]["entry_movie"],
@@ -133,6 +140,16 @@ def run_script(game: GameSpec, plan: dict, output: Path, *, date=None) -> dict:
         ticks = int(command.split()[1]) if command.startswith(("step ", "pad ")) else 0
         return read(probe.send(command, ticks))
 
+    def read_frame():
+        # Sample only both sides of this action. Per-tick tracing of long
+        # journeys is unnecessary for a checkpoint and can stall playback.
+        with tempfile.NamedTemporaryFile(dir=output, suffix=".rgba") as capture:
+            probe.send(f"capture {Path(capture.name).name}")
+            pixels = capture.read()
+            if not pixels:
+                raise ValueError("empty stage capture")
+            return hashlib.sha256(pixels).hexdigest()
+
     failure = None
     try:
         read(probe.receive(60))
@@ -144,6 +161,9 @@ def run_script(game: GameSpec, plan: dict, output: Path, *, date=None) -> dict:
                 except ValueError:
                     continue
             try:
+                check_frame = "frame_sha256" in action.get("expect", {})
+                if check_frame:
+                    previous["frame_sha256"] = read_frame()
                 if "command" in action:
                     command = action["command"]
                     if (not command.strip() or "\n" in command or "\r" in command or
@@ -178,7 +198,9 @@ def run_script(game: GameSpec, plan: dict, output: Path, *, date=None) -> dict:
                             if elapsed + 60 > action.get("ticks", 6000):
                                 raise
                             send(f"step 60 {center[0]} {center[1]} 0")
-                expect(probe.state, action.get("expect", {}), previous)
+                if check_frame:
+                    states[-1]["frame_sha256"] = read_frame()
+                expect(states[-1], action.get("expect", {}), previous)
             except (ValueError, StopIteration, ProbeFailure) as error:
                 label = action.get("label", action)
                 raise ValueError(f"step {index + 1} ({label}): {error}") from error
@@ -189,13 +211,14 @@ def run_script(game: GameSpec, plan: dict, output: Path, *, date=None) -> dict:
         raise
     finally:
         outcome = probe.close()
+        commands = [c for c in probe.commands if not c.startswith("capture ")]
         (output / "replay.json").write_text(json.dumps({
-            "commands": probe.commands, "states": states,
+            "commands": commands, "states": states,
             "checkpoints": checkpoints, "error": failure,
         }, indent=2) + "\n")
         if failure is None and outcome.kind != "ok":
             raise ValueError(f"probe {outcome.kind}: {outcome.error}")
-    return {"status": "passing", "checkpoints": checkpoints, "commands": len(probe.commands)}
+    return {"status": "passing", "checkpoints": checkpoints, "commands": len(commands)}
 
 
 def performance(directory: Path) -> dict:

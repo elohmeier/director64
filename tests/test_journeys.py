@@ -55,11 +55,16 @@ def test_expectations_fail_on_absent_values_and_wrong_destinations():
 def synthetic_probe(tmp_path, monkeypatch, failure=""):
     executable = tmp_path / "probe"
     executable.write_text(f"""#!{sys.executable}
-import json, sys
+import json, os, sys
+from pathlib import Path
 state = {{"movie": "START.DXR", "error": "", "script_errors": 0, "quit": False}}
 print(json.dumps(state), flush=True)
 for command in sys.stdin:
-    state["movie"] = "ACTIVITY.DXR"
+    if command.startswith("capture "):
+        path = Path(os.environ["DIRECTOR64_PROBE_CAPTURE"]) / command.split()[1]
+        path.write_text(state["movie"])
+    else:
+        state["movie"] = "ACTIVITY.DXR"
     if {failure!r} == "alert":
         state.update(script_errors=1, last_script_error="bad recovered script")
     print(json.dumps(state), flush=True)
@@ -255,3 +260,24 @@ def test_scalar_and_media_assertions_check_the_actual_outcome():
     journeys.expect({"time": 21}, {"time": {"change": "increased"}}, {"time": 20})
     with pytest.raises(ValueError):
         journeys.expect({"time": 21}, {"time": {"change": "unchanged"}}, {"time": 20})
+
+
+def test_frame_change_requires_two_rendered_frames():
+    before = {"frame_sha256": "a" * 64}
+    expect = {"frame_sha256": {"change": "changed"}}
+    journeys.expect({"frame_sha256": "b" * 64}, expect, before)
+    for state in [before, {}, {"frame_sha256": ""}]:
+        with pytest.raises(ValueError):
+            journeys.expect(state, expect, before)
+
+
+def test_frame_observations_do_not_enter_the_player_stream(tmp_path, monkeypatch):
+    game = synthetic_probe(tmp_path, monkeypatch)
+    output = tmp_path / "out"
+    plan = {"steps": [{"idle": 1, "expect": {"frame_sha256": {"change": "changed"}}}]}
+    journeys.run_script(game, plan, output)
+    replay = json.loads((output / "replay.json").read_text())
+    assert replay["commands"] == ["step 1 400 300 0"]
+    first, last = replay["states"]
+    assert first["frame_sha256"] != last["frame_sha256"]
+    assert not list(output.glob("*.rgba"))

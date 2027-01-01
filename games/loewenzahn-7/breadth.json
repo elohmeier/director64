@@ -2,6 +2,40 @@
   "schema_version": 1,
   "journeys": [
     {
+      "name": "photo-paint",
+      "description": "Open a photo from the album, select the pen and draw a stroke. Check that releasing it changes the rendered canvas.",
+      "covers": ["photo-editor", "behavior-parameters", "paint"],
+      "steps": [
+        {"idle": 1800},
+        {"click": [210, 171], "settle": 600},
+        {"click": [402, 25], "settle": 600},
+        {"command": "step 2460 400 300 0"},
+        {"click": [400, 566], "settle": 300},
+        {"click": [372, 348], "settle": 300},
+        {"click": [767, 300], "settle": 300},
+        {"click": [756, 300], "settle": 300},
+        {"click": [139, 137], "settle": 300},
+        {"command": "step 480 400 300 0"},
+        {"click": [391, 343], "settle": 300},
+        {"click": [335, 494], "settle": 300},
+        {"command": "step 480 400 300 0"},
+        {"click": [269, 174], "settle": 300},
+        {"command": "step 480 400 300 0"},
+        {"command": "step 1800 400 300 0"},
+        {"click": [400, 320], "settle": 80},
+        {"command": "step 180 400 320 0"},
+        {"click": [158, 140], "settle": 80},
+        {"command": "step 180 158 140 0"},
+        {"click": [122, 520], "settle": 80},
+        {"command": "step 180 122 520 0"},
+        {"click": [68, 342], "settle": 80, "expect": {"movie": "FOTOLABOR__FOTOLADEN.DXR", "frame": 166, "globals.gpainter": {"contains": "#tool: #pen"}}, "label": "paint-canvas"},
+        {"command": "step 180 400 300 0"},
+        {"command": "step 15 400 300 1"},
+        {"command": "step 10 450 330 1"},
+        {"command": "step 30 460 340 0", "expect": {"frame": 166, "frame_sha256": {"change": "changed"}}, "label": "stroke-committed"}
+      ]
+    },
+    {
       "name": "moor-fog",
       "description": "Choose a walker and move along the moor path into the fog.",
       "covers": [

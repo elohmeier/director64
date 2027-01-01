@@ -7170,35 +7170,87 @@ unsafe fn starts_with_exact(p: *const c_char, prefix: &[u8]) -> bool {
     true
 }
 
+// Director serializes embedded quotation marks as string fragments joined
+// with & QUOTE &. Keep this grammar data-only, including inside proplists.
+unsafe fn literal_string(r: *mut lv_runtime_t, p: &mut *const c_char, valid: &mut bool) -> lv_t {
+    let mut bytes = Vec::new();
+    loop {
+        if **p as u8 == b'"' {
+            *p = (*p).add(1);
+            while **p != 0 && **p as u8 != b'"' && bytes.len() < LV_TEXT_BYTES as usize {
+                bytes.push(**p as u8);
+                *p = (*p).add(1);
+            }
+            if **p as u8 != b'"' {
+                *valid = false;
+                return 0;
+            }
+            *p = (*p).add(1);
+        } else if b"quote".iter().enumerate().all(|(i, &ch)| fold_char(*(*p).add(i) as u8) == ch) {
+            bytes.push(b'"');
+            *p = (*p).add(5);
+        } else {
+            *valid = false;
+            return 0;
+        }
+        if bytes.len() >= LV_TEXT_BYTES as usize {
+            *valid = false;
+            return 0;
+        }
+        spaces(p);
+        if **p as u8 != b'&' {
+            break;
+        }
+        *p = (*p).add(1);
+        spaces(p);
+    }
+    bytes.push(0);
+    lv_text(r, bytes.as_ptr().cast(), false)
+}
+
 unsafe fn literal(r: *mut lv_runtime_t, p: &mut *const c_char, depth: u32, valid: &mut bool) -> lv_t {
     spaces(p);
     if depth > 64 {
         *valid = false;
         return 0;
     }
-    let geometry: u32 = if starts_with_exact(*p, b"point(") {
-        2
+    let (arity, prefix) = if starts_with_exact(*p, b"point(") {
+        (2u32, 6)
     } else if starts_with_exact(*p, b"rect(") {
-        4
+        (4, 5)
+    } else if starts_with_exact(*p, b"rgb(") {
+        (3, 4)
     } else {
-        0
+        (0, 0)
     };
-    if geometry != 0 {
-        *p = (*p).add(if geometry == 2 { 6 } else { 5 });
+    if arity != 0 {
+        *p = (*p).add(prefix);
         let mut coordinates = [0 as lv_t; 4];
-        for i in 0..geometry as usize {
+        for i in 0..arity as usize {
             coordinates[i] = literal(r, p, depth + 1, valid);
             spaces(p);
-            let expected = if i + 1 == geometry as usize { b')' } else { b',' };
+            let expected = if i + 1 == arity as usize { b')' } else { b',' };
             if !*valid || lv_type(coordinates[i]) != LV_NUMBER || (**p as u8) != expected {
                 *valid = false;
                 return 0;
             }
             *p = (*p).add(1);
         }
-        let value = lv_list(r, geometry, coordinates.as_ptr(), false);
+        if arity == 3 {
+            let mut rgb = 0u32;
+            for &value in &coordinates[..3] {
+                let component = lv_numeric(value).trunc();
+                if !(0.0..=255.0).contains(&component) {
+                    *valid = false;
+                    return 0;
+                }
+                rgb = rgb << 8 | component as u32;
+            }
+            return lv_make(LV_COLOR, rgb as i32);
+        }
+        let value = lv_list(r, arity, coordinates.as_ptr(), false);
         if !(*r).failed {
-            (*r).objects[lv_id(value) as usize].geometry = geometry as u8;
+            (*r).objects[lv_id(value) as usize].geometry = arity as u8;
         }
         return value;
     }
@@ -7329,47 +7381,23 @@ unsafe fn literal(r: *mut lv_runtime_t, p: &mut *const c_char, depth: u32, valid
         *valid = false;
         return 0;
     }
-    if (**p as u8) == b'"' || (**p as u8) == b'#' {
-        let symbol = (**p as u8) == b'#';
+    if **p as u8 == b'"' {
+        return literal_string(r, p, valid);
+    }
+    if **p as u8 == b'#' {
         *p = (*p).add(1);
         let start = *p;
-        if symbol {
-            while (**p as u8).is_ascii_alphanumeric() || (**p as u8) == b'_' {
-                *p = (*p).add(1);
-            }
-        } else {
-            while **p != 0 && (**p as u8) != b'"' {
-                *p = (*p).add(1);
-            }
+        while (**p as u8).is_ascii_alphanumeric() || **p as u8 == b'_' {
+            *p = (*p).add(1);
         }
         let n = (*p).offset_from(start) as usize;
-        if (!symbol && (**p as u8) != b'"') || (symbol && n == 0) || n >= LV_TEXT_BYTES as usize {
+        let mut spelled = [0 as c_char; 128];
+        if n == 0 || n >= spelled.len() {
             *valid = false;
             return 0;
         }
-        let value = if symbol {
-            let mut spelled = [0 as c_char; 128];
-            if n >= spelled.len() {
-                *valid = false;
-                return 0;
-            }
-            ptr::copy_nonoverlapping(start as *const u8, spelled.as_mut_ptr() as *mut u8, n);
-            spelled[n] = 0;
-            lv_symbol(r, spelled.as_ptr())
-        } else {
-            let v = allocate(r, LV_STRING, (n as u32) + 1);
-            if !(*r).failed {
-                let off = (*r).objects[lv_id(v) as usize].offset as usize;
-                let out = (*r).heap.as_mut_ptr().add(off);
-                if n > 0 {
-                    ptr::copy_nonoverlapping(start as *const u8, out, n);
-                }
-                *out.add(n) = 0;
-            }
-            *p = (*p).add(1);
-            v
-        };
-        return value;
+        ptr::copy_nonoverlapping(start, spelled.as_mut_ptr(), n);
+        return lv_symbol(r, spelled.as_ptr());
     }
     const ATOMS: [&[u8]; 3] = [b"void", b"true", b"false"];
     for (i, &atom) in ATOMS.iter().enumerate() {
