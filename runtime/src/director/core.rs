@@ -920,6 +920,38 @@ unsafe fn d10_score_sounds(d: *mut dg_runtime_t) {
     }
 }
 
+// Director 8.5.1r104 uses a 16-bit library field. Ordinary references
+// abbreviate the first library, sprite cursor lists retain it explicitly.
+pub(super) fn member_number(profile: &dg_profile_t, cast: u32, id: u32) -> u32 {
+    let library = if dg_p_d85(profile) && cast > 1 {
+        cast << 16
+    } else {
+        cast.saturating_sub(1) << 17
+    };
+    library | (id & 0xffff)
+}
+
+// Unlike castNum, memberNum only changes the slot within the current
+// library in D8.5, even when assigned a fully qualified member number.
+pub(super) unsafe fn member_num_args(
+    d: *mut dg_runtime_t,
+    current: u32,
+    value: lv_t,
+) -> (lv_t, lv_t) {
+    unsafe {
+        let n = lv_integer((*d).values, value);
+        let slot = if dg_p_d85(&(*d).profile) && n >= 0 {
+            lv_num(f64::from(n & 0xffff))
+        } else if n >= 131072 {
+            return (value, 0);
+        } else {
+            value
+        };
+        let cast = if current == 0 { 1 } else { dg_member_cast(d, current) };
+        (slot, lv_num(f64::from(cast)))
+    }
+}
+
 unsafe fn reference_id(d: *mut dg_runtime_t, cast: u32, member: u32) -> u32 {
     unsafe {
         if member == 0 {
@@ -1589,9 +1621,14 @@ unsafe fn reference_value(
             }
         } else {
             member = lv_integer(r, value) as u32;
-            if ltype == LV_VOID && member >= 131072 {
-                cast = 1 + (member >> 17);
-                member &= 131071;
+            if ltype == LV_VOID {
+                if dg_p_d85(&(*d).profile) && member >= 65536 {
+                    cast = member >> 16;
+                    member &= 0xffff;
+                } else if member >= 131072 {
+                    cast = 1 + (member >> 17);
+                    member &= 131071;
+                }
             }
         }
         let referenced_type = if ln == LN_FIELD {
@@ -2442,7 +2479,15 @@ pub unsafe extern "C" fn dg_cursor_at(d: *mut dg_runtime_t, x: c_int, y: c_int) 
     unsafe {
         let channel = hit_sprite(d, x, y, false, true, false);
         if channel != 0 {
-            (*d).sprites[channel as usize].cursor
+            let mut cursor = (*d).sprites[channel as usize].cursor;
+            // Keep the original mask reference for Lingo readback. Only
+            // pass usable bitmap planes to the compositor.
+            if dg_p_d85(&(*d).profile) && cursor.mask != 0
+                && !cursor_bitmap_member(dg_member(d, cursor.mask))
+            {
+                cursor.mask = 0;
+            }
+            cursor
         } else {
             (*d).cursor
         }
@@ -2487,6 +2532,10 @@ pub unsafe extern "C" fn dg_text_extra(
     }
 }
 
+unsafe fn cursor_bitmap_member(m: *const dg_member_t) -> bool {
+    unsafe { !m.is_null() && (*m).type_ == 1 && (*m).width != 0 && (*m).height != 0 }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn dg_cursor_set(
     d: *mut dg_runtime_t,
@@ -2525,9 +2574,11 @@ pub unsafe extern "C" fn dg_cursor_set(
                 dg_error(d, c"cursor bitmap list".as_ptr(), c"empty".as_ptr());
                 return;
             }
+            let sprite85 = dg_p_d85(&(*d).profile)
+                && !core::ptr::eq(target, core::ptr::addr_of!((*d).cursor));
             for i in 0..count.min(2) {
                 let item = lv_at(r, value, i + 1);
-                let ref_val = if lv_type(item) == LV_NUMBER {
+                if lv_type(item) == LV_NUMBER {
                     let n = lv_integer(r, item);
                     if i != 0 && n == 0 {
                         continue;
@@ -2536,50 +2587,45 @@ pub unsafe extern "C" fn dg_cursor_set(
                         dg_error(d, c"cursor bitmap member".as_ptr(), c"negative".as_ptr());
                         return;
                     }
-                    dg_reference(
-                        r,
-                        c"member".as_ptr(),
-                        lv_num(f64::from(n & 131071)),
-                        lv_num(f64::from(1 + (n >> 17))),
-                    )
-                } else {
-                    dg_reference(r, c"member".as_ptr(), item, 0)
-                };
+                }
+                let ref_val = dg_reference(r, c"member".as_ptr(), item, 0);
                 let m = dg_member(d, lv_id(ref_val) as u32);
                 if (*r).failed {
                     return;
                 }
-                if dg_p_d7_or_d10(&(*d).profile) {
-                    if m.is_null() {
-                        if let Some(trace) = (*d).platform.trace {
-                            trace((*d).context, c"CURSOR_MEMBER_EMPTY".as_ptr());
-                        }
-                        return;
-                    }
-                    if (*m).type_ != 1 || (*m).width == 0 || (*m).height == 0 {
-                        crate::diagnostics::feature(|| {
-                            let caller = if (*r).depth > 0 {
-                                crate::diagnostics::handler_id(
-                                    &(*r).frames[(*r).depth as usize - 1],
-                                )
-                            } else {
-                                String::new()
-                            };
-                            format!(
-                                "cursor-error/{caller}/{}/{}/{}/{}",
-                                (*m).cast,
-                                (*m).number,
-                                (*m).type_,
-                                crate::diagnostics::name((*m).name)
+                if !cursor_bitmap_member(m) {
+                    let id = lv_id(ref_val) as u32;
+                    crate::diagnostics::feature(|| {
+                        let caller = if (*r).depth > 0 {
+                            crate::diagnostics::handler_id(
+                                &(*r).frames[(*r).depth as usize - 1],
                             )
-                        });
+                        } else {
+                            String::new()
+                        };
+                        let event = if sprite85 { "cursor-fallback" } else { "cursor-error" };
+                        let kind = if m.is_null() { 0 } else { (*m).type_ };
+                        format!("{event}/{caller}/{i}/{id}/{kind}")
+                    });
+                    if sprite85 {
+                        if i == 0 {
+                            next.resource = -1;
+                            break;
+                        }
+                        next.mask = id;
+                        continue;
+                    }
+                    if dg_p_d7_or_d10(&(*d).profile) {
                         if let Some(trace) = (*d).platform.trace {
-                            trace((*d).context, c"CURSOR_MEMBER_NOT_BITMAP".as_ptr());
+                            let reason = if m.is_null() {
+                                c"CURSOR_MEMBER_EMPTY"
+                            } else {
+                                c"CURSOR_MEMBER_NOT_BITMAP"
+                            };
+                            trace((*d).context, reason.as_ptr());
                         }
                         return;
                     }
-                }
-                if m.is_null() || (*m).type_ != 1 || (*m).width == 0 || (*m).height == 0 {
                     dg_error(
                         d,
                         c"cursor bitmap member".as_ptr(),
@@ -2631,6 +2677,10 @@ pub unsafe extern "C" fn dg_cursor_set(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn dg_cursor_get(d: *mut dg_runtime_t, value: dg_cursor_t) -> lv_t {
+    unsafe { cursor_value(d, value, false) }
+}
+
+pub(super) unsafe fn cursor_value(d: *mut dg_runtime_t, value: dg_cursor_t, sprite: bool) -> lv_t {
     unsafe {
         if value.image == 0 {
             return lv_num(f64::from(value.resource));
@@ -2643,16 +2693,18 @@ pub unsafe extern "C" fn dg_cursor_get(d: *mut dg_runtime_t, value: dg_cursor_t)
         }
         let ids = [value.image, value.mask];
         let mut pair = [0u64; 2];
-        for i in 0..2 {
+        let sprite85 = sprite && dg_p_d85(&(*d).profile);
+        let count = if sprite85 && value.mask == 0 { 1 } else { 2 };
+        for i in 0..count {
             let cast = dg_member_cast(d, ids[i]);
-            let v = if ids[i] != 0 {
-                (ids[i] & 65535) + if cast != 0 { (cast - 1) << 17 } else { 0 }
+            let v = if sprite85 {
+                (cast << 16) | (ids[i] & 0xffff)
             } else {
-                0
+                member_number(&(*d).profile, cast, ids[i])
             };
             pair[i] = lv_num(f64::from(v));
         }
-        lv_list((*d).values, 2, pair.as_ptr(), false)
+        lv_list((*d).values, count as u32, pair.as_ptr(), false)
     }
 }
 
@@ -3203,16 +3255,36 @@ unsafe fn attach_behaviors(
             }
             let behavior = &*behaviors.add(n);
             crate::diagnostics::event(|| format!("attach-attempt {channel} {}", behavior.script));
-            if dg_p_d10_family(&(*d).profile) && dg_member(d, behavior.script).is_null() {
+            let script_id = if dg_p_d85(&(*d).profile) {
+                d10_swap_member(d, behavior.script)
+            } else {
+                behavior.script
+            };
+            if dg_p_d10_family(&(*d).profile) && dg_member(d, script_id).is_null() {
+                // A hole inside a loaded D8.5 frame cast leaves the instance
+                // list empty (video-cast-slot.lingo). Unresolved casts and
+                // out-of-range references still need the missing-script trace.
+                if channel == 0 && dg_p_d85(&(*d).profile) && script_id & 0xffff != 0
+                    && dg_member_cast(d, script_id) != 0
+                {
+                    let file = dg_loaded(d, dg_id_file(script_id));
+                    if !file.is_null() && (0..usize::from((*file).member_count)).any(|i| {
+                        let id = (*(*file).members.add(i)).id;
+                        dg_id_cast(id) == dg_id_cast(script_id) && id > script_id
+                    }) {
+                        crate::diagnostics::feature(|| format!("behavior-empty/{channel}/{script_id}"));
+                        continue;
+                    }
+                }
                 if let Some(trace) = (*d).platform.trace {
                     let mut text = [0 as c_char; 64];
-                    let s = format!("BEHAVIOR_MEMBER_ABSENT {}", behavior.script);
+                    let s = format!("BEHAVIOR_MEMBER_ABSENT {script_id}");
                     write_c_buf(&mut text, s.as_bytes());
                     trace((*d).context, text.as_ptr());
                 }
                 continue;
             }
-            let script = lv_make(LV_SCRIPT, behavior.script as i32);
+            let script = lv_make(LV_SCRIPT, script_id as i32);
             let instance = lv_instance(r, script);
             attached += 1;
             lv_set_at(r, list, attached, instance);

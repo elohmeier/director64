@@ -2465,7 +2465,7 @@ pub unsafe extern "C" fn d10_get(
                     let id = (*d).score[if ln == LN_FRAMESOUND1 { 4 } else { 3 }].member;
                     let cast = if id != 0 { dg_member_cast(d, id) } else { 0 };
                     let v = if id != 0 {
-                        ((if cast != 0 { cast - 1 } else { 0 }) << 17) | (id & 65535)
+                        super::core::member_number(&(*d).profile, cast, id)
                     } else {
                         0
                     };

@@ -337,7 +337,7 @@ pub unsafe extern "C" fn dg_get_value(
                         };
                         let cast = if id != 0 { dg_member_cast(d, id) } else { 0 };
                         return lv_num(if cast != 0 {
-                            f64::from(((id & 65535).wrapping_add(cast.wrapping_sub(1).wrapping_shl(17))) as i32)
+                            f64::from(super::core::member_number(&(*d).profile, cast, id) as i32)
                         } else {
                             0.0
                         });
@@ -447,7 +447,7 @@ pub unsafe extern "C" fn dg_get_value(
                     let id = (*d).score[0].script;
                     let cast = if id != 0 { dg_member_cast(d, id) } else { 0 };
                     return lv_num(if id != 0 {
-                        f64::from(((if cast != 0 { cast - 1 } else { 0 }) << 17) | (id & 65535))
+                        f64::from(super::core::member_number(&(*d).profile, cast, id))
                     } else {
                         0.0
                     });
@@ -459,7 +459,7 @@ pub unsafe extern "C" fn dg_get_value(
                     }
                     let cast = if id != 0 { dg_member_cast(d, id) } else { 0 };
                     return lv_num(if id != 0 {
-                        f64::from(((if cast != 0 { cast - 1 } else { 0 }) << 17) | (id & 65535))
+                        f64::from(super::core::member_number(&(*d).profile, cast, id))
                     } else {
                         0.0
                     });
@@ -662,7 +662,7 @@ pub unsafe extern "C" fn dg_get_value(
             if dg_p_d7_or_d10(&(*d).profile) && ln == LN_CASTNUM {
                 return lv_num(if sr.value.member != 0 {
                     let cast = dg_member_cast(d, sr.value.member);
-                    f64::from(cast.wrapping_sub(1).wrapping_shl(17) | (sr.value.member & 65535))
+                    f64::from(super::core::member_number(&(*d).profile, cast, sr.value.member))
                 } else {
                     0.0
                 });
@@ -768,7 +768,7 @@ pub unsafe extern "C" fn dg_get_value(
                 return lv_num(f64::from(sr.moveable));
             }
             if ln == LN_CURSOR {
-                return dg_cursor_get(d, sr.cursor);
+                return super::core::cursor_value(d, sr.cursor, true);
             }
             let (mut l, mut t, mut rr, mut b) = (0, 0, 0, 0);
             if ln == LN_WIDTH || ln == LN_HEIGHT {
@@ -1198,7 +1198,7 @@ pub unsafe extern "C" fn dg_get_value(
                             return lv_num(-1.0);
                         }
                         let cast = dg_member_cast(d, oid);
-                        return lv_num(f64::from((if cast > 1 { (cast - 1) << 17 } else { 0 }) | num));
+                        return lv_num(f64::from(super::core::member_number(&(*d).profile, cast, num)));
                     }
                     if d10 && ln == LN_MEMBERNUM {
                         return lv_num(-1.0);
@@ -1310,7 +1310,7 @@ pub unsafe extern "C" fn dg_get_value(
             if ln == LN_NUMBER {
                 let cast = dg_member_cast(d, oid);
                 return lv_num(f64::from(
-                    (if cast > 1 { (cast - 1) << 17 } else { 0 }) | u32::from(mr.number),
+                    super::core::member_number(&(*d).profile, cast, u32::from(mr.number)),
                 ));
             }
             if ln == LN_MEMBERNUM {
@@ -1558,19 +1558,13 @@ pub unsafe extern "C" fn dg_set_value(
                 return;
             }
             if ln == LN_CASTNUM || ln == LN_MEMBERNUM || ln == LN_MEMBER {
-                let mut library: lv_t = 0;
-                if dg_p_d7_or_d10(&(*d).profile)
-                    && ln == LN_MEMBERNUM
+                let (value, library) = if dg_p_d7_or_d10(&(*d).profile) && ln == LN_MEMBERNUM
                     && lv_type(value) == LV_NUMBER
-                    && lv_integer(r, value) < 131072
                 {
-                    let cur = sr.value.member;
-                    library = lv_num(f64::from(if cur != 0 {
-                        dg_member_cast(d, cur)
-                    } else {
-                        1
-                    }));
-                }
+                    super::core::member_num_args(d, sr.value.member, value)
+                } else {
+                    (value, 0)
+                };
                 let ref_val = dg_reference(r, c"member".as_ptr(), value, library);
                 dg_set_member(s, lv_id(ref_val) as u32);
                 if dg_p_d5(&(*d).profile) {

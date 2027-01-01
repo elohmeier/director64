@@ -81,7 +81,8 @@ def score_features(features):
     """Prioritize new interaction paths over additional poses of a familiar room."""
     weights = {"revisit": 14, "reload": 16, "save": 12, "transition": 12, "interrupt": 16,
                "handler/": 10, "branch/": 8, "method/": 8, "call/": 7, "span/": 3,
-               "approx/": 14, "draw/": 2, "cursor-error/": 16, "video-start": 10, "video-stop": 10}
+               "approx/": 14, "draw/": 2, "cursor-error/": 16, "cursor-fallback/": 12,
+               "behavior-empty/": 10, "video-start": 10, "video-stop": 10}
     return max((weight for prefix, weight in weights.items()
                 if any(f.startswith(prefix) for f in features)), default=1)
 

@@ -1,0 +1,64 @@
+-- D8.5 original projector only. Synthetic mixed-case names in two casts.
+global out
+out = new(xtra("fileio"))
+out.createFile("C:\cursor-cast-lookup.txt")
+out.openFile("C:\cursor-cast-lookup.txt", 2)
+w = window("director64-cursor-test")
+w.fileName = the applicationPath & "..\..\..\..\DATA\MPEG\INTRO.DCR"
+w.open()
+tell w
+  out.writeString(string([the movieName, the number of castLibs]) & RETURN)
+  a = new(#shape, castLib 1)
+  b = new(#bitmap, castLib 3)
+  a.name = "D64HotSpot"
+  b.name = "D64Hotspot"
+  out.writeString(string([a.number, a.type, b.number, b.type]) & RETURN)
+  repeat with nm in ["D64Hotspot", "D64HotSpot", "d64hotspot"]
+    m = member(nm)
+    out.writeString(string([nm, m.number, m.type, m.name]) & RETURN)
+  end repeat
+  sprite(1).cursor = 4
+  out.writeString(string(["before", sprite(1).cursor]) & RETURN)
+  sprite(1).cursor = [member("D64Hotspot"), b]
+  out.writeString(string(["assigned", sprite(1).cursor]) & RETURN)
+  updateStage()
+  out.writeString(string(["presented", sprite(1).cursor]) & RETURN)
+  sprite(1).cursor = 4
+  sprite(1).cursor = [a]
+  out.writeString(string(["shape", sprite(1).cursor]) & RETURN)
+  sprite(1).cursor = 4
+  sprite(1).cursor = [b, a]
+  out.writeString(string(["mask", sprite(1).cursor]) & RETURN)
+  sprite(1).cursor = 4
+  sprite(1).cursor = [member(19, 2), b]
+  out.writeString(string(["empty", sprite(1).cursor]) & RETURN)
+  sprite(1).cursor = 4
+  sprite(1).cursor = [b, b]
+  out.writeString(string(["bitmap", sprite(1).cursor]) & RETURN)
+  sprite(1).cursor = [member(67, 3), member(68, 3)]
+  out.writeString(string(["valid", sprite(1).cursor]) & RETURN)
+  sprite(1).cursor = [a, member(68, 3)]
+  out.writeString(string(["shapeWithMask", sprite(1).cursor]) & RETURN)
+  sprite(1).cursor = [member(67, 3), a]
+  out.writeString(string(["invalidMask", sprite(1).cursor]) & RETURN)
+  sprite(1).cursor = [member(67, 3), member(19, 2)]
+  out.writeString(string(["emptyMask", sprite(1).cursor]) & RETURN)
+  repeat with m in [member(4, 1), member(26, 2), member(67, 3)]
+    out.writeString(string(["roundtrip", m.number, member(m.number) = m]) & RETURN)
+  end repeat
+  out.writeString(string(["explicitFirstCast", member(65540) = member(4, 1)]) & RETURN)
+  sprite(1).cursor = [member(67, 3)]
+  out.writeString(string(["one", sprite(1).cursor]) & RETURN)
+  sprite(1).cursor = [196675, 196676]
+  out.writeString(string(["numeric", sprite(1).cursor]) & RETURN)
+  sprite(1).puppet = TRUE
+  sprite(1).member = member(67, 3)
+  out.writeString(string(["sprite", sprite(1).castNum, sprite(1).memberNum]) & RETURN)
+  sprite(1).memberNum = 65540
+  out.writeString(string(["set", sprite(1).castNum, sprite(1).memberNum]) & RETURN)
+  sprite(1).memberNum = 131098
+  out.writeString(string(["setSecond", sprite(1).castNum, sprite(1).memberNum]) & RETURN)
+  sprite(1).castNum = 131098
+  out.writeString(string(["castSecond", sprite(1).castNum, sprite(1).memberNum]) & RETURN)
+end tell
+out.closeFile()

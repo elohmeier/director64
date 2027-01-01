@@ -1289,7 +1289,7 @@ pub unsafe extern "C" fn film_child_get(d: *mut dg_runtime_t, ln: u32, sprite: l
         match ln {
             LN_MEMBER => lv_make(LV_MEMBER, v.member as i32),
             LN_CASTNUM => lv_num(if v.member != 0 {
-                f64::from((dg_member_cast(d, v.member).wrapping_sub(1) << 17) | (v.member & 65535))
+                f64::from(super::core::member_number(&(*d).profile, dg_member_cast(d, v.member), v.member))
             } else {
                 0.0
             }),
@@ -1401,14 +1401,13 @@ pub unsafe extern "C" fn film_child_set(
         }
         let v = &mut (*child).value as *mut dg_spec_t;
         if ln == LN_MEMBER || ln == LN_MEMBERNUM || ln == LN_CASTNUM {
-            let mut library: lv_t = 0;
-            if ln == LN_MEMBERNUM && lv_type(value) == LV_NUMBER && lv_integer(r, value) < 131072 {
-                library = lv_num(if layer.value.member != 0 {
-                    f64::from(dg_member_cast(d, layer.value.member))
-                } else {
-                    1.0
-                });
-            }
+            let (value, library) = if ln == LN_MEMBERNUM
+                && lv_type(value) == LV_NUMBER
+            {
+                super::core::member_num_args(d, layer.value.member, value)
+            } else {
+                (value, 0)
+            };
             (*v).member = lv_id(dg_reference(r, c"member".as_ptr(), value, library)) as u32;
             (*v).type_ = if (*v).member != 0 { 16 } else { 0 };
             if layer.value.stretch == 0 {

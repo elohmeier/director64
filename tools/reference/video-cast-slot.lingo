@@ -1,0 +1,17 @@
+-- Original-only probe for the D8.5 intro in the private disc layout.
+global out
+out = new(xtra("fileio"))
+out.createFile("C:\video-cast-slot.txt")
+out.openFile("C:\video-cast-slot.txt", 2)
+w = window("director64-video-test")
+w.fileName = the applicationPath & "..\..\..\..\DATA\MPEG\INTRO.DCR"
+w.open()
+tell w
+  out.writeString(string([the movieName, the number of castLibs]) & RETURN)
+  out.writeString(string([member(19, 2).type, member(26, 2).type]) & RETURN)
+  castLib(2).fileName = the applicationPath & "..\..\..\..\DATA\MPEG\VIDEOW.CST"
+  out.writeString(string([member(19, 2).type, member(26, 2).type]) & RETURN)
+  go(2)
+  out.writeString(string([the frame, sprite(0).scriptInstanceList]) & RETURN)
+end tell
+out.closeFile()
