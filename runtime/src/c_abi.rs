@@ -1556,7 +1556,7 @@ pub struct dg_file_t {
     pub file: core::ffi::c_uint,
     pub position: core::ffi::c_uint,
     pub length: core::ffi::c_uint,
-    pub data: [core::ffi::c_char; 32768usize],
+    pub data: [core::ffi::c_char; 131072usize],
 }
 unsafe extern "C" {
     pub fn dg_text_format_property_get(

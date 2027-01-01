@@ -1158,7 +1158,7 @@ pub unsafe extern "C" fn dg_get_value(
                         let cast = dg_member_cast(d, oid);
                         return lv_num(f64::from(super::core::member_number(&(*d).profile, cast, num)));
                     }
-                    if d10 && ln == LN_MEMBERNUM {
+                    if (d10 || dg_p_d8(&(*d).profile)) && ln == LN_MEMBERNUM {
                         return lv_num(-1.0);
                     }
                     if ln == LN_TYPE {

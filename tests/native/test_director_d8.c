@@ -41,6 +41,15 @@ static bool saved_exists;
 static bool read_file(void *context, const char *name, char *out,
                       unsigned capacity, unsigned *length) {
   (void)context;
+  if (!strcmp(name, "layout.dxt")) {
+    const unsigned size = 100000;
+    if (capacity <= size)
+      return false;
+    memset(out, 'X', size);
+    out[size - 1] = 'Z';
+    *length = size;
+    return true;
+  }
   if (strcmp(name, "player1.p3") || !saved_exists || capacity <= saved_length)
     return false;
   memcpy(out, saved, saved_length);
@@ -230,6 +239,8 @@ static void emptied_member_rect(void) {
                                .width = 40, .height = 30}};
   lv_t rect = lv_get(&values, NULL, "rect", empty);
   assert(lv_type(rect) == LV_VOID && !values.failed);
+  assert(lv_integer(&values, lv_get(&values, NULL, "memberNum", empty)) == -1);
+  assert(!values.failed);
   lv_set(&values, NULL, "rect", spr, rect);
   assert(!values.failed && !s->stretch && s->value.width == 40 && s->value.x == 100);
 }
@@ -444,7 +455,13 @@ int main(void) {
     assert(lv_type(transient) == LV_FILE && lv_id(transient) != lv_id(file));
     service("closefile", 1, &transient);
   }
+  lv_t layout = lv_text(&values, "layout.dxt", false);
+  service("openfile", 3, (lv_t[]){file, layout, lv_num(1)});
   assert(lv_integer(&values, service("status", 1, &file)) == 0);
+  assert(lv_integer(&values, service("getlength", 1, &file)) == 100000);
+  service("setposition", 2, (lv_t[]){file, lv_num(99999)});
+  assert(!strcmp(lv_cstr(&values, service("readchar", 1, &file)), "Z"));
+  service("closefile", 1, &file);
   static const dg_delta_t intro_tempo[] = {
       {.channel = 1, .value = {.tempo = 12}},
       {.channel = 1, .value = {.delay = 1}},

@@ -26,6 +26,7 @@ launcher_movie = "START.DXR"
 host_package = "director64_findus_mucklas"
 
 [player]
+data_folder = "DATA/P3DATA"
 saves = ["player#.p3", "data.p3", "moblemang.dxt|mobleman.dxt", "pettson3.ini"]
 pad_arrows_movie = "KR.DXR"
 key_field = { movie = "LO.DXR", sprite = 39, global = "lo_state", value = "skrivernamn" }
@@ -40,6 +41,8 @@ folders = [
 "pettson3.ini" = "[CD]\rcdrom=d\r[Wind]\rVind=0\r[Screen]\rfullscreen=1\r"
 
 [convert]
+data = ["DATA/P3DATA"]
+
 # BR's keyed spacing table at its two authored symbolic getAt sites takes
 # getaProp (bytecode offsets 546 and 579 confirm getAt was authored).
 [[convert.patch]]

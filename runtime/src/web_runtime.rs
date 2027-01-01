@@ -701,6 +701,35 @@ fn build_data_folder_path(folder: &[u8], name: &[u8], out: &mut [u8; 256]) -> bo
     true
 }
 
+/// Resolve an original disc file name, preferring its full spelling and then
+/// the ISO 9660 eight-character stem used by older discs.
+unsafe fn lookup_data_file(
+    name: *const c_char,
+    read: unsafe extern "C" fn(*mut c_void, *const c_char, *mut u8, c_uint) -> c_int,
+    host_ctx: *mut c_void,
+    path: &mut [u8; 256],
+) -> Option<c_uint> {
+    unsafe {
+        let folder = strip_nul(active_profile().data_folder?);
+        if !build_data_folder_path(folder, cstr_bytes(name), path) {
+            return None;
+        }
+        let mut size = read(host_ctx, path.as_ptr().cast(), ptr::null_mut(), 0);
+        if size < 0 {
+            let end = path.iter().position(|&b| b == 0)?;
+            let stem_end = folder.len() + 1 + 8;
+            let dot = path[folder.len() + 1..end].iter().rposition(|&b| b == b'.')?
+                + folder.len() + 1;
+            if dot <= stem_end {
+                return None;
+            }
+            path.copy_within(dot..=end, stem_end);
+            size = read(host_ctx, path.as_ptr().cast(), ptr::null_mut(), 0);
+        }
+        c_uint::try_from(size).ok()
+    }
+}
+
 unsafe extern "C" fn read_file(
     _ctx: *mut c_void,
     name: *const c_char,
@@ -712,30 +741,20 @@ unsafe extern "C" fn read_file(
         if game_read_file(name, out, cap, length) {
             return true;
         }
-        let Some(df) = active_profile().data_folder else {
-            return false;
-        };
-        let mut path = [0u8; 256];
-        if !build_data_folder_path(strip_nul(df), cstr_bytes(name), &mut path) {
-            return false;
-        }
         let st = state_ptr();
-        let data_fn = (*st).host.data;
-        let host_ctx = (*st).host.ctx;
-        let size = match data_fn {
-            Some(f) => f(host_ctx, path.as_ptr() as *const c_char, ptr::null_mut(), 0),
-            None => -1,
-        };
-        if size < 0 || (size as u32) >= cap {
+        let Some(read_data) = (*st).host.data else {
             return false;
-        }
-        let f = data_fn.unwrap();
-        let read = f(host_ctx, path.as_ptr() as *const c_char, out as *mut u8, cap);
-        if read != size {
+        };
+        let host_ctx = (*st).host.ctx;
+        let mut path = [0u8; 256];
+        let Some(size) = lookup_data_file(name, read_data, host_ctx, &mut path) else {
+            return false;
+        };
+        if size >= cap || read_data(host_ctx, path.as_ptr().cast(), out.cast(), cap) != size as c_int {
             return false;
         }
         *out.add(size as usize) = 0;
-        *length = size as u32;
+        *length = size;
         true
     }
 }
@@ -767,18 +786,11 @@ unsafe extern "C" fn file_exists(_ctx: *mut c_void, name: *const c_char) -> bool
         if game_file_exists(name) {
             return true;
         }
-        let Some(df) = active_profile().data_folder else {
-            return false;
-        };
-        let mut path = [0u8; 256];
-        if !build_data_folder_path(strip_nul(df), cstr_bytes(name), &mut path) {
-            return false;
-        }
         let st = state_ptr();
-        match (*st).host.data {
-            Some(f) => f((*st).host.ctx, path.as_ptr() as *const c_char, ptr::null_mut(), 0) >= 0,
-            None => false,
-        }
+        let mut path = [0u8; 256];
+        (*st).host.data.is_some_and(|read| {
+            lookup_data_file(name, read, (*st).host.ctx, &mut path).is_some()
+        })
     }
 }
 

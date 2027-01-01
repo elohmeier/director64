@@ -431,8 +431,8 @@ typedef struct {
   bool opened, dirty, external;
   int status;
   unsigned file, position, length;
-  // Birthday's room descriptions run to 18 KB of XML.
-  char data[32768];
+  // Mucklas's disc furniture layout takes 102,155 bytes.
+  char data[131072];
 } dg_file_t;
 struct dg_runtime;
 bool dg_text_format_property_get(lv_runtime_t *,lv_t,const char *,lv_t *);
