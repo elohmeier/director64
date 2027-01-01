@@ -51,6 +51,87 @@ static D6_DEFAULT_VECTOR_SHAPE: SyncVectorShape = SyncVectorShape(dg_vector_shap
     fixed_reg_point: false,
 });
 
+// A zero id frees a slot. A nonzero id with type zero hides an immutable
+// packaged bitmap until that member number is reused or the cast is reloaded.
+pub(super) unsafe fn member_slot(d: *mut dg_runtime_t, id: u32) -> Option<usize> {
+    unsafe {
+        let n = (*d).dynamic_count as usize;
+        let slots = &(*d).dynamic_members;
+        if let Some(i) = (0..n).find(|&i| slots[i].member.id == id) {
+            return Some(i);
+        }
+        if let Some(i) = (0..n).find(|&i| slots[i].member.id == 0) {
+            return Some(i);
+        }
+        if n == slots.len() {
+            return None;
+        }
+        (*d).dynamic_count += 1;
+        Some(n)
+    }
+}
+
+pub(super) unsafe fn erase_member(d: *mut dg_runtime_t, id: u32) -> bool {
+    unsafe {
+        if id == 0 {
+            return dg_p_d10(&(*d).profile);
+        }
+        let base = super::core::packaged_member(d, id);
+        let bitmap = dg_p_d10(&(*d).profile) && !base.is_null() && (*base).type_ == 1;
+        let slot = if bitmap {
+            member_slot(d, id)
+        } else {
+            (0..(*d).dynamic_count as usize).find(|&i| (*d).dynamic_members[i].member.id == id)
+        };
+        let Some(slot) = slot else {
+            return dg_p_d10(&(*d).profile) && dg_member(d, id).is_null();
+        };
+        if dg_p_d10(&(*d).profile) {
+            dg_cast_images_erase(d, id);
+        }
+        d6_erase_field(d, id);
+        let entry = &mut (*d).dynamic_members[slot];
+        entry.member = core::mem::zeroed();
+        entry.name[0] = 0;
+        if bitmap {
+            entry.member.id = id;
+        }
+        super::imaging::invalidate_bitmap(d, id);
+        true
+    }
+}
+
+unsafe fn font_list(d: *mut dg_runtime_t) -> lv_t {
+    unsafe {
+        // Match the font sources used by text_fields::format_font. A family
+        // may appear at several sizes and as both text and insertion style.
+        let r = (*d).values;
+        let mut families = Vec::new();
+        for i in 0..(*d).loaded_count as usize {
+            let movie = (*d).loaded[i];
+            if movie.is_null() {
+                continue;
+            }
+            for j in 0..(*movie).member_count as usize {
+                let m = &*(*movie).members.add(j);
+                for style in [m.text_style, m.text_insert_style] {
+                    if style.is_null() || (*style).font_id == 0 {
+                        continue;
+                    }
+                    let name = (*style).font_name;
+                    if !name.is_null() && *name != 0
+                        && !families.iter().any(|&s| cstr_bytes(s).eq_ignore_ascii_case(cstr_bytes(name)))
+                    {
+                        families.push(name);
+                    }
+                }
+            }
+        }
+        let fonts: Vec<_> = families.into_iter().map(|name| lv_text(r, name, false)).collect();
+        lv_list(r, fonts.len() as u32, fonts.as_ptr(), false)
+    }
+}
+
 unsafe fn d6_new_member(
     d: *mut dg_runtime_t,
     file: u32,
@@ -73,7 +154,7 @@ unsafe fn d6_new_member(
             let mv = &*movie;
             for i in 0..mv.member_count as usize {
                 let m = &*mv.members.add(i);
-                if u32::from(m.cast) == cast && number < u32::from(m.number) {
+                if u32::from(m.cast) == cast && number < u32::from(m.number) && !dg_member(d, m.id).is_null() {
                     number = u32::from(m.number);
                 }
             }
@@ -94,39 +175,21 @@ unsafe fn d6_new_member(
             return core::ptr::null_mut();
         }
         let target_id = dg_id(file, cast, number);
-        let mut slot: usize = 32;
-        for i in 0..(*d).dynamic_count as usize {
-            let m = &(*d).dynamic_members[i].member;
-            if m.type_ != 0 && m.id == target_id {
-                if dg_p_d10(&(*d).profile) {
-                    dg_cast_images_erase(d, target_id);
-                }
-                d6_erase_field(d, target_id);
-                slot = i;
-                break;
-            }
-        }
-        if slot == 32 && !dg_member(d, target_id).is_null() {
+        if !dg_member(d, target_id).is_null()
+            && !(0..(*d).dynamic_count as usize).any(|i| (*d).dynamic_members[i].member.id == target_id)
+        {
             dg_error(d, c"dynamic member number".as_ptr(), c"invalid".as_ptr());
             return core::ptr::null_mut();
         }
-        if slot == 32 {
-            slot = 0;
-            while slot < (*d).dynamic_count as usize && (*d).dynamic_members[slot].member.type_ != 0
-            {
-                slot += 1;
+        let Some(slot) = member_slot(d, target_id) else {
+            dg_error(d, c"dynamic member capacity".as_ptr(), c"exceeded".as_ptr());
+            return core::ptr::null_mut();
+        };
+        if (*d).dynamic_members[slot].member.id != 0 {
+            if dg_p_d10(&(*d).profile) {
+                dg_cast_images_erase(d, target_id);
             }
-            if slot == 32 {
-                dg_error(
-                    d,
-                    c"dynamic text cast capacity/type".as_ptr(),
-                    c"unsupported".as_ptr(),
-                );
-                return core::ptr::null_mut();
-            }
-            if slot == (*d).dynamic_count as usize {
-                (*d).dynamic_count += 1;
-            }
+            d6_erase_field(d, target_id);
         }
         (*d).dynamic_members[slot].name[0] = 0;
         let name_ptr = (*d).dynamic_members[slot].name.as_ptr();
@@ -527,7 +590,7 @@ pub unsafe extern "C" fn d6_get(
                 let lm = &*loaded;
                 for i in 0..lm.member_count as usize {
                     let m = &*lm.members.add(i);
-                    if m.cast == cast.cast && u32::from(m.number) > count {
+                    if m.cast == cast.cast && u32::from(m.number) > count && !dg_member(d, m.id).is_null() {
                         count = u32::from(m.number);
                     }
                 }
@@ -603,21 +666,47 @@ pub unsafe extern "C" fn d6_set(
         }
         if ln == LN_NAME {
             let oid = lv_id(owner) as u32;
-            for i in 0..(*d).dynamic_count as usize {
-                if (*d).dynamic_members[i].member.id == oid {
-                    let tb = cstr_bytes(lv_cstr(r, value));
-                    if tb.is_empty() || tb.len() >= (*d).dynamic_members[i].name.len() {
-                        dg_script_error(
-                            d,
-                            c"dynamic member name".as_ptr(),
-                            c"too long for this port".as_ptr(),
-                        );
-                    } else {
-                        write_c_buf(&mut (*d).dynamic_members[i].name, tb);
-                    }
+            let m = dg_member(d, oid);
+            if m.is_null() {
+                return false;
+            }
+            let original = core::ptr::eq(m, super::core::packaged_member(d, oid));
+            if original && !(dg_p_d10(&(*d).profile) && (*m).type_ == 1) {
+                return false;
+            }
+            let name = cstr_bytes(lv_cstr(r, value));
+            if name == cstr_bytes((*m).name) {
+                return true;
+            }
+            if name.is_empty() || name.len() >= (*d).dynamic_members[0].name.len() {
+                dg_script_error(d, c"dynamic member name".as_ptr(), c"invalid length".as_ptr());
+                return true;
+            }
+            // Materialize an authored bitmap only on the first rename. The
+            // image save record carries its new name as well as the pixels.
+            let image = if original {
+                let image = dg_imaging_read(d, oid);
+                if image.is_null() {
                     return true;
                 }
+                Some(image)
+            } else {
+                None
+            };
+            let Some(slot) = member_slot(d, oid) else {
+                dg_error(d, c"dynamic member capacity".as_ptr(), c"exceeded".as_ptr());
+                return true;
+            };
+            let entry = &mut (*d).dynamic_members[slot];
+            if original {
+                entry.member = *m;
+                entry.member.name = entry.name.as_ptr();
             }
+            write_c_buf(&mut entry.name, name);
+            if let Some(image) = image {
+                dg_imaging_changed(d, image);
+            }
+            return true;
         }
         if ln == LN_MEDIA {
             let source = dg_member(d, lv_id(value) as u32);
@@ -716,8 +805,7 @@ pub unsafe extern "C" fn d6_save_cast(d: *mut dg_runtime_t, cast: *const dg_cast
             let text_val = (*(*d).values).roots[DG_FIELD_TEXT_ROOT as usize + i];
             let tb = cstr_bytes(lv_cstr((*d).values, text_val));
             let nb = cstr_bytes((*m).name);
-            if nb.is_empty()
-                || nb.len() > 63
+            if nb.len() > 63
                 || tb.len() > 16383
                 || at + 8 + nb.len() + tb.len() > capacity
             {
@@ -807,7 +895,6 @@ pub unsafe extern "C" fn d6_restore_cast_file(
                 at += 8;
                 if number == 0
                     || (ty != 3 && ty != 7)
-                    || n == 0
                     || n > 63
                     || size > 16383
                     || at + n + size > len
@@ -821,7 +908,7 @@ pub unsafe extern "C" fn d6_restore_cast_file(
                 if pass == 0 {
                     for j in 0..i {
                         if numbers[j] == number
-                            || (name_sizes[j] == n
+                            || (n != 0 && name_sizes[j] == n
                                 && data[names[j]..names[j] + n] == data[at..at + n])
                         {
                             valid = false;
@@ -882,8 +969,11 @@ pub unsafe extern "C" fn d6_restore_cast_file(
                 }
                 at += n + size;
             }
+            if !valid {
+                break;
+            }
             if images {
-                valid &= dg_cast_images_restore(
+                valid = dg_cast_images_restore(
                     d,
                     cast,
                     data.as_ptr(),
@@ -1109,32 +1199,16 @@ pub unsafe extern "C" fn d6_call(
             && argc == 1
             && lv_type(args[0]) == LV_MEMBER
         {
-            *out = lv_list(r, 0, core::ptr::null(), false);
+            *out = font_list(d);
             return true;
         }
         if ln == LN_ERASE && argc == 1 && lv_type(args[0]) == LV_MEMBER {
             let oid = lv_id(args[0]) as u32;
-            for i in 0..(*d).dynamic_count as usize {
-                if (*d).dynamic_members[i].member.id == oid {
-                    if dg_p_d10(&(*d).profile) {
-                        dg_cast_images_erase(d, oid);
-                    }
-                    d6_erase_field(d, oid);
-                    core::ptr::write_bytes(&mut (*d).dynamic_members[i].member, 0, 1);
-                    (*d).dynamic_members[i].name[0] = 0;
-                    *out = lv_num(1.0);
-                    return true;
-                }
-            }
-            if dg_p_d10(&(*d).profile) && dg_member(d, oid).is_null() {
+            if erase_member(d, oid) {
                 *out = lv_num(1.0);
-                return true;
+            } else {
+                dg_error(d, c"erase cast member".as_ptr(), c"unsupported member or cast capacity exceeded".as_ptr());
             }
-            dg_error(
-                d,
-                c"erase cast member".as_ptr(),
-                c"only native saved text members are mutable".as_ptr(),
-            );
             return true;
         }
         if ln == LN_TELL_WINDOW {

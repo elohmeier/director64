@@ -727,10 +727,17 @@ pub unsafe extern "C" fn dg_member(d: *mut dg_runtime_t, id: u32) -> *const dg_m
         if (*d).dynamic_count != 0 && dg_p_extended(&(*d).profile) {
             for i in 0..(*d).dynamic_count as usize {
                 if (*d).dynamic_members[i].member.id == id {
-                    return &(*d).dynamic_members[i].member;
+                    let member = &(*d).dynamic_members[i].member;
+                    return if member.type_ == 0 { core::ptr::null() } else { member };
                 }
             }
         }
+        packaged_member(d, id)
+    }
+}
+
+pub(super) unsafe fn packaged_member(d: *mut dg_runtime_t, id: u32) -> *const dg_member_t {
+    unsafe {
         if (*d).member_cache_movie != (*d).movie
             || (*d).member_cache_window != (*d).window_runtime
             || (*d).member_cache_loaded != (*d).loaded_count
@@ -1395,6 +1402,7 @@ pub unsafe extern "C" fn dg_member_name_hash(name: *const c_char) -> u32 {
 }
 
 unsafe fn indexed_member(
+    d: *mut dg_runtime_t,
     file: *const dg_movie_t,
     cast: u32,
     name: *const c_char,
@@ -1407,7 +1415,8 @@ unsafe fn indexed_member(
         if (*file).member_index.is_null() {
             for i in 0..(*file).member_count as usize {
                 let m = &*(*file).members.add(i);
-                if u32::from(m.cast) == cast && !m.name.is_null() && cstr_eq_ci_ptr(m.name, name) {
+                if u32::from(m.cast) == cast && !m.name.is_null() && cstr_eq_ci_ptr(m.name, name)
+                    && core::ptr::eq(dg_member(d, m.id), m) {
                     return u32::from(m.number);
                 }
             }
@@ -1428,7 +1437,8 @@ unsafe fn indexed_member(
         while i < total && (*(*file).member_index.add(i)).hash == hash {
             let idx = (*(*file).member_index.add(i)).member as usize;
             let m = &*(*file).members.add(idx);
-            if u32::from(m.cast) == cast && cstr_eq_ci_ptr(m.name, name) {
+            if u32::from(m.cast) == cast && cstr_eq_ci_ptr(m.name, name)
+                    && core::ptr::eq(dg_member(d, m.id), m) {
                 return u32::from(m.number);
             }
             i += 1;
@@ -1579,7 +1589,7 @@ unsafe fn reference_value(
                 }
             }
             if !file.is_null() {
-                member = indexed_member(file, lib_cast, wanted_member, wanted_hash);
+                member = indexed_member(d, file, lib_cast, wanted_member, wanted_hash);
             }
             if modern && member == 0 && ltype == LV_VOID {
                 let cast_count = u32::from((*(*d).movie).cast_count);
@@ -1596,7 +1606,7 @@ unsafe fn reference_value(
                         }
                     }
                     if !ofile.is_null() {
-                        member = indexed_member(ofile, other_cast, wanted_member, wanted_hash);
+                        member = indexed_member(d, ofile, other_cast, wanted_member, wanted_hash);
                         if member != 0 {
                             cast = k;
                         }

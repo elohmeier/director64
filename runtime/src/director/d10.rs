@@ -682,7 +682,7 @@ unsafe fn d10_cast_store_bind(
         if restore {
             for i in 0..(*d).dynamic_count as usize {
                 let m = &mut (*d).dynamic_members[i].member as *mut dg_member_t;
-                if (*m).type_ != 0 && dg_id_file((*m).id) == u32::from((*lib).file) {
+                if (*m).id != 0 && dg_id_file((*m).id) == u32::from((*lib).file) {
                     if dg_p_d10(&(*d).profile) {
                         dg_cast_images_erase(d, (*m).id);
                     }
@@ -2724,7 +2724,7 @@ pub unsafe extern "C" fn d10_get(
             if !file.is_null() {
                 for i in 0..(*file).member_count as usize {
                     let m = &*(*file).members.add(i);
-                    if u32::from(m.cast) == lib_cast && u32::from(m.number) > highest {
+                    if u32::from(m.cast) == lib_cast && u32::from(m.number) > highest && !dg_member(d, m.id).is_null() {
                         highest = u32::from(m.number);
                     }
                 }
@@ -5200,21 +5200,13 @@ pub unsafe extern "C" fn d10_call(
                 && matches!(lv_type(args[0]), LV_MEMBER | LV_FIELD)
                 && matches!(lv_type(args[1]), LV_MEMBER | LV_FIELD)
             {
-                let dup_args = [args[0], args[1]];
-                if dg_imaging_call(d, c"duplicate".as_ptr(), 2, dup_args.as_ptr(), out) {
-                    let src_id = lv_id(args[0]) as u32;
-                    for i in 0..(*d).dynamic_count as usize {
-                        if (*d).dynamic_members[i].member.type_ != 0
-                            && (*d).dynamic_members[i].member.id == src_id
-                        {
-                            dg_cast_images_erase(d, src_id);
-                            d6_erase_field(d, src_id);
-                            core::ptr::write_bytes(&mut (*d).dynamic_members[i].member, 0, 1);
-                            (*d).dynamic_members[i].name[0] = 0;
-                            break;
-                        }
-                    }
-                    return true;
+                let src_id = lv_id(args[0]) as u32;
+                if src_id != lv_id(args[1]) as u32
+                    && dg_imaging_call(d, c"duplicate".as_ptr(), 2, args.as_ptr(), out)
+                    && !(*r).failed
+                    && !super::d6::erase_member(d, src_id)
+                {
+                    dg_error(d, c"move cast member".as_ptr(), c"cannot erase source".as_ptr());
                 }
                 return true;
             }

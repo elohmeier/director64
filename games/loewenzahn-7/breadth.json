@@ -18,8 +18,8 @@
     },
     {
       "name": "photo-paint",
-      "description": "Open a photo from the album, select the pen and draw a stroke. Check that releasing it changes the rendered canvas.",
-      "covers": ["photo-editor", "behavior-parameters", "paint"],
+      "description": "Draw a stroke, open the text and lasso tools, delete a library image and exit the editor. Check the canvas and both saved casts.",
+      "covers": ["photo-editor", "behavior-parameters", "paint", "font-list", "lasso", "library-delete", "cast-save"],
       "steps": [
         {"idle": 1800},
         {"click": [210, 171], "settle": 600},
@@ -47,7 +47,15 @@
         {"command": "step 180 400 300 0"},
         {"command": "step 15 400 300 1"},
         {"command": "step 10 450 330 1"},
-        {"command": "step 30 460 340 0", "expect": {"frame": 166, "frame_sha256": {"change": "changed"}}, "label": "stroke-committed"}
+        {"command": "step 30 460 340 0", "expect": {"frame": 166, "frame_sha256": {"change": "changed"}}, "label": "stroke-committed"},
+        {"click": [210, 560], "settle": 80, "expect": {"frame": 166, "globals.gpainter": {"contains": "#tool: #type"}}, "label": "text-tool"},
+        {"expect": {"globals.gpainter": {"contains": "#fonts: [\"Arial\""}}},
+        {"click": [70, 78], "settle": 80, "expect": {"frame": 10}},
+        {"click": [320, 544], "settle": 80, "expect": {"frame": 20, "globals.gfotoladen": {"contains": "#selectTool: #lasso"}}, "label": "lasso"},
+        {"click": [63, 285], "settle": 80, "expect": {"frame": 207, "globals.gfotoladen": {"contains": "#libDirty: 0"}}},
+        {"click": [194, 535], "settle": 80, "expect": {"globals.gfotoladen": {"contains": "#libDirty: 1"}, "frame_sha256": {"change": "changed"}}, "label": "library-deletion"},
+        {"click": [715, 558], "settle": 80, "expect": {"movie": "BAUWAGEN__FLUR.DXR", "save_generation": {"change": "increased"}, "saves": {"contains": "images.cst"}}, "label": "saved-exit"},
+        {"expect": {"saves": {"contains": "library.cst"}}}
       ]
     },
     {

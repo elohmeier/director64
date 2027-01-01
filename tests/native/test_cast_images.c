@@ -20,7 +20,7 @@ static const dg_movie_t movie = {.id = 1,
                                  .cast_count = 2,
                                  .frame_count = 1,
                                  .frames = frames};
-static const dg_movie_t images = {.id = 2, .code = &cast_code};
+static dg_movie_t images = {.id = 2, .code = &cast_code};
 static const dg_movie_t *shared[] = {&images};
 static bool read_save(void *ctx, const char *name, char *out, unsigned cap,
                       unsigned *length) {
@@ -40,10 +40,21 @@ static bool write_save(void *ctx, const char *name, const char *data,
   saved_length = length;
   return true;
 }
+static bool read_image(void *ctx, uint32_t member, dg_pixel_image_t *out) {
+  (void)ctx;
+  if (member != DG_ID(2, 1, 3))
+    return false;
+  *out = (dg_pixel_image_t){.width = 1, .height = 1, .depth = 32,
+                           .pixels = malloc(sizeof(uint32_t))};
+  assert(out->pixels);
+  out->pixels[0] = 0xff123456;
+  return true;
+}
 static bool boot(void) {
   dg_images_dispose(&director);
   dg_init(&director, &values,
-          (dg_platform_t){.read_file = read_save, .write_file = write_save},
+          (dg_platform_t){.read_file = read_save, .write_file = write_save,
+                          .read_image = read_image},
           NULL, NULL, 0, 1);
   return dg_enter(&director, &movie, 1, shared, 1);
 }
@@ -59,6 +70,61 @@ static lv_t text(const char *s) { return lv_text(&values, s, false); }
 static uint32_t pattern(unsigned x, unsigned y) {
   return 0x80000000u | ((x * 31u + y * 17u) & 0xffffffu);
 }
+static void packaged_library(void) {
+  static const dg_text_style_t regular = {.font_id = 1, .font_name = "Arial"};
+  static const dg_text_style_t bold = {.font_id = 2, .font_name = "ARIAL"};
+  static const dg_text_style_t missing = {.font_name = "Unavailable"};
+  static const dg_member_t originals[] = {
+      {.id = DG_ID(2, 1, 1), .number = 1, .cast = 1, .type = 3,
+       .name = "", .text = "", .text_style = &regular, .text_insert_style = &bold},
+      {.id = DG_ID(2, 1, 2), .number = 2, .cast = 1, .type = 1,
+       .width = 1, .height = 1, .name = "first", .text_style = &missing},
+      {.id = DG_ID(2, 1, 3), .number = 3, .cast = 1, .type = 1,
+       .width = 1, .height = 1, .name = "second"},
+  };
+  images.member_count = 3;
+  images.members = originals;
+  saved_length = 0;
+  assert(boot());
+  lv_t cast = lv_make(LV_CASTLIB, 2);
+  lv_t field = lv_make(LV_MEMBER, originals[0].id);
+  lv_t first = lv_make(LV_MEMBER, originals[1].id);
+  lv_t second = lv_make(LV_MEMBER, originals[2].id);
+  lv_t font = call("new", 1, (lv_t[]){lv_symbol(&values, "font")});
+  lv_t families = call("fontList", 1, &font);
+  assert(lv_count(&values, families) == 1);
+  assert(!strcmp(lv_cstr(&values, lv_at(&values, families, 1)), "Arial"));
+  call("erase", 1, &font);
+  lv_set(&values, NULL, "text", field, text("edited"));
+  call("erase", 1, &first);
+  assert(!dg_member(&director, originals[1].id));
+  assert(!lv_id(call("member", 2, (lv_t[]){text("first"), cast})));
+  lv_set(&values, NULL, "name", second, text("first"));
+  call("move", 2, (lv_t[]){second, first});
+  assert(!dg_member(&director, originals[2].id));
+  assert(lv_integer(&values, lv_get(&values, NULL, "numberOfMembers", cast)) == 2);
+  assert(!lv_id(call("member", 2, (lv_t[]){text("second"), cast})));
+  call("save", 1, &cast);
+  assert(boot());
+  assert(!strcmp(lv_cstr(&values, lv_get(&values, NULL, "text", field)), "edited"));
+  assert(!dg_member(&director, originals[2].id));
+  assert(!strcmp(dg_member(&director, originals[1].id)->name, "first"));
+  assert(dg_member_image(&director, originals[1].id)->pixels[0] == 0xff123456);
+  assert(!strcmp(originals[2].name, "second"));
+  lv_t replacement = call("new", 2, (lv_t[]){lv_symbol(&values, "bitmap"), cast});
+  assert(lv_id(replacement) == lv_id(second));
+  call("erase", 1, &replacement);
+  call("erase", 1, &first);
+  call("save", 1, &cast);
+  assert(boot() && !dg_member(&director, originals[1].id) &&
+         !dg_member(&director, originals[2].id));
+  // A deletion targeting a non-existent packaged member invalidates the
+  // whole archive before any changes, including field edits, are installed.
+  saved[saved_length - 15] = 99;
+  assert(!boot() && values.failed && director.dynamic_count == 0);
+  assert(dg_member(&director, originals[1].id) == &originals[1]);
+}
+
 int main(void) {
   assert(boot());
   lv_t cast = lv_make(LV_CASTLIB, 2);
@@ -112,6 +178,7 @@ int main(void) {
   call("save", 2, (lv_t[]){cast, text("images.cst")});
   assert(!memcmp(saved, "D6TF\1\0", 6) && saved_length < 65000);
   assert(boot() && !dg_member(&director, id));
+  packaged_library();
   dg_images_dispose(&director);
   puts("Bitmap casts persist exact RGBA/name/registration beside fields, "
        "reject malformed records and erase cleanly");

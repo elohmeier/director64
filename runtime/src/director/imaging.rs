@@ -1459,6 +1459,26 @@ pub unsafe extern "C" fn dg_imaging_copy(
     }
 }
 
+pub(super) unsafe fn invalidate_bitmap(d: *mut dg_runtime_t, member: u32) {
+    unsafe {
+        (*d).mouse_hit_valid = false;
+        (*d).visual_revision = (*d).visual_revision.wrapping_add(1);
+        let limit = crate::c_helpers::dg_p_sprite_limit(&(*d).profile);
+        let words = limit.div_ceil(32) as usize;
+        for word in 0..words {
+            let mut bits = (*d).active_sprites[word];
+            while bits != 0 {
+                let bit = bits.trailing_zeros();
+                bits &= bits - 1;
+                let i = (word as u32) * 32 + bit;
+                if i != 0 && i < limit && (*d).sprites[i as usize].value.member == member {
+                    dg_sprite_changed(d, i);
+                }
+            }
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn dg_imaging_changed(mut d: *mut dg_runtime_t, p: *mut dg_image_entry_t) {
     unsafe {
@@ -1474,20 +1494,7 @@ pub unsafe extern "C" fn dg_imaging_changed(mut d: *mut dg_runtime_t, p: *mut dg
             (*p).revision = (*d).visual_revision;
         }
         if (*p).member != 0 {
-            (*d).visual_revision = (*d).visual_revision.wrapping_add(1);
-            let limit = crate::c_helpers::dg_p_sprite_limit(&(*d).profile);
-            let words = limit.div_ceil(32) as usize;
-            for word in 0..words {
-                let mut bits = (*d).active_sprites[word];
-                while bits != 0 {
-                    let bit = bits.trailing_zeros();
-                    bits &= bits - 1;
-                    let i = (word as u32) * 32 + bit;
-                    if i != 0 && i < limit && (*d).sprites[i as usize].value.member == (*p).member {
-                        dg_sprite_changed(d, i);
-                    }
-                }
-            }
+            invalidate_bitmap(d, (*p).member);
         }
         if (*p).member != 0 || (*p).stage {
             let mut host = (*d).linked_parent;
@@ -3301,7 +3308,7 @@ pub unsafe extern "C" fn dg_imaging_call(
                     let mv = &*movie;
                     for i in 0..mv.member_count as usize {
                         let m = &*mv.members.add(i);
-                        if u32::from(m.cast) == cast && number < u32::from(m.number) {
+                        if u32::from(m.cast) == cast && number < u32::from(m.number) && !dg_member(d, m.id).is_null() {
                             number = u32::from(m.number);
                         }
                     }
@@ -3323,32 +3330,26 @@ pub unsafe extern "C" fn dg_imaging_call(
                 return true;
             }
             let target_id = dg_id(file, cast, number);
-            let mut slot = 32usize;
-            for i in 0..(*d).dynamic_count as usize {
-                if (*d).dynamic_members[i].member.id == target_id
-                    && (*d).dynamic_members[i].member.type_ != 0
-                {
-                    slot = i;
-                    break;
-                }
-            }
-            if slot == 32 {
-                for i in 0..(*d).dynamic_count as usize {
-                    if (*d).dynamic_members[i].member.type_ == 0 {
-                        slot = i;
-                        break;
-                    }
-                }
-                if slot == 32 && (*d).dynamic_count < 32 {
-                    slot = (*d).dynamic_count as usize;
-                    (*d).dynamic_count += 1;
-                }
-            }
-            if slot == 32 {
-                lv_fail(r, c"dynamic member capacity exceeded".as_ptr());
+            if src_id == target_id {
+                *out = lv_num(f64::from(number));
                 return true;
             }
+            // Finish reading and copying before replacing any destination.
             let src_m = dg_member(d, src_id);
+            let src_img = dg_imaging_read(d, src_id);
+            if src_img.is_null() {
+                return true;
+            }
+            let copy = dg_imaging_copy(
+                d, src_img, 0, 0, (*src_img).image.width as c_int, (*src_img).image.height as c_int,
+            );
+            if copy.is_null() {
+                return true;
+            }
+            let Some(slot) = super::d6::member_slot(d, target_id) else {
+                lv_fail(r, c"dynamic member capacity exceeded".as_ptr());
+                return true;
+            };
             (*d).dynamic_members[slot].name[0] = 0;
             if !src_m.is_null() && !(*src_m).name.is_null() && *(*src_m).name != 0 {
                 write_c_buf(&mut (*d).dynamic_members[slot].name, cstr_bytes((*src_m).name));
@@ -3371,25 +3372,11 @@ pub unsafe extern "C" fn dg_imaging_call(
             (*dst_m).reg_y = if !src_m.is_null() { (*src_m).reg_y } else { 0 };
             (*dst_m).text = c"".as_ptr();
             (*dst_m).asset = c"".as_ptr();
-            let src_img = dg_imaging_read(d, src_id);
-            if !src_img.is_null() {
-                let copy = dg_imaging_copy(
-                    d,
-                    src_img,
-                    0,
-                    0,
-                    (*src_img).image.width as c_int,
-                    (*src_img).image.height as c_int,
-                );
-                if !copy.is_null() {
-                    let old = dg_imaging_member(d, target_id);
-                    if !old.is_null() {
-                        (*old).member = 0;
-                    }
-                    (*copy).member = target_id;
-                    dg_imaging_changed(d, copy);
-                }
-            }
+            dg_cast_images_erase(d, target_id);
+            (*copy).image.reg_x = (*src_img).image.reg_x;
+            (*copy).image.reg_y = (*src_img).image.reg_y;
+            (*copy).member = target_id;
+            dg_imaging_changed(d, copy);
             *out = lv_num(f64::from(number as i32));
             return true;
         }
@@ -3732,13 +3719,25 @@ unsafe fn img_put16(p: *mut u8, n: u32) {
     }
 }
 
+unsafe fn erased_bitmaps(d: *mut dg_runtime_t, cast: *const dg_cast_t) -> impl Iterator<Item = u32> {
+    unsafe {
+        (0..(*d).dynamic_count as usize).filter_map(move |i| {
+            let m = &(*d).dynamic_members[i].member;
+            (m.id != 0 && m.type_ == 0
+                && dg_id_file(m.id) == u32::from((*cast).file)
+                && dg_id_cast(m.id) == u32::from((*cast).cast))
+                .then_some(m.id & 65535)
+        })
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn dg_cast_images_count(
     d: *mut dg_runtime_t,
     cast: *const dg_cast_t,
 ) -> c_uint {
     unsafe {
-        let mut count: u32 = 0;
+        let mut count = erased_bitmaps(d, cast).count() as u32;
         let store = imaging_store(d);
         let mut p = if !store.is_null() {
             (*store).head
@@ -3793,7 +3792,20 @@ pub unsafe extern "C" fn dg_cast_images_write(
         core::ptr::copy_nonoverlapping(b"D8IM\x01\x00".as_ptr(), data.add(at as usize), 6);
         img_put16(data.add(at as usize + 6), count);
         at += 8;
-        let mut p = (*imaging_store(d)).head;
+        // D8IM v2 also accepts a member number followed by fourteen
+        // zero bytes for a deleted packaged bitmap. Keep writing v1 otherwise.
+        for number in erased_bitmaps(d, cast) {
+            if capacity - at < 16 {
+                return false;
+            }
+            *data.add(*offset as usize + 4) = 2;
+            img_put16(data.add(at as usize), number);
+            core::ptr::write_bytes(data.add(at as usize + 2), 0, 14);
+            at += 16;
+        }
+        let store = imaging_store(d);
+        let mut p = if store.is_null() { core::ptr::null_mut() } else { (*store).head };
+
         while !p.is_null() {
             if (*p).owner != d
                 || (*p).member == 0
@@ -3868,10 +3880,11 @@ pub unsafe extern "C" fn dg_cast_images_restore(
     unsafe {
         if at > length
             || length - at < 8
-            || core::slice::from_raw_parts(data.add(at as usize), 6) != b"D8IM\x01\x00"
+            || !matches!(core::slice::from_raw_parts(data.add(at as usize), 6), b"D8IM\x01\x00" | b"D8IM\x02\x00")
         {
             return false;
         }
+        let allow_erased = *data.add(at as usize + 4) == 2;
         let count = img_u16(data.add(at as usize + 6));
         at += 8;
         if count > 32 {
@@ -3897,17 +3910,16 @@ pub unsafe extern "C" fn dg_cast_images_restore(
             at += 16;
             let pixels = u64::from(width) * u64::from(height);
             let body = u64::from(n) + pixels * 4;
-            if number == 0
-                || width == 0
-                || height == 0
-                || width > 4096
-                || height > 4096
-                || n > 63
-                || flags > 3
-                || !matches!(depth, 1 | 2 | 4 | 8 | 16 | 32)
-                || pixels * 4 > 32 * 1024 * 1024
-                || body > u64::from(length - at)
-            {
+            let erased = allow_erased
+                && core::slice::from_raw_parts(data.add(at as usize - 14), 14) == [0; 14];
+            let valid_image = (1..=4096).contains(&width)
+                && (1..=4096).contains(&height)
+                && n <= 63
+                && flags <= 3
+                && matches!(depth, 1 | 2 | 4 | 8 | 16 | 32)
+                && pixels * 4 <= 32 * 1024 * 1024
+                && body <= u64::from(length - at);
+            if number == 0 || !(erased || valid_image) {
                 return false;
             }
             let name_slice = core::slice::from_raw_parts(data.add(at as usize), n as usize);
@@ -3948,6 +3960,12 @@ pub unsafe extern "C" fn dg_cast_images_restore(
             if !existing.is_null() && (*existing).type_ != 0 && (*existing).type_ != 1 {
                 return false;
             }
+            if erased {
+                let base = super::core::packaged_member(d, id);
+                if base.is_null() || (*base).type_ != 1 {
+                    return false;
+                }
+            }
             let mut dynamic = false;
             for j in 0..(*d).dynamic_count as usize {
                 dynamic |= (*d).dynamic_members[j].member.id == id;
@@ -3958,28 +3976,15 @@ pub unsafe extern "C" fn dg_cast_images_restore(
                 return false;
             }
             if apply {
-                let mut slot = 32usize;
-                for j in 0..(*d).dynamic_count as usize {
-                    if (*d).dynamic_members[j].member.id == id {
-                        slot = j;
-                        break;
-                    }
-                }
-                if slot == 32 {
-                    for j in 0..(*d).dynamic_count as usize {
-                        if (*d).dynamic_members[j].member.type_ == 0 {
-                            slot = j;
-                            break;
-                        }
-                    }
-                }
-                if slot == 32 {
-                    if (*d).dynamic_count == 32 {
+                if erased {
+                    if !super::d6::erase_member(d, id) {
                         return false;
                     }
-                    slot = (*d).dynamic_count as usize;
-                    (*d).dynamic_count += 1;
+                    continue;
                 }
+                let Some(slot) = super::d6::member_slot(d, id) else {
+                    return false;
+                };
                 let name_ptr = (*d).dynamic_members[slot].name.as_ptr();
                 let m = &mut (*d).dynamic_members[slot].member as *mut dg_member_t;
                 core::ptr::write_bytes(m, 0, 1);
@@ -4026,7 +4031,7 @@ pub unsafe extern "C" fn dg_cast_images_restore(
         }
         let mut free_slots = 32 - (*d).dynamic_count;
         for i in 0..(*d).dynamic_count as usize {
-            free_slots += u32::from((*d).dynamic_members[i].member.type_ == 0);
+            free_slots += u32::from((*d).dynamic_members[i].member.id == 0);
         }
         at == length && (apply || (new_members + reserved <= free_slots))
     }

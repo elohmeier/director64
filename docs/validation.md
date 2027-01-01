@@ -676,12 +676,23 @@ Image limits are checked before decode. Android uses the document picker and
 PrintManager; its queue tests cover buffer ownership, stale operations,
 SAVE-to-EXPORT token reuse, cancellation, and Activity teardown.
 
-Mutable image-cast saves use D6TF version 2: the existing field records followed
-by a D8IM version 1 block. Each bitmap records its member number, dimensions,
-name, registration point, alpha/grayscale flags and depth, then exact RGBA words
-in big-endian order. Text-only casts retain version 1. The native round trip
-uses a 560 by 420 pixel image, tests truncation/trailing data rejection before
-member installation, and verifies erasure does not leave a stale surface.
+Mutable image-cast saves use D6TF version 2 with field records followed by
+a D8IM block. An unnamed field is identified by its member number and type.
+Each bitmap records its member number, dimensions, name, registration point,
+alpha/grayscale flags and depth, then exact RGBA words in big-endian order.
+D8IM version 2 also records deletion of a packaged bitmap as its member
+number and fourteen zero bytes. Saves without deletions still write D8IM
+version 1. Text-only casts retain D6TF version 1.
+
+The native round trip uses a 560 by 420 pixel image, rejects truncated and
+trailing data, and exercises renaming, moving and deleting packaged bitmaps
+across a restart. Invalid deletion records must fail before installation.
+The player keeps the package immutable. ScummVM at
+`41ac2b31847622d0662d22c03fe6979e3b43cfbc` provides a behavioral comparison
+for member removal and refreshing affected channels in `b_erase`. Its
+`b_sendAllSprites` dispatches to behavior instances. The one-tick pointer
+test verifies that scanning empty channels does not defer the handler until
+after release. These checks do not establish original-projector parity.
 
 Use [the Android validation APK](android.md#automated-android-journeys) to replay
 the actual keyboard, pointer and remote paths in an isolated emulator app. It

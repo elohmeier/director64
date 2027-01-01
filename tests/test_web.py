@@ -89,8 +89,12 @@ def test_painting_profiles_have_large_binary_cast_storage_only_where_required():
         profile = web.profile_rust(game)
         assert "save_slot_bytes: 16777216," in profile
         assert "-DDIRECTOR64_SAVE_SLOT_BYTES=16777216u" in web.game_defines(game)
-        for name in ("images.cst|images", "temp.cst|temp", "library.cst|library"):
-            assert name in web.player(game)["saves"]
+        assert "temp.cst|temp" in web.player(game)["saves"]
+        for cast in ("images", "library"):
+            aliases = f"{cast}.cst|{cast}"
+            if slug == "loewenzahn-7":
+                aliases += f"|fotolabor__{cast}.cxt"
+            assert aliases in web.player(game)["saves"]
     assert "tempimages.cst|tempimages" in web.player(GameSpec.load("loewenzahn-7"))["saves"]
     for slug in ("findus-birthday", "loewenzahn-8"):
         profile = web.profile_rust(GameSpec.load(slug))
