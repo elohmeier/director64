@@ -20,6 +20,8 @@ uv run --locked director64 fuzz --game findus-mucklas --replay <case-dir>
 | `--episode-timeout S` | Bound each episode/replay, including its opening inputs (default 600 seconds) |
 | `--jobs N`, `--seed N` | Parallel probes; base seed (default random) |
 | `--movie NAME` | Entry movie (repeatable) |
+| `--journeys` | Resolve passing local journeys and visual routes, seed from reached checkpoints |
+| `--playtest FILE` | Restore a [private recording](playtesting.md) with its own calendar, seed and save |
 | `--prelude FILE` | Input commands or a journey's `replay.json` (repeatable, one chosen per episode) |
 | `--corpus DIR` | Retain/reuse novel input prefixes for this edition; default `output/corpus` |
 | `--unguided` | Disable corpus retention/reuse and use independent walks |
@@ -38,12 +40,21 @@ Eligible input classes have separate weights, so controller input cannot
 starve text entry. Target coordinates use the probe's stage dimensions,
 with the selected game policy as a fallback for older builds.
 
-Guided exploration is enabled by default. The runner retains input prefixes
-that discover sampled score frames, movie transitions, active handlers,
-sprite/member/script sets or save names. Later episodes replay a retained
-prefix with 70% probability, then continue exploring. The corpus is bounded
-to 128 prefixes of at most 2,048 commands. Each entry records the edition's
-source identity and exact inputs; importing another edition's corpus fails.
+Guided exploration is enabled by default. The web probe reports executed
+handlers, branches, method calls, score spans, drawn members and video edges.
+Drawn members are joined to the current conversion's approximations. The
+runner also samples frames, sprite sets, transitions, returns and save hashes.
+A matching save across reboot records persistence. A button held when a
+video stops or the movie changes records a possible interruption. Neither
+proves an activity succeeded. Use an outcome assertion for that.
+
+The runner retains up to 128 prefixes of at most 2,048 commands. It prefers
+novel interactions, executed code and drawn approximations over new poses.
+Later episodes choose a weighted corpus prefix with 70% probability when
+available. Entries include edition identity and exact inputs. Playtest
+corpora also require the original report digest. Supply the same `--playtest`
+when replaying those cases and keep the output and corpus private.
+
 Input text files and journey replays can seed routes beyond login screens.
 Imported inputs allow pointer/controller/keyboard/text input and reboots;
 movie jumps, global assignments and other state injection are rejected.
@@ -52,8 +63,9 @@ Journey imports also reject a failed companion report, including dirty
 shutdowns whose replay itself recorded no assertion error.
 
 `summary.json` reports input command counts, movie coverage, sampled semantic
-coverage, corpus reuse and model checks. These sampled observations do not
-measure all executed handlers, branches, activities or visual correctness.
+coverage, execution counts, corpus reuse and model checks. Counts describe
+observed features. There is no denominator for all reachable branches,
+activities or correct pictures.
 Parallel scheduling and the evolving corpus can change which path a seed
 selects. The saved command stream is the replay evidence. Command waits have
 deadlines and each episode/replay has a total timeout; an in-flight episode

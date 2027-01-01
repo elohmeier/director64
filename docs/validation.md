@@ -43,7 +43,7 @@ these checks alongside the Python, Node, Rust and native contracts.
 ```sh
 mise run build-web-all                # local discs required; final source/artifact receipts
 mise run build-android-all            # production APKs, all 3 ABIs; no device install
-mise run test-journeys --output build/validation/journeys
+mise run test-journeys --verify-replay --output build/validation/journeys
 uv run --locked director64 fuzz --game findus-birthday \
   --episodes 20 --seed 7 --strict-alerts
 ```
@@ -57,12 +57,32 @@ build tasks create timestamped reports below ignored `build/validation/`;
 artifacts against the final tree, so a source edit during another port's build
 cannot leave an older artifact marked passing.
 
-The fuzzer mixes pointer, dragging, controller, keyboard and editable-text input.
-It uses the actual stage dimensions and retains bounded prefixes that discover
-new sampled state. Use successful journey `replay.json` files as `--prelude` to
-reach activities beyond registration. Its sampled state coverage is not complete
-activity or branch coverage. Conditional gameplay invariants, source identity,
-bounded replays and corpus controls are described in [fuzzing.md](fuzzing.md).
+With `--verify-replay`, the journey suite records ordinary playback and
+repeats each launch with runtime coverage enabled. Each `verified-N.json`
+contains the resolved commands, source, calendar date, seed, initial save
+condition and expected state at each command boundary. Legacy scripts can
+launch several sessions. Their metrics preserve movie, frame, tick and save
+generation. Step-based plans also check recorded globals, saves and sounds.
+The verification pass runs outside the timing measurements. Set
+`DIRECTOR64_PROBE_DATE=YYYY-MM-DD` for calendar-sensitive scenarios.
+
+The scanner and GLES parity checker import successful resolved inputs and
+verify checkpoints. Sample windows end inside the original command's tick
+budget. To check a specific route without extra exploration, run
+
+```sh
+uv run --locked director64 gpu-parity --game loewenzahn-7 --no-explore --strict
+```
+
+Check the GPU sample count and uncovered checkpoints alongside pixel errors.
+A CPU fallback can still exercise GPU presentation. It leaves GPU scene
+composition untested. Strict mode fails a required window with no GPU scene.
+
+Use [local playtest recording](playtesting.md) for intermittent glitches.
+The [fuzzer](fuzzing.md) can start from passing journeys or a marked recording.
+It prioritizes executed code, transitions, reloads and drawn approximations.
+Use journey expectations to test actual effects, such as a channel playing the
+intended member or a paused movie clock remaining unchanged across an idle.
 
 A longer Löwenzahn 8 replay found a pet reminder requesting the original Joliet
 folder name after the player left the activity. The package only exposed its
@@ -280,18 +300,50 @@ similarity).
 
 ## Automated differential Lingo oracles and assessment scorecard
 
-To measure engine semantics directly against original Director playback DLLs
-without relying on ScummVM, `director64 oracle` compiles the synthetic
-`tools/reference/*.lingo` probes through `director64-aot` and runs them on the
-unified C runtime (`tools/reference/oracle_runner.c`), then diffs the FileIO
-output line-by-line against cached original-projector captures (separating
-exact matches, cosmetic `string(...)` whitespace differences and semantic
-divergences):
+`director64 oracle` compiles the synthetic `tools/reference/*.lingo` probes
+through `director64-aot`. The Rust runner in `runtime/src/bin/oracle_runner.rs`
+uses the game's Director version, extended D6 and full-engine settings.
+It compares FileIO lines with the original projector and distinguishes exact
+matches, formatting differences and semantic divergences. The cache stores
+original outputs by probe digest, source, environment and backend. The current
+runtime evaluates them again on every run, including the 448 ink observations.
+Use `--refresh` for a new original capture.
 
 ```sh
 uv run --locked director64 oracle --game findus-birthday --backend wine
 uv run --locked director64 oracle --game all --port-only
 ```
+
+### Reproducible projector observations
+
+The probe files supply the inputs. `tests/test_oracle.py` records the expected
+values and event order. The D8.5 runs used the Birthday projector under
+Wine with the Windows 7 profile and DIRAPI and IML32 version 8.5.1r104.
+Probes requiring a score open a private window on the bundled test movie.
+The Rust runner supplies its own isolated score. Sections marked
+`-- begin projector host` and `-- end projector host` only run on the original.
+
+* Two cycles starting at the first complete prepareFrame showed prepare,
+  enter and exit in that order. The second cycle issued updateStage during
+  prepare. This log establishes handler order. A presentation test still
+  needs visible frame changes and a capture.
+* A released empty puppet kept its assigned point. Geometry stringification
+  preserved point and rect types even inside a list.
+* Same-cast case collisions selected the first member until rename. The
+  mixed local/shared cursor lookup in Löwenzahn 7 remains an open question.
+  The channel-release probe covers silent channels. Audible loop tails
+  require the media and PCM checks.
+* The Löwenzahn 5 D8.0r187 idle-defaults probe matched under Wine's Windows
+  7 profile. The Mucklas D8 driver failed to open in this environment.
+* The Löwenzahn 1 launcher identified as 5.0.1r26 under Wine's Windows 95
+  profile. Its alias probe displayed `[3, 3]` followed by `[2, 2]`. This
+  is a manual observation. The bundled 16-bit FileIO XObject cannot log
+  automatically for the Win32 projector. Missing logs remain reference errors.
+
+The local ScummVM checkout at
+`41ac2b31847622d0662d22c03fe6979e3b43cfbc` was consulted for Director
+score, frame and Lingo behavior. Its event scheduling informed the test
+hypothesis. The observations above come from the original projectors under Wine.
 
 For native Windows ground truth alongside Wine, `director64 reference --backend
 windows` and `director64 windows-vm` drive a dedicated Lima QEMU Windows VM
@@ -321,19 +373,29 @@ deliver it) and captures the original with it; `--journey all` does this for
 every journey of the game. `--original CAPTURE` reuses a capture whose replay
 is identical.
 
-Both sides start without saves; differing saves change what scenes show, so a
-device with player data is not comparable. The original runs in real time and
-the two clocks start at different moments, so the tool samples both at
-`--fps` (5), estimates the time offset over the whole recording and then per
-movie (input resynchronizes the two: Birthday's original trails by 10 s before
-the first click and 1.4 s after it), and compares
-each port frame with every original frame within `--window` seconds (1.5),
-keeping each pixel's closest match. Animation phase, rain and timing jitter
-drop out; content the original never shows there does not. A 4×4 block that
-differs by more than `--tolerance` (48) in at least `--persist` (80%) of a
-movie's frames is persistent; a movie sampled fewer than 10 times (a
-launcher, the original still starting) is reported as `too-few-frames`. `--start` skips seconds of replay in the
-analysis, not in the offset search.
+Both sides start without saves. A capture covers one launch. The runner
+reports unsupported reboots, multiple launches and relative controller
+input explicitly. Comparisons sample both timelines at `--fps` (default 5)
+and estimate offsets for the recording and each individual visit. Each
+port frame is scored against one intact reference frame within `--window`
+(default 1.5 seconds). Matched time moves forward or stays fixed. Button and
+key events bound the search. A 4×4 block that differs by more than
+`--tolerance` (48) in at least `--persist` (80%) of a visit is persistent.
+Short visits and unmatched samples remain in the coverage report.
+
+`compare --dense` and `ref-audit --dense` sample the continuous recording at
+its available rate up to 60 Hz. The comparison tightens the search around
+button edges, keys, movie changes, rewinds and observed media changes.
+Budget scratch space for the whole timeline. A single 800×600 RGB stream at
+30 Hz uses about 2.6 GB per minute. `--start` skips analysis of early seconds
+while retaining them for offset estimation.
+
+`ref-audit --strict` fails on missing coverage, warnings, motion or pacing
+differences, significant transient differences in dense windows and observed
+audio or save divergences. A persistent non-text region of 256 pixels can
+warn even at a low overall difference rate. Add `--require-audio` and
+`--require-saves` when missing evidence should fail. Audio activity alone
+can meet the audio gate. Use actual browser PCM for signal-level claims.
 
 Output under `build/<game>/<source>/compare/`: `report.json` with the offset
 and, per movie, the persistent regions with the port sprites drawn there (top
