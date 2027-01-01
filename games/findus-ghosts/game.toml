@@ -14,6 +14,8 @@ file = "CD01.img"
 sha256 = "05d7ad48350100e96d1deadb10f0dfd5f099dc19d7b63180647ca756239ed41b"
 bytes = 630538272
 kind = "iso9660"
+# The primary and Joliet inventories both omit cue 292 between 291 and 293.
+absent_streams = ["sounds/292"]
 
 [recovery]
 director_version = 850

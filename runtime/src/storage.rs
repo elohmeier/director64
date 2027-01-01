@@ -1099,6 +1099,7 @@ mod tests {
             movie_paths: &[],
             movie_sizes: &[],
             stream_names: &[],
+            absent_streams: &[],
             system_win_4_bit_assets: &[],
             long_date: None,
             movie_path: None,

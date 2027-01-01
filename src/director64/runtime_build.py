@@ -226,6 +226,14 @@ def profile_rust(game: GameSpec, *, image_budget: int = DEFAULT_WEB_IMAGE_BUDGET
     if stream_index.is_file() and (names := json.loads(stream_index.read_text())):
         stream_names = [rust_cbytes(n) for n in sorted(names)]
 
+    absent_streams = game.source.get("absent_streams", [])
+    if not isinstance(absent_streams, list) or any(
+        not isinstance(name, str) or name != name.lower() or any(c in name for c in "\0\\:")
+        or any(part in ("", ".", "..") for part in name.split("/"))
+        for name in absent_streams
+    ):
+        raise ValueError(f"{game.slug}: absent_streams must list normalized stream names")
+
     def opt_bytes(val: str | None) -> str:
         return f"Some({rust_cbytes(val)})" if val is not None else "None"
 
@@ -266,6 +274,7 @@ def profile_rust(game: GameSpec, *, image_budget: int = DEFAULT_WEB_IMAGE_BUDGET
         f"    movie_paths: &[{', '.join(movie_paths)}],",
         f"    movie_sizes: &[{', '.join(movie_sizes)}],",
         f"    stream_names: &[{', '.join(stream_names)}],",
+        f"    absent_streams: &[{', '.join(map(rust_cbytes, absent_streams))}],",
         f"    system_win_4_bit_assets: &[{indexed_assets}],",
         f"    long_date: {opt_bytes(table.get('long_date'))},",
         f"    movie_path: {opt_bytes(table.get('movie_path'))},",

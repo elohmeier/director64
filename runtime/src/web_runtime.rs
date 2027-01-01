@@ -1471,15 +1471,25 @@ unsafe extern "C" fn game_movie_path(_ctx: *mut c_void) -> *const c_char {
 
 // Matches `runtime/director/stream_name.h`.
 unsafe extern "C" fn game_stream_name(_ctx: *mut c_void, name: *const c_char) -> *const c_char {
-    let keys = active_profile().stream_names;
-    if keys.is_empty() {
-        return name;
-    }
+    let profile = active_profile();
+    let keys = profile.stream_names;
     let name_bytes = unsafe { cstr_bytes(name) };
     for &k in keys {
         if strip_nul(k) == name_bytes {
             return cstr_ptr(k);
         }
+    }
+    // An empty result marks an exact name verified absent from this edition.
+    // Honor an actual packaged entry above, including one from a repaired disc.
+    if profile
+        .absent_streams
+        .iter()
+        .any(|k| strip_nul(k) == name_bytes)
+    {
+        return c"".as_ptr();
+    }
+    if keys.is_empty() && profile.absent_streams.is_empty() {
+        return name;
     }
     let prefix_len = match name_bytes.iter().rposition(|&b| b == b'/') {
         Some(pos) => pos + 1,

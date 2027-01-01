@@ -363,7 +363,12 @@ pub unsafe extern "C" fn dg_play_stream_path(
         } else {
             virtual_name.as_ptr()
         };
-        if resolved.is_null() {
+        if resolved.is_null() || *resolved == 0 {
+            // The resolver marks a name verified absent from the source with
+            // an empty string. Director 8.5 leaves the channel untouched.
+            if !resolved.is_null() && dg_p_d85(&(*d).profile) {
+                return true;
+            }
             dg_error(
                 d,
                 c"missing packaged streamed sound".as_ptr(),

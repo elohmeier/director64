@@ -26,10 +26,15 @@ static const char *stream_name(void *context, const char *name) {
   (void)context;
   lookups++;
 #ifdef DIRECTOR64_STREAM_PATHS
-  return !strcmp(name,"lexikon/sounds/title") ? "packaged-title" : NULL;
+  const char *folder = "lexikon/sounds/";
 #else
-  return !strcmp(name,"sounds/title") ? "packaged-title" : NULL;
+  const char *folder = "sounds/";
 #endif
+  size_t prefix = strlen(folder);
+  if (strncmp(name,folder,prefix)) return NULL;
+  if (!strcmp(name+prefix,"title")) return "packaged-title";
+  if (!strcmp(name+prefix,"absent-from-source")) return "";
+  return NULL;
 }
 static void play_file(void *context, unsigned channel, const char *name) {
   (void)context;
@@ -84,16 +89,33 @@ int main(void) {
     assert(!values.failed && !busy && !starts && !stops && !lookups);
     assert(!director.sound_puppet[0] && !director.linked_sound_owner[0]);
   }
-  // Original playback tolerates absent files, but a named required asset
-  // absent from our package must keep its actionable completeness failure.
+  // A named file verified absent from this edition is ignored just like the
+  // original projector. Test both a pending stream and an idle channel.
   boot();
   play(1,"@:Sounds:title.aif");
+  director.sound_paused[0] = true;
+  director.fade_duration[0] = 60;
+  unsigned serial = director.sound_serial[0];
+  play(1,"@:Sounds:ABSENT-FROM-SOURCE.AIF");
+  assert(!values.failed && !values.script_error_count);
+  assert(busy && starts == 1 && stops == 0 && lookups == 2);
+  assert(director.sound_paused[0] && director.fade_duration[0] == 60);
+  assert(director.sound_puppet[0] && director.sound_serial[0] == serial);
+  assert(director.linked_sound_owner[0] == &director);
+  boot();
+  play(1,"@:Sounds:absent-from-source.aif");
+  assert(!values.failed && !values.script_error_count);
+  assert(!busy && !starts && !stops && lookups == 1);
+  assert(!director.sound_puppet[0] && !director.linked_sound_owner[0]);
+
+  // An unexplained package miss still reports a completeness failure.
+  play(1,"@:Sounds:title.aif");
   play(1,"@:Sounds:missing-title.aif");
-  assert(values.failed && busy && starts == 1 && stops == 0 && lookups == 2);
+  assert(values.failed && busy && starts == 1 && stops == 0 && lookups == 3);
   assert(strstr(values.error,"missing packaged streamed sound"));
   boot();
   play(0,"");
   assert(values.failed && !starts && !stops && !lookups);
   assert(strstr(values.error,"sound channel"));
-  puts("Empty streamed sound retains playback; missing named media stays fatal");
+  puts("Empty or source-absent stream retains playback; unexplained package miss fails");
 }

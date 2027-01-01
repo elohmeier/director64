@@ -551,10 +551,14 @@ case. Thus these invalid requests leave existing playback running in original
 8.5.1r104 under Wine; they do not stop the channel as ScummVM's `playFile` does
 at the revision above. The 8.5 runtime now ignores an empty filename or a path
 ending in a directory separator, including LZ8's repeated-heading request
-`"@:Sounds:" & EMPTY`. Missing named packaged streams still fail with a useful
-diagnostic so incomplete conversion cannot silently pass. Native tests exercise
-active and idle channels, preserved playback state, and named-asset failures
-with both virtual and fallback path resolution (`mise run test-native`).
+`"@:Sounds:" & EMPTY`. A source edition can also declare a named stream absent
+from the disc. The Findus Ghosts ISO inventory contains `291.AIF` and `293.AIF`
+in `DATA/SCHWARZE/SOUNDS`, with no cue 292 in either the primary or Joliet names.
+Its edition declares `sounds/292` absent, so the 8.5 runtime preserves playback
+and continues the script. Other missing named streams still report a package
+error. Native tests cover active and idle channels, retained playback state,
+and named-asset failures with both virtual and fallback path resolution
+(`mise run test-native`).
 
 Stream conversion also preserves the disc's verified Joliet filenames and
 folder names alongside its primary ISO names, including mixed long/short names

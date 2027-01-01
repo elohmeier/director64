@@ -23,6 +23,14 @@ def test_profile_rust_carries_the_player_table():
     assert "saves: &[]" in web.profile_rust(GameSpec.load("loewenzahn-1"))
 
 
+def test_source_absent_streams_are_scoped_to_the_pinned_edition():
+    game = GameSpec.load("findus-ghosts")
+    assert 'absent_streams: &[b"sounds/292\\0"]' in web.profile_rust(game)
+    other = replace(game, source={key: value for key, value in game.source.items()
+                                  if key != "absent_streams"})
+    assert "absent_streams: &[]" in web.profile_rust(other)
+
+
 def test_runtime_profile_uses_unambiguous_color_index_metadata(tmp_path):
     game = replace(GameSpec.load("findus-circus"), root=tmp_path)
     game.work.mkdir(parents=True)
