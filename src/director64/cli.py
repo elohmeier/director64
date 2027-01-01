@@ -120,6 +120,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     help_text = {
+        "playtest": "RECORDING [--symptom JSON] [--minimize] [--output DIR]",
         "fuzz": "Options: --duration SECONDS --episodes N --actions N --jobs N --seed N "
         "--movie NAME --replay CASE --no-minimize --output DIR --probe EXECUTABLE "
         "--prelude FILE",
@@ -173,6 +174,7 @@ def main(argv=None):
         "extract",
         "repair-media",
         "fuzz",
+        "playtest",
         "parity",
         "journey",
         "reference",
@@ -256,6 +258,10 @@ def main(argv=None):
             from .web import main as web
 
             return web(game, remaining)
+        if args.command == "playtest":
+            from .validate.playtest import main as playtest
+
+            return playtest(game, remaining)
         if args.command == "fuzz":
             from .validate.fuzz import main as fuzz
 

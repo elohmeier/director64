@@ -500,6 +500,12 @@ def player_commands(commands: list[str], *, max_commands: int = PRELUDE_COMMANDS
                 raise ValueError(f"invalid keyboard command: {command}") from None
             if not (0 <= code <= 127 and 0 <= char <= 255 and down in (0, 1)):
                 raise ValueError(f"invalid keyboard sample: {command}")
+        elif parts[0] == "edit" and len(parts) in (2, 3):
+            data = parts[2] if len(parts) == 3 else ""
+            if (not parts[1].isdigit() or not 1 <= int(parts[1]) <= 65535 or
+                    not re.fullmatch(r"(?:[a-fA-F0-9]{2}){0,65535}", data) or
+                    0 in bytes.fromhex(data)):
+                raise ValueError("invalid recorded text")
         elif parts[0] == "text" and len(parts) >= 3:
             try:
                 sprite = int(parts[1])
@@ -782,20 +788,25 @@ class Runner:
             found = outcome.signature or normalize(outcome.error) or outcome.kind
             return outcome.kind != "ok" and found == signature
 
-        best, budget, chunk = commands, 48, max(1, len(commands) // 2)
-        while budget > 0 and time.monotonic() < deadline:
-            index = 0
-            while index < len(best) and budget > 0 and time.monotonic() < deadline:
-                candidate = best[:index] + best[index + chunk :]
-                budget -= 1
-                if candidate and reproduces(candidate):
-                    best = candidate
-                else:
-                    index += chunk
-            if chunk == 1:
-                break
-            chunk = max(1, chunk // 2)
-        return best
+        return minimize_commands(commands, reproduces, deadline)
+
+
+def minimize_commands(commands, reproduces, deadline):
+    """Bounded chunk deletion. The caller defines the exact symptom."""
+    best, budget, chunk = commands, 48, max(1, len(commands) // 2)
+    while budget > 0 and time.monotonic() < deadline:
+        index = 0
+        while index < len(best) and budget > 0 and time.monotonic() < deadline:
+            candidate = best[:index] + best[index + chunk :]
+            budget -= 1
+            if candidate and reproduces(candidate):
+                best = candidate
+            else:
+                index += chunk
+        if chunk == 1:
+            break
+        chunk = max(1, chunk // 2)
+    return best
 
 
 def load_case(path: Path, entry_movie: str = "START") -> tuple[str, list[str]]:
