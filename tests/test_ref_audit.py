@@ -276,3 +276,18 @@ def test_cli_ref_audit_help():
     assert "ref-audit" in res.stdout
     assert "--align" in res.stdout
     assert "--capture-journeys" in res.stdout
+
+
+def test_strict_audit_requires_real_coverage_and_no_media_drift():
+    small = ref_audit.classify_movie_result(
+        {"status": "compared", "largest_non_text_region": 16 * 16,
+         "persistent_non_text_fraction": 256 / (800 * 600)})
+    assert small["verdict"] != "pass"
+    clean = {"ranked_movies": [{"verdict": "pass"}], "capture_errors": [],
+             "captures": [{"capture_id": "a", "saves": {"status": "matched"}}]}
+    assert not ref_audit.strict_failures(clean)
+    assert ref_audit.strict_failures(clean, require_audio=True)
+    for partial in ({"uncovered": ["intro"]}, {"ranked_movies": []},
+                    {"captures": [{"capture_id": "a", "saves": {"status": "diverged"}}]},
+                    {"captures": [{"capture_id": "a", "audio": {"status": "silent-mismatch"}}]}):
+        assert ref_audit.strict_failures(clean | partial)

@@ -32,8 +32,10 @@ import os
 import re
 import subprocess
 import wave
+from bisect import bisect_right
 from collections import deque
 from datetime import UTC, datetime
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -326,6 +328,24 @@ def _probe_save_hashes(state: dict) -> dict[str, str] | None:
     }
 
 
+def mapped_frames(directory, samples, stage):
+    """Bound heap usage for dense comparisons. Only a single frame is copied at once."""
+    if not samples:
+        raise ValueError("no port frames captured")
+    frames = np.memmap(
+        directory / "frames.rgb",
+        dtype=np.uint8,
+        mode="w+",
+        shape=(len(samples), stage[1], stage[0], 3),
+    )
+    for index, sample in enumerate(samples):
+        path = directory / f"{sample['index']:05}.rgba"
+        frame = np.fromfile(path, dtype=np.uint8).reshape(stage[1], stage[0], 4)
+        frames[index] = frame[:, :, :3]
+        path.unlink()
+    return frames
+
+
 def port_frames(
     game, commands: list[str], duration_ms: int, fps: float, scratch: Path, timeout: float
 ) -> tuple[np.ndarray, list[dict]]:
@@ -333,7 +353,7 @@ def port_frames(
     are split at sample ticks; a split step is the same input."""
     frames_dir = scratch / "port"
     frames_dir.mkdir()
-    env = os.environ | {"DIRECTOR64_PROBE_CAPTURE": str(frames_dir)}
+    env = os.environ | {"DIRECTOR64_PROBE_CAPTURE": str(frames_dir), "DIRECTOR64_PROBE_STRICT": "1"}
     probe = Probe(
         probe_path(game),
         game.data["port"]["entry_movie"],
@@ -341,7 +361,11 @@ def port_frames(
         env,
         timeout=timeout,
     )
-    state = probe.receive(timeout=300)  # the boot state precedes any command
+    try:
+        state = probe.receive(timeout=300)
+    except BaseException:
+        probe.kill()
+        raise
     pending = deque(commands)
     tick, samples = 0, []
     prev_sounds = int(state.get("sounds", 0))
@@ -389,6 +413,8 @@ def port_frames(
             if tick < target:
                 break  # the commands end before the recording does
             state = probe.send(f"capture {index:05}.rgba")
+            if state.get("quit") or state.get("script_errors"):
+                raise ValueError(state.get("last_script_error") or "unexpected port exit")
             sprites = probe.send("sprites").get("sprites", [])
             channel_busy = state.get("channel_busy")
             channel_volumes = state.get("channel_volumes")
@@ -421,6 +447,7 @@ def port_frames(
                 sample_entry["audio_active"] = bool(
                     active_channels or sound_triggered or video_playing
                 )
+                sample_entry["video_playing"] = video_playing
                 sample_entry["active_channels"] = active_channels
                 sample_entry["sounds_started"] = sounds_started
             samples.append(sample_entry)
@@ -428,16 +455,11 @@ def port_frames(
         if samples and final_saves is not None:
             samples[-1]["save_hashes"] = final_saves
     finally:
-        probe.close()
+        outcome = probe.close()
+    if outcome is not None and outcome.kind != "ok":
+        raise RuntimeError(outcome.error or outcome.kind)
     stage = state["stage"]
-    frames = np.stack(
-        [
-            np.fromfile(frames_dir / f"{s['index']:05}.rgba", dtype=np.uint8).reshape(
-                stage[1], stage[0], 4
-            )[:, :, :3]
-            for s in samples
-        ]
-    )
+    frames = mapped_frames(frames_dir, samples, stage)
     return frames, samples
 
 
@@ -495,14 +517,7 @@ def browser_port_frames(
     final_saves = _probe_save_hashes({"saves": meta.get("final_saves")})
     if final_saves is not None:
         samples[-1]["save_hashes"] = final_saves
-    frames = np.stack(
-        [
-            np.fromfile(frames_dir / f"{s['index']:05}.rgba", dtype=np.uint8).reshape(
-                stage[1], stage[0], 4
-            )[:, :, :3]
-            for s in samples
-        ]
-    )
+    frames = mapped_frames(frames_dir, samples, stage)
     audio_path = Path(meta["audio_path"]) if meta.get("audio_path") else None
     if audio_path is not None and not (audio_path.is_file() and audio_path.stat().st_size > 0):
         audio_path = None
@@ -1119,13 +1134,10 @@ def compare_saves(
 
 
 def closest(port: np.ndarray, candidates: np.ndarray) -> tuple[np.ndarray, int]:
-    """Per pixel, the smallest max-channel difference to any candidate, and
-    the candidate that matches the whole frame best.
-
-    Computes `|a - b|` directly in uint8 using a single working buffer to avoid
-    allocating multi-hundred-MB int16 tensors across the candidate window.
-    """
-    best_diff = np.full(port.shape[:2], 255, dtype=np.uint8)
+    """Select one intact frame. Pixel-wise minima can erase a moving object."""
+    if not len(candidates):
+        raise ValueError("empty reference window")
+    best_diff = None
     best_idx = 0
     best_mean = float("inf")
     for idx in range(len(candidates)):
@@ -1138,7 +1150,7 @@ def closest(port: np.ndarray, candidates: np.ndarray) -> tuple[np.ndarray, int]:
         if mean < best_mean:
             best_mean = mean
             best_idx = idx
-        np.minimum(best_diff, ch_max, out=best_diff)
+            best_diff = ch_max
     return best_diff, best_idx
 
 
@@ -1241,6 +1253,73 @@ def _capture_environment(capture: Path) -> tuple[str, bool, dict]:
     return env_label, native_windows, capture_meta
 
 
+def visits(samples):
+    segments = {}
+    counts = {}
+    keys = []
+    for sample in samples:
+        name = sample["movie"]
+        if not keys or keys[-1][0] != name:
+            counts[name] = counts.get(name, 0) + 1
+        key = (name, counts[name])
+        segments.setdefault(key, []).append(sample["index"])
+        keys.append(key)
+    return segments, keys
+
+
+def anchored_window(index, center, reach, anchors, offset, previous, length):
+    """Constrain matches to the same input interval on the global timeline."""
+    k = bisect_right(anchors, index)
+    lower = max(previous, 0, anchors[k - 1] + offset if k else 0)
+    upper = min(length, anchors[k] + offset if k < len(anchors) else length)
+    if center + reach < 0 or center - reach >= length or lower >= upper:
+        return None
+    center = max(lower, min(upper - 1, center))
+    return max(lower, center - reach), min(upper, center + reach + 1)
+
+
+def recording_rate(capture):
+    rate = subprocess.check_output(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=avg_frame_rate",
+            "-of",
+            "csv=p=0",
+            str(capture / "original.mkv"),
+        ],
+        text=True,
+    )
+    fps = float(Fraction(rate.strip()))
+    if fps <= 0:
+        raise ValueError("invalid reference frame rate")
+    return min(60.0, fps)
+
+
+def event_windows(samples, anchors, fps):
+    """Mark a quarter second on either side of interactions and observed state edges."""
+    events = {i: {"input"} for i in anchors}
+    for prev, cur in zip(samples, samples[1:], strict=False):
+        reasons = set()
+        if cur["movie"] != prev["movie"]:
+            reasons.add("movie")
+        elif (cur.get("frame") or 0) < (prev.get("frame") or 0):
+            reasons.add("rewind")
+        for key in ("audio_active", "active_channels", "sounds_started", "video_playing"):
+            if prev.get(key) != cur.get(key):
+                reasons.add(key)
+        if reasons:
+            events.setdefault(cur["index"], set()).update(reasons)
+    reach = math.ceil(fps / 4)
+    return {i: sorted(kinds) for i, kinds in events.items() if 0 <= i < len(samples)}, {
+        i for n in events for i in range(max(n - reach, 0), min(n + reach + 1, len(samples)))
+    }
+
+
 def compare(
     game,
     capture: Path,
@@ -1259,7 +1338,12 @@ def compare(
     browser: bool = False,
     browser_audio: bool = False,
     port_saves: dict[str, str] | None = None,
+    dense: bool = False,
 ) -> dict:
+    if dense:
+        if browser_capture:
+            raise ValueError("dense mode needs continuous playback")
+        fps = recording_rate(capture)
     replay = json.loads((capture / "replay.json").read_text())
     scratch = output / "frames"
     scratch.mkdir(parents=True)
@@ -1319,9 +1403,14 @@ def compare(
         p_small=p_small,
         o_small=o_small,
     )
-    segments: dict[str, list[int]] = {}
-    for sample in samples:
-        segments.setdefault(sample["movie"], []).append(sample["index"])
+    segments, keys = visits(samples)
+    anchors = sorted(
+        {
+            math.ceil(a["at_ms"] * fps / 1000)
+            for a in replay.get("actions", [])
+            if a["type"] in ("button_down", "button_up", "key")
+        }
+    )
     offsets = {
         name: best_offset(
             port,
@@ -1351,16 +1440,34 @@ def compare(
         for name, indices in segments.items()
     }
 
-    movies: dict[str, dict] = {}
+    events, windows = event_windows(samples, anchors, fps)
+    event_diffs = []
+    movies = {}
+    previous = 0
+    unmatched = []
     for sample in samples[first:]:
         i = sample["index"]
-        name = sample["movie"]
+        name = keys[i]
+        movie = movies.setdefault(
+            name,
+            {
+                "frames": 0,
+                "counts": np.zeros((height // BLOCK, width // BLOCK), np.int32),
+                "samples": [],
+            },
+        )
         dtw_map = dtw_by_movie[name]["mapping"]
         center = dtw_map[i] if (align == "dtw" and i in dtw_map) else (i + offsets[name])
-        lo, hi = center - reach, center + reach + 1
-        if lo < 0 or hi > len(original):
+        # Keep high-rate comparisons close to the fitted pose. A second of
+        # animation around a click can include a different response entirely.
+        radius = min(reach, 1 if i in windows else 3) if dense else reach
+        bounds = anchored_window(i, center, radius, anchors, offset, previous, len(original))
+        if not bounds:
+            unmatched.append(i)
             continue
+        lo, hi = bounds
         difference, best = closest(port[i], original[lo:hi])
+        previous = lo + best
         bad = difference > tolerance
         blocks = (
             bad[: height // BLOCK * BLOCK, : width // BLOCK * BLOCK]
@@ -1368,10 +1475,17 @@ def compare(
             .mean(axis=(1, 3))
             > 0.5
         )
-        movie = movies.setdefault(
-            name,
-            {"frames": 0, "counts": np.zeros(blocks.shape, np.int32), "samples": []},
-        )
+        if i in windows:
+            event_diffs.append(
+                {
+                    "index": i,
+                    "tick": sample["tick"],
+                    "reference": previous,
+                    "fraction": float(bad.mean()),
+                    "movie": name[0],
+                    "visit": name[1],
+                }
+            )
         movie["frames"] += 1
         movie["counts"] += blocks
         movie["samples"].append((i, lo + best, int(blocks.sum())))
@@ -1430,13 +1544,19 @@ def compare(
         "offset_s": offset / fps,
         "audio": audio_report,
         "saves": save_report,
+        "unmatched_samples": unmatched,
+        "anchors": anchors,
+        "dense": dense,
+        "events": events,
+        "event_samples": event_diffs,
         "movies": [],
     }
     for name, movie in movies.items():
         if movie["frames"] < MIN_FRAMES:
             report["movies"].append(
                 {
-                    "movie": name,
+                    "movie": name[0],
+                    "visit": name[1],
                     "frames": movie["frames"],
                     "status": "too-few-frames",
                     "regions": [],
@@ -1452,23 +1572,27 @@ def compare(
             persistent,
             ((0, height - persistent.shape[0]), (0, width - persistent.shape[1])),
         )
-        stem = name.replace("/", "_")
+        stem = name[0].replace("/", "_") + f"-visit{name[1]}"
         overview = panel(port[index], original[match], persistent, None)
         write_png(output / f"{stem}.png", overview.shape[1], overview.shape[0], rgba(overview))
 
         region_entries = []
         non_text_blocks = 0
         text_blocks = 0
-        for number, region in enumerate(found[:20], 1):
-            crop = panel(port[index], original[match], persistent, region)
-            image = f"{stem}-region{number:02}.png"
-            write_png(output / image, crop.shape[1], crop.shape[0], rgba(crop))
+        largest_non_text = 0
+        for number, region in enumerate(found, 1):
             overlapping = [s for s in reversed(sample["sprites"]) if overlaps(s["rect"], region)]
             text_reg = is_text_region(overlapping)
             if text_reg:
                 text_blocks += region[4]
             else:
                 non_text_blocks += region[4]
+                largest_non_text = max(largest_non_text, region[4] * BLOCK * BLOCK)
+            if number > 20:
+                continue
+            crop = panel(port[index], original[match], persistent, region)
+            image = f"{stem}-region{number:02}.png"
+            write_png(output / image, crop.shape[1], crop.shape[0], rgba(crop))
             region_entries.append(
                 {
                     "rect": list(region[:4]),
@@ -1530,7 +1654,10 @@ def compare(
                     }
                 )
         entry = {
-            "movie": name,
+            "movie": name[0],
+            "visit": name[1],
+            "largest_non_text_region": largest_non_text,
+            "alignment": aligned_pairs,
             "frames": movie["frames"],
             "status": "compared",
             "offset_s": offsets[name] / fps,
@@ -1600,6 +1727,9 @@ def main(game, argv: list[str]) -> int:
         help="replay port in real headless Chromium at 1x realtime with WebAudio PCM capture",
     )
     parser.add_argument("--output", type=Path)
+    parser.add_argument(
+        "--dense", action="store_true", help="compare at recording rate up to 60 Hz"
+    )
     parser.add_argument("--fps", type=float, default=5)
     parser.add_argument(
         "--window",
@@ -1627,6 +1757,7 @@ def main(game, argv: list[str]) -> int:
     output.mkdir(parents=True, exist_ok=False)
     options = {
         "fps": args.fps,
+        "dense": args.dense,
         "window": args.window,
         "tolerance": args.tolerance,
         "persist": args.persist,
@@ -1687,6 +1818,9 @@ def run_one(
     windows_version: str | None = None,
     plan_path: Path | None = None,
 ) -> dict:
+    from .routes import verified_build
+
+    verified_build(game)
     output.mkdir(parents=True, exist_ok=True)
     commands = None
     if journey or plan_path:
@@ -1700,8 +1834,34 @@ def run_one(
             if plan is None:
                 raise ValueError(f"{game.slug} has no journey {journey}")
             plan_name = plan["name"]
-        run_script(game, plan, output / "journey")
-        record = json.loads((output / "journey/replay.json").read_text())
+        if plan.get("legacy"):
+            from . import journeys, routes
+
+            folder = output / "journey"
+            result = journeys.run_case(game, plan, folder, 600, None, 1.25, 1.1)
+            if result["status"] != "passing":
+                raise ValueError(result.get("detail") or "legacy journey failed")
+            streams = sorted((folder / "metrics").glob("*.jsonl"))
+            if len(streams) != 1:
+                raise ValueError(
+                    f"{len(streams)} separate launches require individual projector captures"
+                )
+            steps = routes.from_metrics(streams[0])
+            steps = [steps[0]] + [t for t in steps[1:] if t["command"] != "state"]
+            record = {
+                "commands": [t["command"] for t in steps[1:]],
+                "states": [t["expected"] for t in steps],
+                "checkpoints": [
+                    {"label": t["label"], "state": i} for i, t in enumerate(steps) if "label" in t
+                ],
+            }
+        else:
+            run_script(game, plan, output / "journey")
+            record = json.loads((output / "journey/replay.json").read_text())
+        if "reboot" in record["commands"]:
+            raise ValueError("a reboot requires separate projector launches with preserved saves")
+        if any(c.startswith("pad ") for c in record["commands"]):
+            raise ValueError("a pad sample cannot be replayed as an absolute projector click")
         replay, commands = journey_replay(f"{game.slug}-{plan_name}", record)
         replay_path = output / "original-replay.json"
         replay_path.write_text(json.dumps(replay, indent=2) + "\n")

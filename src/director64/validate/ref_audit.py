@@ -92,6 +92,11 @@ def classify_movie_result(
         if verdict != "sync-error":
             verdict = "fail"
         reasons.append(f"non_text={non_text:.1%}>{max_non_text:.1%}")
+    area = movie.get("largest_non_text_region", 0)
+    if area >= 256 and non_text <= max_non_text:
+        if verdict == "pass":
+            verdict = "warn"
+        reasons.append(f"persistent non-text region={area} pixels")
     if burst >= max_burst:
         if verdict == "pass":
             verdict = "warn"
@@ -345,6 +350,7 @@ def run_ref_audit(
     max_burst: float = 0.02,
     browser: bool = False,
     browser_audio: bool = False,
+    dense: bool = False,
 ) -> dict:
     """Compare all cached (and optionally newly captured) original recordings against the port."""
     out_dir = (output_dir or (game.work / "ref-audit" / "latest")).resolve()
@@ -352,6 +358,9 @@ def run_ref_audit(
         raise ValueError("reference audit output contains game imagery; keep it under build/")
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    from .routes import verified_build
+
+    verified_build(game)
     ref_root = game.work / "reference"
     captures = discover_reference_captures(ref_root, include_boot=include_boot, only_ids=only_ids)
 
@@ -413,6 +422,7 @@ def run_ref_audit(
                 timeout=1800,
                 browser=browser,
                 browser_audio=browser_audio,
+                dense=dense,
             )
             return cap, rep, None
         except Exception as exc:
@@ -421,6 +431,7 @@ def run_ref_audit(
     per_capture: list[dict] = []
     ranked_movies: list[dict] = []
     errors: list[dict] = []
+    uncovered = []
 
     with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
         futs = [pool.submit(_run_one_capture, cap) for cap in captures]
@@ -437,13 +448,33 @@ def run_ref_audit(
                     "environment": rep.get("environment"),
                     "native_windows_validated": rep.get("native_windows_validated", False),
                     "offset_s": rep.get("offset_s"),
+                    "event_peak": max(
+                        (row["fraction"] for row in rep.get("event_samples", [])), default=0
+                    ),
+                    "dense": rep.get("dense", False),
                     "audio": rep.get("audio"),
                     "saves": rep.get("saves"),
                     "report": str(out_dir / safe / "report.json"),
                 }
             )
+            if not rep.get("movies") or rep.get("unmatched_samples"):
+                uncovered.append(
+                    {
+                        "capture": cap["id"],
+                        "reason": "missing comparisons",
+                        "samples": rep.get("unmatched_samples", []),
+                    }
+                )
             for m in rep.get("movies", []):
                 if m.get("status") != "compared":
+                    uncovered.append(
+                        {
+                            "capture": cap["id"],
+                            "movie": m["movie"],
+                            "visit": m.get("visit"),
+                            "reason": m.get("status"),
+                        }
+                    )
                     continue
                 cls = classify_movie_result(m, max_non_text=max_non_text, max_burst=max_burst)
                 overview_rel = f"{safe}/{m['image']}" if m.get("image") else None
@@ -452,6 +483,7 @@ def run_ref_audit(
                     {
                         "capture_id": cap["id"],
                         "movie": m["movie"],
+                        "visit": m.get("visit", 1),
                         "frames": m["frames"],
                         "verdict": cls["verdict"],
                         "reasons": cls["reasons"],
@@ -494,6 +526,7 @@ def run_ref_audit(
         "generated_at": datetime.now(UTC).isoformat(),
         "captures_compared": len(per_capture),
         "capture_errors": errors,
+        "uncovered": uncovered,
         "counts": counts,
         "audio_counts": audio_counts,
         "save_counts": save_counts,
@@ -508,6 +541,28 @@ def run_ref_audit(
     report["report_path"] = str(report_path)
     report["html_path"] = str(index_path)
     return report
+
+
+def strict_failures(report, require_audio=False, require_saves=False):
+    issues = []
+    if not report["ranked_movies"] or report["capture_errors"] or report.get("uncovered"):
+        issues.append("incomplete comparison")
+    for item in report["ranked_movies"]:
+        if item["verdict"] != "pass":
+            issues.append(f"{item['capture_id']} {item['movie']} {item['verdict']}")
+    for cap in report["captures"]:
+        if cap.get("dense") and cap.get("event_peak", 0) > 0.02:
+            issues.append(f"{cap['capture_id']} transient difference at an event")
+        for key, require, good in (
+            ("audio", require_audio, {"matched", "activity-matched", "both-silent"}),
+            ("saves", require_saves, {"matched", "no-saves"}),
+        ):
+            status = (cap.get(key) or {}).get("status", "unobserved")
+            if status not in good and (
+                require or status not in {"unobserved", "missing-original-audio", "too-short"}
+            ):
+                issues.append(f"{cap['capture_id']} {key} {status}")
+    return issues
 
 
 def main(game: GameSpec, argv: list[str] | None = None) -> int:
@@ -536,7 +591,10 @@ def main(game: GameSpec, argv: list[str] | None = None) -> int:
         action="store_true",
         help="replay port in real headless Chromium at 1x realtime with WebAudio PCM capture",
     )
+    parser.add_argument("--dense", action="store_true")
     parser.add_argument("--strict", action="store_true")
+    parser.add_argument("--require-audio", action="store_true")
+    parser.add_argument("--require-saves", action="store_true")
     args = parser.parse_args(argv)
 
     report = run_ref_audit(
@@ -557,6 +615,7 @@ def main(game: GameSpec, argv: list[str] | None = None) -> int:
         max_burst=args.max_burst,
         browser=args.browser,
         browser_audio=args.browser_audio,
+        dense=args.dense,
     )
     c = report["counts"]
     print(
@@ -603,10 +662,11 @@ def main(game: GameSpec, argv: list[str] | None = None) -> int:
         print(f"  [ERROR     ] {err['capture_id']}: {err['error']}")
     print(f"report: {report['report_path']}")
     print(f"gallery: {report['html_path']}")
-    if args.strict and (
-        c.get("fail", 0) > 0 or c.get("sync-error", 0) > 0 or report["capture_errors"]
-    ):
-        return 1
+    if args.strict or args.require_audio or args.require_saves:
+        failures = strict_failures(report, args.require_audio, args.require_saves)
+        for failure in failures:
+            print(f"  [STRICT] {failure}")
+        return int(bool(failures))
     return 0
 
 

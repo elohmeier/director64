@@ -192,6 +192,8 @@ export async function replayInBrowser(site, job) {
         return {state: val.state(), rgba: btoa(binary), spritesReply};
       });
       state = snap.state;
+      if (state.error || state.quit || state.script_errors)
+        throw new Error(state.error || state.last_script_error || "unexpected browser exit");
       const sprites = parseRpcJson(snap.spritesReply).sprites ?? [];
       const frameFile = `${String(index).padStart(5, "0")}.rgba`;
       writeFileSync(join(framesDir, frameFile), Buffer.from(snap.rgba, "base64"));
@@ -214,6 +216,7 @@ export async function replayInBrowser(site, job) {
       const entry = {
         index,
         tick,
+        video_playing: videoPlaying,
         movie: state.movie,
         frame: state.frame,
         sprites,

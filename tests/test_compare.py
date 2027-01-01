@@ -406,3 +406,36 @@ def test_prerequisites_accepts_optional_wizard(tmp_path):
             "wizard": {"busy_windows": ["Installing Files", "=Setup"], "key": "Return"},
         }
     ]
+
+
+def test_frame_match_never_synthesizes_missing_or_duplicate_objects():
+    original = np.zeros((2, 600, 800, 3), dtype=np.uint8)
+    original[0, 100:164, 100:164] = 255
+    original[1, 200:264, 200:264] = 255
+    for frame in (np.zeros_like(original[0]), original.max(axis=0)):
+        diff, _ = closest(frame, original)
+        assert np.count_nonzero(diff) == 4096
+    assert not closest(original[1], original)[0].any()
+
+
+def test_repeat_visits_and_interaction_anchors():
+    from director64.validate.compare import anchored_window, visits
+
+    parts, keys = visits([{"movie": m, "index": i} for i, m in enumerate("AABA")])
+    assert list(parts.values()) == [[0, 1], [2], [3]]
+    assert keys[-1] == ("A", 2)
+    assert anchored_window(4, 20, 3, [5, 10], 2, 4, 30) == (4, 7)
+    assert anchored_window(6, 3, 10, [5, 10], 2, 9, 30) == (9, 12)
+
+
+def test_event_windows_include_score_and_media_edges():
+    from director64.validate.compare import event_windows
+
+    states = [{"movie": "A", "frame": 1 + i, "index": i} for i in range(12)]
+    states[4]["frame"] = 1
+    states[6]["video_playing"] = True
+    states[9]["movie"] = "B"
+    events, windows = event_windows(states, [2], 4)
+    assert events[2] == ["input"] and events[4] == ["rewind"]
+    assert events[6] == events[7] == ["video_playing"]
+    assert events[9] == ["movie"] and {1, 2, 3, 10} <= windows
