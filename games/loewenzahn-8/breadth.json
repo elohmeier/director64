@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "journeys": [
+    {
+      "name": "dog-quiz-lexicon",
+      "description": "Register the dog, find the quiz in the guide, then open its illustrated lexicon. The two movie names share their first eight characters.",
+      "covers": ["registration", "guide", "quiz", "long-filenames", "lexicon"],
+      "steps": [
+        {"idle": 1800},
+        {"click": [141, 127], "settle": 600},
+        {"click": [240, 300], "settle": 600},
+        {"click": [400, 400], "settle": 600},
+        {"click": [554, 54], "settle": 600},
+        {"command": "text 33 REX"},
+        {"click": [549, 465], "settle": 600},
+        {"idle": 3600, "expect": {"movie": "VORNE.DXR"}, "label": "wagon"},
+        {"click": [517, 392], "settle": 1200, "expect": {"movie": "WIW.DXR"}, "label": "guide"},
+        {"click": [656, 255], "settle": 360},
+        {"click": [656, 255], "settle": 360},
+        {"click": [656, 255], "settle": 360},
+        {"click": [656, 255], "settle": 360},
+        {"click": [656, 255], "settle": 360},
+        {"click": [656, 255], "settle": 360},
+        {"click": [656, 255], "settle": 360},
+        {"click": [406, 376], "settle": 600},
+        {"click": [400, 320], "settle": 600, "expect": {"movie": "HUNDEQUI.DXR", "frame": 62}, "label": "quiz"},
+        {"click": [661, 54], "settle": 480, "expect": {"movie": "HUNDEQU1.DXR"}, "label": "lexicon"}
+      ]
+    }
+  ]
+}

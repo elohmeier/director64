@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "journeys": [
+    {
+      "name": "chess-demonstration-and-map",
+      "description": "Register a player and watch the chess demonstration through checkmate. Use the crown to open the map and return to the statue.",
+      "covers": ["registration", "story", "chess-playback", "sprite-timeouts", "map"],
+      "steps": [
+        {"idle": 3600, "expect": {"movie": "A000.DXR"}},
+        {"command": "text 21 ANNA"},
+        {"idle": 240},
+        {"sprite": 15, "settle": 11400, "expect": {"movie": "A020.DXR"}, "label": "story-door"},
+        {"click": [750, 300], "settle": 3000, "expect": {"movie": "B010.DXR", "frame": 17}, "label": "playing-chess"},
+        {"idle": 18000, "expect": {"movie": "B010.DXR", "frame": 12}, "label": "demonstration-finished"},
+        {"click": [770, 28], "settle": 90},
+        {"click": [769, 72], "settle": 600, "expect": {"movie": "D400.DXR"}, "label": "open-map"},
+        {"click": [172, 280], "settle": 1200, "expect": {"movie": "B015.DXR"}, "label": "return-to-statue"}
+      ]
+    },
+    {
+      "name": "crown-ton",
+      "description": "Open the sound settings through the crown and verify the child window while the main score remains active.",
+      "covers": ["navigation", "movie-window", "settings"],
+      "steps": [
+        {"idle": 3600},
+        {"command": "text 21 ANNA"},
+        {"idle": 240},
+        {"sprite": 15, "settle": 11400},
+        {"click": [750, 300], "settle": 2400},
+        {"idle": 18000, "expect": {"movie": "B010.DXR", "frame": 12}, "label": "chessboard"},
+        {"click": [770, 28], "settle": 90},
+        {"click": [768, 145], "settle": 240, "expect": {"movie": "B010.DXR", "window": "TON.DXR", "window_visible": true}, "label": "dialog"}
+      ]
+    },
+    {
+      "name": "crown-exit",
+      "description": "Open the exit dialog through the crown and verify the child window while the main score remains active.",
+      "covers": ["navigation", "movie-window", "exit"],
+      "steps": [
+        {"idle": 3600},
+        {"command": "text 21 ANNA"},
+        {"idle": 240},
+        {"sprite": 15, "settle": 11400},
+        {"click": [750, 300], "settle": 2400},
+        {"idle": 18000, "expect": {"movie": "B010.DXR", "frame": 12}, "label": "chessboard"},
+        {"click": [770, 28], "settle": 90},
+        {"click": [768, 206], "settle": 240, "expect": {"movie": "B010.DXR", "window": "EXIT.DXR", "window_visible": true}, "label": "dialog"}
+      ]
+    }
+  ]
+}

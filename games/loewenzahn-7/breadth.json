@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "journeys": [
+    {
+      "name": "moor-fog",
+      "description": "Choose a walker and move along the moor path into the fog.",
+      "covers": [
+        "moor-introduction",
+        "moor-fog"
+      ],
+      "steps": [
+        {"command": "step 1800 400 300 0"},
+        {"command": "step 12 210 171 0"},
+        {"command": "step 4 210 171 1"},
+        {"command": "step 600 210 171 0"},
+        {"command": "step 12 402 25 0"},
+        {"command": "step 4 402 25 1"},
+        {"command": "step 600 402 25 0"},
+        {"command": "step 2460 400 300 0"},
+        {"command": "step 4 400 566 0"},
+        {"command": "step 4 400 566 1"},
+        {"command": "step 300 400 566 0"},
+        {"command": "step 4 715 558 0"},
+        {"command": "step 4 715 558 1"},
+        {"command": "step 300 715 558 0"},
+        {"command": "step 4 452 175 0"},
+        {"command": "step 4 452 175 1"},
+        {"command": "step 300 452 175 0"},
+        {"command": "step 4 764 300 0"},
+        {"command": "step 4 764 300 1"},
+        {"command": "step 300 764 300 0"},
+        {"command": "step 4 150 524 0"},
+        {"command": "step 4 150 524 1"},
+        {"command": "step 300 150 524 0"},
+        {"command": "step 480 400 300 0"},
+        {"command": "step 4 371 286 0"},
+        {"command": "step 4 371 286 1"},
+        {"command": "step 300 371 286 0"},
+        {"command": "step 4 612 301 0"},
+        {"command": "step 4 612 301 1"},
+        {"command": "step 300 612 301 0"},
+        {"command": "step 4 190 356 0"},
+        {"command": "step 4 190 356 1"},
+        {"command": "step 300 190 356 0"},
+        {"command": "step 4 20 25 1"},
+        {"command": "step 180 20 25 0"},
+        {"command": "step 3 312 339 0"},
+        {"command": "step 3 312 339 1"},
+        {"command": "step 120 312 339 0"},
+        {"label": "choose-moor-walker", "expect": {"movie": "MOOR__MOOR.DXR", "script_errors": 0, "frame": 14}},
+        {"command": "key 126 30 1"},
+        {"command": "step 120 400 320 0"},
+        {"command": "key 126 30 0"},
+        {"label": "walk-into-fog", "expect": {"movie": "MOOR__MOOR.DXR", "script_errors": 0, "frame": 14, "channel_busy.0": true}}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "journeys": [
+    {
+      "name": "quiz-registration",
+      "description": "Open the quiz from the desk, enter a player name, confirm the player and start a round.",
+      "covers": ["navigation", "text-entry", "quiz", "player-selection"],
+      "steps": [
+        {"idle": 1800, "wait": {"movie": "BAUWAGEN__VORN.DXR"}, "ticks": 9000},
+        {"click": [372, 348], "settle": 600, "expect": {"movie": "BAUWAGEN__SCHREIBT.DXR"}, "label": "desk"},
+        {"click": [111, 271], "settle": 600, "expect": {"movie": "QUIZ__QUIZ.DXR"}, "label": "registration"},
+        {"command": "text 17 MAX"},
+        {"idle": 120},
+        {"click": [576, 273], "settle": 120},
+        {"click": [628, 452], "settle": 720, "expect": {"movie": "QUIZ__QUIZMULT.DXR"}, "label": "quiz-started"}
+      ]
+    }
+  ]
+}

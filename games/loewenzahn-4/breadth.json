@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "journeys": [
+    {
+      "name": "wagon-exit",
+      "description": "Open the exterior controls, request exit and confirm to reach the credits.",
+      "covers": ["exit-confirmation", "credits"],
+      "steps": [
+        {"idle": 9060},
+        {"click": [132, 220]},
+        {"click": [719, 34], "settle": 3600},
+        {"idle": 3600, "expect": {"movie": "BAUWAGEN__AUSSEN.DXR"}},
+        {"command": "step 8 715 558 0"},
+        {"click": [774, 565]},
+        {"click": [300, 300], "settle": 360, "expect": {"movie": "ABSPANN.DXR", "script_errors": 0}}
+      ]
+    },
+    {
+      "name": "cockpit-camera",
+      "description": "Enter the cockpit from the pond, finish its introduction and use the spacebar to take a photo.",
+      "covers": ["rocket-cockpit", "hidden-window-picture"],
+      "steps": [
+        {"idle": 9060},
+        {"click": [132, 220]},
+        {"click": [719, 34], "settle": 3600},
+        {"idle": 3600},
+        {"command": "step 3 26 300 1"},
+        {"command": "step 244 26 300 0", "expect": {"movie": "BAUWAGEN__BIOTOP.DXR"}},
+        {"command": "step 3 337 48 1"},
+        {"command": "step 244 337 48 0", "expect": {"movie": "MPEG__INTROW.DXR"}},
+        {"idle": 480},
+        {"click": [400, 300], "settle": 1924, "expect": {"movie": "WELTALL__3D.DXR"}},
+        {"command": "text 27 Ada"},
+        {"command": "step 80 407 270 0"},
+        {"click": [412, 330], "settle": 6900},
+        {"command": "key 49 32 1"},
+        {"idle": 120},
+        {"command": "key 49 32 0"},
+        {"idle": 5000},
+        {"command": "key 49 32 1"},
+        {"idle": 120},
+        {"command": "key 49 32 0"},
+        {"label": "photo", "expect": {"window": "WELTALL__KAMERA.DXR", "window_visible": false, "window_frame": 1, "script_errors": 0}}
+      ]
+    },
+    {
+      "name": "summer-and-autumn",
+      "description": "Enter the stars topic and switch from the summer sky to autumn.",
+      "covers": ["stars-introduction", "summer-sky", "autumn-sky"],
+      "steps": [
+        {"idle": 9060},
+        {"command": "step 12 132 220 0"},
+        {"command": "step 4 132 220 1"},
+        {"command": "step 120 132 220 0"},
+        {"command": "step 12 719 34 0"},
+        {"command": "step 4 719 34 1"},
+        {"command": "step 4 401 20 0"},
+        {"command": "step 4 401 20 1"},
+        {"command": "step 180 401 20 0"},
+        {"command": "step 4 10 300 0"},
+        {"command": "step 4 10 300 1"},
+        {"command": "step 180 10 300 0"},
+        {"command": "step 4 339 548 0"},
+        {"command": "step 4 339 548 1"},
+        {"command": "step 180 339 548 0"},
+        {"label": "summer-sky", "expect": {"movie": "STERNE__SOMMER.DXR"}},
+        {"command": "step 4 437 548 0"},
+        {"command": "step 4 437 548 1"},
+        {"command": "step 180 437 548 0"},
+        {"label": "autumn-sky", "expect": {"movie": "STERNE__HERBST.DXR"}}
+      ]
+    }
+  ]
+}

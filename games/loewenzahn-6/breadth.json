@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "journeys": [
+    {
+      "name": "vampire-game",
+      "description": "Open the coffin in the vampire room and enter the vampire game.",
+      "covers": [
+        "vampire-room",
+        "vampire-game"
+      ],
+      "steps": [
+        {"command": "step 3600 400 300 0"},
+        {"command": "step 12 140 250 0"},
+        {"command": "step 4 140 250 1"},
+        {"command": "step 600 140 250 0"},
+        {"command": "step 1860 400 300 0"},
+        {"command": "step 12 144 252 0"},
+        {"command": "step 4 144 252 1"},
+        {"command": "step 600 144 252 0"},
+        {"command": "step 12 646 48 0"},
+        {"command": "step 4 646 48 1"},
+        {"command": "step 600 646 48 0"},
+        {"command": "step 4 496 486 0"},
+        {"command": "step 4 496 486 1"},
+        {"command": "step 300 496 486 0"},
+        {"label": "vampire-room", "expect": {"movie": "VAMPIRMA.DXR", "script_errors": 0, "frame": 8}},
+        {"command": "step 1 419 279 0"},
+        {"command": "step 1 419 279 0"},
+        {"command": "step 1 419 279 1"},
+        {"command": "step 1 419 279 0"},
+        {"command": "step 180 419 279 0"},
+        {"label": "vampire-game", "expect": {"movie": "VAMPIRSP.DXR", "script_errors": 0}}
+      ]
+    },
+    {
+      "name": "scary-recipes",
+      "description": "Lift the tureen lid in the vampire room and open the scary recipes.",
+      "covers": [
+        "vampire-room",
+        "scary-recipes"
+      ],
+      "steps": [
+        {"command": "step 3600 400 300 0"},
+        {"command": "step 12 140 250 0"},
+        {"command": "step 4 140 250 1"},
+        {"command": "step 600 140 250 0"},
+        {"command": "step 1860 400 300 0"},
+        {"command": "step 12 144 252 0"},
+        {"command": "step 4 144 252 1"},
+        {"command": "step 600 144 252 0"},
+        {"command": "step 12 646 48 0"},
+        {"command": "step 4 646 48 1"},
+        {"command": "step 600 646 48 0"},
+        {"command": "step 4 496 486 0"},
+        {"command": "step 4 496 486 1"},
+        {"command": "step 300 496 486 0"},
+        {"label": "vampire-room", "expect": {"movie": "VAMPIRMA.DXR", "script_errors": 0, "frame": 8}},
+        {"command": "step 1 468 362 0"},
+        {"command": "step 1 468 362 0"},
+        {"command": "step 1 468 362 1"},
+        {"command": "step 1 468 362 0"},
+        {"command": "step 180 468 362 0"},
+        {"label": "scary-recipes", "expect": {"movie": "GRUSELRE.DXR", "script_errors": 0}}
+      ]
+    },
+    {
+      "name": "vampire-costumes",
+      "description": "Open the vampire wardrobe and enter the costumes activity.",
+      "covers": [
+        "vampire-room",
+        "vampire-costumes"
+      ],
+      "steps": [
+        {"command": "step 3600 400 300 0"},
+        {"command": "step 12 140 250 0"},
+        {"command": "step 4 140 250 1"},
+        {"command": "step 600 140 250 0"},
+        {"command": "step 1860 400 300 0"},
+        {"command": "step 12 144 252 0"},
+        {"command": "step 4 144 252 1"},
+        {"command": "step 600 144 252 0"},
+        {"command": "step 12 646 48 0"},
+        {"command": "step 4 646 48 1"},
+        {"command": "step 600 646 48 0"},
+        {"command": "step 4 496 486 0"},
+        {"command": "step 4 496 486 1"},
+        {"command": "step 300 496 486 0"},
+        {"label": "vampire-room", "expect": {"movie": "VAMPIRMA.DXR", "script_errors": 0, "frame": 8}},
+        {"command": "step 1 555 166 0"},
+        {"command": "step 1 555 166 0"},
+        {"command": "step 1 555 166 1"},
+        {"command": "step 1 555 166 0"},
+        {"command": "step 180 555 166 0"},
+        {"label": "vampire-costumes", "expect": {"movie": "VAMPIRM1.DXR", "script_errors": 0}}
+      ]
+    }
+  ]
+}

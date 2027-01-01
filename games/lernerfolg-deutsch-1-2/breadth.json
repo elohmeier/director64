@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "journeys": [
+    {
+      "name": "castle-exit",
+      "description": "Open the castle exit dialog with Escape, wait for the spoken choices, select the left hand and verify the outro.",
+      "covers": ["exit-dialog", "dynamic-behaviors", "outro"],
+      "steps": [
+        {"idle": 2200},
+        {"click": [367, 185], "settle": 30},
+        {"command": "text 13 ANNA"},
+        {"idle": 120},
+        {"click": [473, 301], "settle": 900},
+        {"click": [285, 452], "settle": 1260},
+        {"click": [400, 300], "settle": 300, "expect": {"movie": "MAINSCR.DXR", "frame": 15}},
+        {"command": "key 53 27 1"},
+        {"idle": 60},
+        {"command": "key 53 27 0"},
+        {"idle": 12000, "expect": {"movie": "MAINSCR.DXR", "script_errors": 0}},
+        {"click": [323, 272], "settle": 240, "expect": {"movie": "OUTRO.DXR", "script_errors": 0}}
+      ]
+    },
+    {
+      "name": "castle-reference-book",
+      "description": "Create a player, click the bat on the castle screen and open the book from the toolbar.",
+      "covers": ["dynamic-toolbar", "reference-book"],
+      "steps": [
+        {"idle": 2200},
+        {"click": [367, 185], "settle": 30},
+        {"command": "text 13 ANNA"},
+        {"idle": 120},
+        {"click": [473, 301], "settle": 900},
+        {"click": [285, 452], "settle": 1260},
+        {"click": [400, 300], "settle": 300, "expect": {"movie": "MAINSCR.DXR", "frame": 15}},
+        {"click": [700, 537], "settle": 320, "expect": {"movie": "MAINSCR.DXR", "script_errors": 0}},
+        {"click": [556, 310], "settle": 2200, "expect": {"movie": "FOLIANT.DXR", "frame": 13, "script_errors": 0}}
+      ]
+    }
+  ]
+}

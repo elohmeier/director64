@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "journeys": [
+    {
+      "name": "potato-king",
+      "description": "Open the wagon door, follow the potato king hotspot and return to the panorama.",
+      "covers": ["panorama-navigation", "potato-king", "return-to-wagon"],
+      "stage": [640, 480],
+      "steps": [
+        {"idle": 4000, "expect": {"movie": "PANO.DXR"}, "label": "wagon"},
+        {"click": [309, 276], "settle": 180, "expect": {"movie": "PANO.DXR", "frame": 12}, "label": "door-open"},
+        {"click": [101, 156], "settle": 180, "expect": {"movie": "KARQU.DXR"}, "label": "potato-king"},
+        {"click": [263, 457], "settle": 180, "expect": {"movie": "PANO.DXR"}, "label": "wagon-restored"}
+      ]
+    },
+    {
+      "name": "desert-postcard",
+      "description": "Turn through the wagon panorama, open the desert postcard and return.",
+      "covers": ["panorama-navigation", "desert-postcard", "return-to-wagon"],
+      "stage": [640, 480],
+      "steps": [
+        {"idle": 4000, "expect": {"movie": "PANO.DXR"}, "label": "wagon"},
+        {"click": [309, 270], "settle": 180},
+        {"click": [610, 240], "settle": 180},
+        {"click": [610, 240], "settle": 180, "expect": {"movie": "PANO.DXR", "frame": 20}, "label": "desert-postcard-view"},
+        {"click": [96, 303], "settle": 180, "expect": {"movie": "SALPO.DXR"}, "label": "desert-postcard"},
+        {"click": [263, 457], "settle": 180, "expect": {"movie": "PANO.DXR"}, "label": "wagon-restored"}
+      ]
+    },
+    {
+      "name": "starch",
+      "description": "Turn to the salt and starch view, open the starch topic and return.",
+      "covers": ["panorama-navigation", "starch-topic", "return-to-wagon"],
+      "stage": [640, 480],
+      "steps": [
+        {"idle": 4000, "expect": {"movie": "PANO.DXR"}, "label": "wagon"},
+        {"click": [309, 270], "settle": 180},
+        {"click": [610, 240], "settle": 180},
+        {"click": [610, 240], "settle": 180},
+        {"click": [610, 240], "settle": 180, "expect": {"movie": "PANO.DXR", "frame": 24}, "label": "starch-view"},
+        {"click": [375, 80], "settle": 180, "expect": {"movie": "STA.DXR"}, "label": "starch-topic"},
+        {"click": [263, 457], "settle": 180, "expect": {"movie": "PANO.DXR"}, "label": "wagon-restored"}
+      ]
+    },
+    {
+      "name": "adelheid",
+      "description": "Catch Adelheid in flight, enter her sequence and return to the wagon.",
+      "covers": ["panorama-animation", "adelheid-sequence", "return-to-wagon"],
+      "stage": [640, 480],
+      "steps": [
+        {"idle": 6328, "expect": {"movie": "PANO.DXR", "frame": 4}, "label": "panorama-with-adelheid"},
+        {"command": "step 4 449 89 0"},
+        {"command": "step 4 449 89 1"},
+        {"command": "step 100 449 89 0", "expect": {"movie": "UNKLI.DXR"}, "label": "adelheid-sequence"},
+        {"click": [263, 457], "settle": 180, "expect": {"movie": "PANO.DXR"}, "label": "wagon-restored"}
+      ]
+    }
+  ]
+}

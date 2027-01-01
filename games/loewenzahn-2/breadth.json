@@ -1,0 +1,150 @@
+{
+  "schema_version": 1,
+  "journeys": [
+    {
+      "name": "puzzle-slide",
+      "description": "Find the sliding puzzle in the activity index, slide a tile into the gap, then restore the starting position and return to the wagon.",
+      "covers": ["activity-index", "puzzle-drag", "puzzle-undo", "return-to-wagon"],
+      "steps": [
+        {"idle": 2640},
+        {"command": "step 4 763 579 0"},
+        {"command": "step 4 763 579 1"},
+        {"command": "step 180 763 579 0"},
+        {"command": "step 4 508 396 0"},
+        {"command": "step 4 508 396 1"},
+        {"command": "step 180 508 396 0"},
+        {"command": "step 4 128 279 0"},
+        {"command": "step 4 128 279 1"},
+        {"command": "step 180 128 279 0"},
+        {"command": "step 4 256 8 0"},
+        {"command": "step 4 256 8 1"},
+        {"command": "step 184 256 8 0"},
+        {"command": "step 4 256 8 1"},
+        {"command": "step 180 256 8 0"},
+        {"command": "step 4 352 442 0"},
+        {"command": "step 4 352 442 1"},
+        {"command": "step 180 352 442 0"},
+        {"label": "puzzle-open", "expect": {"movie": "PUZZLE.DXR", "globals.gleer": "15"}},
+        {"command": "step 1 465 495 0"},
+        {"command": "step 4 465 495 1"},
+        {"command": "step 8 595 495 1"},
+        {"command": "step 100 595 495 0"},
+        {"label": "gap-shifted", "expect": {"movie": "PUZZLE.DXR", "globals.gleer": "14"}},
+        {"command": "step 1 595 495 0"},
+        {"command": "step 4 595 495 1"},
+        {"command": "step 8 465 495 1"},
+        {"command": "step 100 465 495 0"},
+        {"label": "gap-restored", "expect": {"movie": "PUZZLE.DXR", "globals.gleer": "15"}},
+        {"command": "step 4 706 577 0"},
+        {"command": "step 4 706 577 1"},
+        {"command": "step 180 706 577 0"},
+        {"label": "wagon-restored", "expect": {"movie": "BAUWAGEN.DXR"}}
+      ]
+    },
+    {
+      "name": "index-encyclopedia",
+      "description": "Use the final page of the activity index to open the encyclopedia.",
+      "covers": ["activity-index", "encyclopedia"],
+      "steps": [
+        {"idle": 2640},
+        {"command": "step 4 763 579 0"},
+        {"command": "step 4 763 579 1"},
+        {"command": "step 180 763 579 0"},
+        {"command": "step 4 508 396 0"},
+        {"command": "step 4 508 396 1"},
+        {"command": "step 180 508 396 0"},
+        {"command": "step 4 128 279 0"},
+        {"command": "step 4 128 279 1"},
+        {"command": "step 180 128 279 0"},
+        {"command": "step 4 256 8 0"},
+        {"command": "step 4 256 8 1"},
+        {"command": "step 184 256 8 0"},
+        {"command": "step 4 256 8 1"},
+        {"command": "step 184 256 8 0"},
+        {"command": "step 4 256 8 1"},
+        {"command": "step 180 256 8 0"},
+        {"command": "step 4 513 187 0"},
+        {"command": "step 4 513 187 1"},
+        {"command": "step 180 513 187 0"},
+        {"label": "encyclopedia-open", "expect": {"movie": "LEXIKON.DXR"}}
+      ]
+    },
+    {
+      "name": "index-gallery",
+      "description": "Use the final page of the activity index to open the gallery.",
+      "covers": ["activity-index", "gallery"],
+      "steps": [
+        {"idle": 2640},
+        {"command": "step 4 763 579 0"},
+        {"command": "step 4 763 579 1"},
+        {"command": "step 180 763 579 0"},
+        {"command": "step 4 508 396 0"},
+        {"command": "step 4 508 396 1"},
+        {"command": "step 180 508 396 0"},
+        {"command": "step 4 128 279 0"},
+        {"command": "step 4 128 279 1"},
+        {"command": "step 180 128 279 0"},
+        {"command": "step 4 256 8 0"},
+        {"command": "step 4 256 8 1"},
+        {"command": "step 184 256 8 0"},
+        {"command": "step 4 256 8 1"},
+        {"command": "step 184 256 8 0"},
+        {"command": "step 4 256 8 1"},
+        {"command": "step 180 256 8 0"},
+        {"command": "step 4 528 253 0"},
+        {"command": "step 4 528 253 1"},
+        {"command": "step 180 528 253 0"},
+        {"label": "gallery-open", "expect": {"movie": "GALERIE.DXR"}}
+      ]
+    },
+    {
+      "name": "paint-cast",
+      "description": "Open the paint studio and verify that it creates its local picture library.",
+      "covers": ["navigation", "painting", "cast-save"],
+      "steps": [
+        {"idle": 2640},
+        {"click": [366, 346], "settle": 180, "expect": {"movie": "BAUWAGEN.DXR"}, "label": "wagon"},
+        {"click": [278, 344], "settle": 180},
+        {"idle": 1500, "expect": {"movie": "PAINT.DXR", "frame": 7, "save_generation": {"gte": 1}}, "label": "painting"}
+      ]
+    },
+    {
+      "name": "open-and-dismiss-settings",
+      "description": "Open the settings from the flower in the wagon, then dismiss the window by clicking the stage.",
+      "covers": ["settings-window", "dismiss-settings"],
+      "steps": [
+        {"command": "step 2640 400 300 0"},
+        {"command": "step 4 709 560 0"},
+        {"command": "step 4 709 560 1"},
+        {"command": "step 180 709 560 0"},
+        {"command": "step 4 763 579 0"},
+        {"command": "step 4 763 579 1"},
+        {"command": "step 180 763 579 0"},
+        {"label": "settings-open", "expect": {"movie": "BAUWAGEN.DXR", "script_errors": 0, "window": "SETTINGS.DXR", "window_visible": true}},
+        {"click": [12, 12], "settle": 180},
+        {"label": "settings-dismissed", "expect": {"movie": "BAUWAGEN.DXR", "window_visible": false}}
+      ]
+    },
+    {
+      "name": "balloon-control-window",
+      "description": "Open the balloon activity from the activity index and check that its control window is visible.",
+      "covers": ["activity-index", "balloon-game", "balloon-control-window"],
+      "steps": [
+        {"idle": 2640},
+        {"command": "step 4 763 579 0"},
+        {"command": "step 4 763 579 1"},
+        {"command": "step 180 763 579 0"},
+        {"command": "step 4 508 396 0"},
+        {"command": "step 4 508 396 1"},
+        {"command": "step 180 508 396 0"},
+        {"command": "step 4 128 279 0"},
+        {"command": "step 4 128 279 1"},
+        {"command": "step 180 128 279 0"},
+        {"command": "step 4 512 231 0"},
+        {"command": "step 4 512 231 1"},
+        {"command": "step 180 512 231 0"},
+        {"label": "balloon-window-open", "expect": {"movie": "BALL16.DXR", "window": "BALLW16.DXR", "window_visible": true, "script_errors": 0}}
+      ]
+    }
+  ]
+}
