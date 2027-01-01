@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -21,6 +22,19 @@ extern bool probe_set_clock(void);
 static void fail(const char *reason) {
     fprintf(stderr, "handler-probe: %s\n", reason);
     exit(2);
+}
+
+// Match the player registry lookup without mounting host files or media.
+static const dg_movie_t *registered(void *ctx, const char *stem, unsigned file) {
+    (void)ctx;
+    for (unsigned i = 0; i < pkg.movie_count; ++i) {
+        const dg_movie_t *m = pkg.registry[i];
+        const char *name = m->code->name;
+        if (stem ? strlen(stem) == strcspn(name, ".") &&
+                   !strncasecmp(name, stem, strlen(stem)) : file == m->id)
+            return m;
+    }
+    return NULL;
 }
 
 static void load(const char *path, const char *digest) {
@@ -109,7 +123,8 @@ static bool enter(const dg_movie_t *owner, const lv_handler_t *h,
             }
         }
     }
-    unsigned frame = !strcmp(mode, "placement") ? placement(m, owner, h, sprite) : 1;
+    unsigned frame = (!strcmp(mode, "placement") || !strncmp(mode, "entry:", 6))
+        ? placement(m, owner, h, sprite) : 1;
     if (*sprite >= DG_SPRITES || !dg_enter(&director, m, frame, shared, count)) return false;
     if (!strcmp(mode, "startup")) {
         dg_tick(&director, 0, 0, false, 50000);
@@ -175,6 +190,12 @@ static void invoke(const dg_movie_t *owner, const lv_handler_t *h, bool receiver
     if (setrlimit(RLIMIT_CPU, &cpu)) fail("cannot bound CPU time");
     alarm(15);
     unsigned sprite = 1;
+    if (!strncmp(mode, "entry:", 6)) {
+        const dg_movie_t *entry = registered(NULL, mode + 6, 0);
+        director.platform.find_movie = registered;
+        if (!entry || !enter(entry, h, "startup", &sprite) || director.quit)
+            report("setup", 0);
+    }
     if (!enter(owner, h, mode, &sprite)) report("setup", 0);
     lv_t values[LV_LOCALS];
     for (unsigned i = 0; i < argc; ++i) values[i] = argument(args[i], owner);
@@ -252,7 +273,8 @@ int main(int argc, char **argv) {
             fields[n++] = s;
         }
         if (n < 7 || (strcmp(fields[6], "first") && strcmp(fields[6], "placement") &&
-                      strcmp(fields[6], "startup"))) fail("invalid row");
+                      strcmp(fields[6], "startup") && strncmp(fields[6], "entry:", 6)))
+            fail("invalid row");
         const dg_movie_t *owner = NULL;
         for (unsigned i = 0; i < pkg.movie_count; ++i)
             if (!strcmp(fields[0], pkg.registry[i]->code->name)) owner = pkg.registry[i];

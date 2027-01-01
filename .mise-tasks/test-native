@@ -264,6 +264,10 @@ printf '%s\tInternal\t7\tMovieScript\texitframe\t0\tplacement\n' MOVIE.DXR MISS.
     build/tests/handler-probe build/tests/handler.d64p 0102030405060708090a0b0c0d0e0f10 >build/tests/handler.tsv
 printf 'returned\t1\t2\t68656c6c6f\t\nmissing\t0\t0\t\t\nreturned\t1\t2\t68656c6c6f\t\n' |
     cmp - build/tests/handler.tsv
+printf 'MOVIE.DXR\tInternal\t7\tMovieScript\texitframe\t0\tentry:%s\n' MOVIE missing |
+    build/tests/handler-probe build/tests/handler.d64p 0102030405060708090a0b0c0d0e0f10 >build/tests/entry.tsv
+printf 'returned\t1\t2\t68656c6c6f\t\nsetup\t0\t0\t\t\n' |
+    cmp - build/tests/entry.tsv
 compile cast_images -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_D85=1 \
     -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_SAVE_SLOT_BYTES=16777216 \
     tests/native/test_cast_images.c

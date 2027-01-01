@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import subprocess
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -168,6 +169,17 @@ def matches(row, wanted):
     return row["type"] == kind and actual == value
 
 
+def failure_group(row):
+    """Keep the original diagnostic in the case. Group only the summary."""
+    message = row.get("diagnostic", "")
+    message = re.sub(r"^.*?:\d+:[^:]+:\d+: ", "", message)
+    if message.startswith("unimplemented method:") and message.endswith("(receiver 0)"):
+        return "method on VOID"
+    if message.startswith("unimplemented call:"):
+        return message
+    return message.partition(":")[0] or row["status"]
+
+
 def exercise(binary, package, abi, handlers, vectors, results, jobs):
     if not jobs:
         return
@@ -215,12 +227,23 @@ def summarize(results, player, required_checks=()):
                 if not row["matched"]:
                     wrong.add(key)
     wrong.update(set(required_checks) - checked)
+    # Use the first actual execution for each unresolved target. A later
+    # failed startup must not replace the error encountered in the handler.
+    unresolved = hits - returned - yielded
+    groups = {}
+    for key in sorted(unresolved):
+        primary = next(row for row in results[key] if row["steps"])
+        group = groups.setdefault(failure_group(primary), dict(count=0, player=0, example=key))
+        group["count"] += 1
+        group["player"] += int(key in player)
     return dict(
         inventory=len(inventory),
         executed=len(hits),
         returned=len(returned),
         yielded_only=len(yielded - returned),
-        other_executed=len(hits - returned - yielded),
+        other_executed=len(unresolved),
+        other_in_player=len(unresolved & player),
+        failure_groups=groups,
         player=len(player & inventory),
         combined=len((player & inventory) | hits),
         player_or_returned=len((player & inventory) | returned),
@@ -306,6 +329,16 @@ def measure(game, binary, output, directories):
         ]
     )
 
+    # Probe outstanding errors with globals set by the real entry movie.
+    # This still uses a synthetic jump to the target, so remains unit-only.
+    entry = game.data["port"]["entry_movie"]
+    batch(
+        [
+            (key, f"entry:{entry}", 0)
+            for key, rows in results.items()
+            if all(r["status"] not in {"returned", "yielded"} for r in rows)
+        ]
+    )
     player = player_hits(game, directories)
     # Scalar constants and empty handlers must complete. For list expressions
     # dynamic items may need live game state. Check their shape when they return.
@@ -348,6 +381,7 @@ def score(reports, minimum, metric="executed"):
         "returned",
         "yielded_only",
         "other_executed",
+        "other_in_player",
         "player",
         "combined",
         "player_or_returned",
@@ -356,9 +390,18 @@ def score(reports, minimum, metric="executed"):
         "signals",
     )
     total = {field: sum(row[field] for row in reports.values()) for field in fields}
+    groups = {}
+    for slug, report in reports.items():
+        for reason, row in report["failure_groups"].items():
+            group = groups.setdefault(
+                reason, dict(count=0, player=0, example=f"{slug}/{row['example']}")
+            )
+            group["count"] += row["count"]
+            group["player"] += row["player"]
     required = math.ceil(total["inventory"] * minimum / 100)
     reached = total["inventory"] > 0 and total[metric] >= required
     return total | dict(
+        failure_groups=dict(sorted(groups.items(), key=lambda item: -item[1]["count"])),
         metric=metric,
         required=required,
         coverage_met=reached,
@@ -402,5 +445,5 @@ def main(slug, argv):
     (output / "summary.json").write_text(
         json.dumps(dict(total=total, games=reports, probe=web.sha256(binary)), indent=2) + "\n"
     )
-    print(json.dumps(total))
+    print(json.dumps({key: value for key, value in total.items() if key != "failure_groups"}))
     return int(not total["passing"])

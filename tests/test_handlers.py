@@ -75,6 +75,31 @@ def test_gate_rejects_signals_unchecked_required_returns_and_mismatches():
         assert total["coverage_met"] and not total["passing"]
 
 
+def test_failure_groups_keep_first_execution_and_distinct_player_overlap():
+    setup = dict(status="setup", steps=0, diagnostic="startup failed")
+    void = dict(
+        status="script_error",
+        steps=5,
+        diagnostic="ACT.DXR:1:init:42: unimplemented method: show (receiver 0)",
+    )
+    budget = dict(status="budget", steps=50000)
+    calls = {
+        "A": [setup, void, budget, setup],
+        "B": [void, dict(status="returned", steps=2)],
+        "C": [budget, budget],
+        "D": [setup],
+    }
+    game = h.summarize(calls, {"A", "B"})
+    assert game["other_in_player"] == 1
+    assert game["failure_groups"] == {
+        "method on VOID": dict(count=1, player=1, example="A"),
+        "budget": dict(count=1, player=0, example="C"),
+    }
+    total = h.score({"one": game, "two": game}, 95)
+    assert sum(g["count"] for g in total["failure_groups"].values()) == total["other_executed"]
+    assert total["failure_groups"]["method on VOID"] == dict(count=2, player=2, example="one/A")
+
+
 def test_independent_scalar_and_collection_shape_checks():
     def expected(expr, **overrides):
         return h.expected(handler(body=[{"op": "return", "value": expr}], **overrides))
