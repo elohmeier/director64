@@ -118,5 +118,5 @@ def test_assessment_cannot_pass_partial_visits_small_controls_or_audio_only_fail
     report = _sample_report()
     report["movies"][0]["largest_non_text_region"] = 256
     assert classify_comparison(report)["bucket"] == "unconfirmed-wine-divergence"
-    for status in ("activity-diverged", "extra-port-audio"):
+    for status in ("activity-diverged", "extra-port-audio", "original-silent"):
         assert evaluate_report_issues(_sample_report(audio_status=status))["issues"]

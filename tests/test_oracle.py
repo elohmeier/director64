@@ -139,3 +139,19 @@ def test_ink_recomputes_cached_verdict_using_raw_observations(monkeypatch):
 
     monkeypatch.setattr(reference, "compare_precision", fresh)
     assert oracle.evaluate_oracle(spec)["status"] == "diverged"
+
+
+def test_port_only_cannot_pass_on_skipped_ink_alone(tmp_path, monkeypatch):
+    import json
+
+    from director64.validate import oracle
+
+    output = tmp_path / "build" / "evidence"
+    monkeypatch.setattr(oracle, "repository", lambda: tmp_path)
+    monkeypatch.setattr(oracle, "evaluate_oracle", lambda spec, **kw: {
+        "status": "skipped" if spec.kind == "ink-precision" else "port-ok"})
+    args = ["--output", str(output), "--port-only", "--probe", "ink-precision"]
+    assert oracle.main(None, args) == 1
+    assert oracle.main(None, [*args, "--probe", "geometry-readback"]) == 0
+    report = json.loads((output / "matrix.json").read_text())
+    assert (report["passed"], report["skipped"], report["failed"]) == (1, 1, 0)

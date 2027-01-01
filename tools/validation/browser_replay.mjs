@@ -127,18 +127,19 @@ export async function replayInBrowser(site, job) {
     const pending = [...commands];
     let tick = 0;
     let prevSounds = 0;
-    const count = Math.max(1, Math.floor((durationMs / 1000) * fps) + 1);
+    const count = job.targets?.length ?? Math.floor((durationMs / 1000) * fps);
     const samples = [];
 
-    for (let index = 0; index < count; index++) {
-      const target = Math.round((index * 60) / fps);
+    for (let index = 0; index <= count; index++) {
+      const target = index === count ? (job.end_tick ?? Math.round(durationMs * 60 / 1000))
+        : (job.targets?.[index] ?? Math.round(index * 60 / fps));
       while (pending.length) {
         const step = pending[0].match(STEP_CMD);
         if (!step) {
           const cmd = pending.shift();
           const keyM = cmd.match(KEY_CMD);
           state = await sendCmd(cmd);
-          if (keyM) {
+          if (keyM && job.translate_keys !== false) {
             const ch = Number(keyM[2]);
             const pressed = Number(keyM[3]);
             if (pressed) {
@@ -176,7 +177,11 @@ export async function replayInBrowser(site, job) {
           await flushAudio(true);
         }
       }
-      if (tick < target) break;
+      if (tick < target || (index === count && pending.length))
+        throw new Error("command stream and capture duration disagree");
+      if (state.error || state.quit || state.script_errors)
+        throw new Error(state.error || state.last_script_error || "unexpected port exit");
+      if (index === count) break;
 
       const snap = await page.evaluate(() => {
         const mod = window.director64.module;

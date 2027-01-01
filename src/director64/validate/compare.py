@@ -9,10 +9,10 @@ comparison:
 
 1. samples both at FPS and finds the best global and per-movie alignment
    (either per-movie linear offset or banded Dynamic Time Warping),
-2. compares each port frame against original frames within +/- WINDOW seconds,
+2. compares each port frame against one intact frame from its anchored time window,
    separating text-sprite regions from non-text compositing regressions,
 3. measures temporal motion-energy correlation (catching frozen animations and
-   missing video overlays that closest-pixel windows can mask),
+   missing video overlays),
 4. measures DTW pacing slope/drift (catching speed/timer divergences),
 5. compares lossless `original.wav` against port PCM audio when available
    (activity IoU, RMS ratio, envelope correlation, 8-band spectral similarity),
@@ -41,7 +41,7 @@ from pathlib import Path
 import numpy as np
 
 from ..web import probe_path
-from .fuzz import Probe
+from .fuzz import Probe, ProbeFailure
 from .visual import read_png, write_png
 
 BLOCK = 4  # Persistence is judged per 4x4 block, ignoring isolated pixels.
@@ -193,16 +193,14 @@ def journey_replay(name: str, record: dict) -> tuple[dict, list[str]]:
     original-projector replay. Text entry, which the TV's dialog delivers to
     the field at once, becomes letters typed just before that moment.
 
-    Multi-launch journeys containing `reboot` are truncated to the first
-    launch prefix because a single original-projector capture cannot restart
-    the process mid-recording.
+    One projector replay covers a single launch and absolute pointer input.
     """
+    if "reboot" in record["commands"]:
+        raise ValueError("a reboot requires separate projector launches with preserved saves")
+    if any(c.startswith("pad ") for c in record["commands"]):
+        raise ValueError("a pad sample cannot be replayed as an absolute projector click")
     actions, x, y, down, tick = [], None, None, 0, 0
-    kept_commands: list[str] = []
     for command in record["commands"]:
-        if command.split(" ", 1)[0] == "reboot":
-            break
-        kept_commands.append(command)
         step = STEP.match(command)
         if step:
             ticks, nx, ny, ndown = (int(v) for v in step.groups())
@@ -259,7 +257,7 @@ def journey_replay(name: str, record: dict) -> tuple[dict, list[str]]:
         "duration_ms": duration,
         "actions": actions,
     }
-    return replay, [*kept_commands, f"step 60 {x or 0} {y or 0} 0"]
+    return replay, [*record["commands"], f"step 60 {x or 0} {y or 0} 0"]
 
 
 _JSON_HIGH_TO_BYTE: dict[int, int] = {
@@ -372,8 +370,10 @@ def port_frames(
     prev_sounds = int(state.get("sounds", 0))
     count = int(duration_ms * fps / 1000)
     try:
-        for index in range(count):
-            target = ticks_at(index * 1000 / fps)
+        # Consume the final fraction of a sample interval for save and exit
+        # checks without scoring an image beyond the recording.
+        for index in range(count + 1):
+            target = ticks_at(duration_ms if index == count else index * 1000 / fps)
             while pending:
                 step = STEP.match(pending[0])
                 if not step:
@@ -411,8 +411,12 @@ def port_frames(
                     break
                 state = probe.send(f"{verb} {ticks} {x} {y} {down}", ticks)
                 tick += ticks
-            if tick < target:
-                break  # the commands end before the recording does
+            if tick < target or (index == count and pending):
+                raise ValueError("command stream and capture duration disagree")
+            if index == count:
+                if state.get("quit") or state.get("script_errors"):
+                    raise ValueError(state.get("last_script_error") or "unexpected port exit")
+                break
             state = probe.send(f"capture {index:05}.rgba")
             if state.get("quit") or state.get("script_errors"):
                 raise ValueError(state.get("last_script_error") or "unexpected port exit")
@@ -473,6 +477,7 @@ def browser_port_frames(
     timeout: float,
     *,
     record_audio: bool = False,
+    translate_keys: bool = True,
 ) -> tuple[np.ndarray, list[dict], Path | None, dict]:
     """Sample real-browser Chromium frames (actual browser fonts + optional WebAudio PCM)."""
     site = game.dist / "web"
@@ -493,6 +498,9 @@ def browser_port_frames(
                 "frames_dir": str(frames_dir),
                 "output_json": str(out_json),
                 "record_audio": record_audio,
+                "translate_keys": translate_keys,
+                "end_tick": ticks_at(duration_ms),
+                "targets": [ticks_at(i * 1000 / fps) for i in range(int(duration_ms * fps / 1000))],
                 "audio_out": str(audio_out) if audio_out else None,
                 "seed": 42,
             }
@@ -1372,6 +1380,7 @@ def compare(
             scratch,
             timeout,
             record_audio=browser_audio,
+            translate_keys=commands is None,
         )
         if port_audio is None and browser_audio_path is not None:
             port_audio = browser_audio_path
@@ -1790,7 +1799,8 @@ def main(game, argv: list[str]) -> int:
                     backend=args.backend,
                     windows_version=args.windows_version,
                 )
-            except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError,
+                    ProbeFailure) as error:
                 failed += 1
                 print(f"  failed: {error}")
         return int(failed > 0)
@@ -1860,10 +1870,6 @@ def run_one(
         else:
             run_script(game, plan, output / "journey")
             record = json.loads((output / "journey/replay.json").read_text())
-        if "reboot" in record["commands"]:
-            raise ValueError("a reboot requires separate projector launches with preserved saves")
-        if any(c.startswith("pad ") for c in record["commands"]):
-            raise ValueError("a pad sample cannot be replayed as an absolute projector click")
         replay, commands = journey_replay(f"{game.slug}-{plan_name}", record)
         replay_path = output / "original-replay.json"
         replay_path.write_text(json.dumps(replay, indent=2) + "\n")

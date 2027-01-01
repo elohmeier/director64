@@ -1,6 +1,7 @@
 """Source-free checks of the original/port image comparison (director64 compare)."""
 
 import numpy as np
+import pytest
 
 from director64.validate.compare import BLOCK, best_offset, closest, overlaps, panel, regions
 
@@ -200,7 +201,7 @@ def test_compare_saves_and_text_region_classification():
     assert not is_text_region([{"member_type": 1, "visible": True}])
 
 
-def test_journey_replay_supports_pad_and_special_keys():
+def test_journey_replay_rejects_relative_pad_and_supports_special_keys():
     from director64.validate.compare import journey_replay, replay_commands
 
     record = {
@@ -225,14 +226,17 @@ def test_journey_replay_supports_pad_and_special_keys():
         ],
         "checkpoints": [{"label": "done", "state": 7}],
     }
-    replay, _ = journey_replay("pad-keys", record)
+    with pytest.raises(ValueError, match="pad sample"):
+        journey_replay("pad-keys", record)
+    record["commands"] = [c.replace("pad ", "step ") for c in record["commands"]]
+    replay, _ = journey_replay("pointer-keys", record)
     keys = [a["key"] for a in replay["actions"] if a["type"] == "key"]
     assert keys == ["Return", "1"]
     cmds = replay_commands(replay)
     assert "key 36 13 1" in cmds and "key 18 49 1" in cmds
 
 
-def test_journey_replay_truncates_multi_launch_reboot_cleanly():
+def test_journey_replay_rejects_partial_multi_launch_capture():
     from director64.validate.compare import journey_replay
 
     record = {
@@ -240,9 +244,8 @@ def test_journey_replay_truncates_multi_launch_reboot_cleanly():
         "states": [{"tick": 0}, {"tick": 60}, {"tick": 60}, {"tick": 120}],
         "checkpoints": [{"label": "first", "state": 1}, {"label": "after-reboot", "state": 3}],
     }
-    replay, cmds = journey_replay("multi-launch", record)
-    assert [c for c in cmds if c.startswith("reboot")] == []
-    assert [a["id"] for a in replay["actions"] if a["type"] == "checkpoint"] == ["first"]
+    with pytest.raises(ValueError, match="separate projector launches"):
+        journey_replay("multi-launch", record)
 
 
 def test_compare_audio_probe_activity_modes(tmp_path):

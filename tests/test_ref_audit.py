@@ -262,8 +262,14 @@ def test_port_frames_forwards_printable_keys_to_editable_sprite(monkeypatch, tmp
     assert sent[sent.index("key 0 65 1") + 1] == "text 7 A"
     assert sent[sent.index("key 45 78 1") + 1] == "text 7 AN"
     assert sent[sent.index("key 51 8 1") + 1] == "text 7 A"
+    assert sent[-1] == "step 30 0 0 0"  # Final saves include the unsampled tail.
     # Key-up events must not emit redundant text commands.
     assert not sent[sent.index("key 0 65 0") + 1].startswith("text ")
+    sent.clear()
+    (tmp_path / "authored").mkdir()
+    compare.port_frames(game, commands, duration_ms=500, fps=2.0, scratch=tmp_path / "authored",
+                        timeout=30.0, translate_keys=False)
+    assert not any(command.startswith("text ") for command in sent)
 
 
 def test_cli_ref_audit_help():

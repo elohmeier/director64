@@ -657,8 +657,9 @@ def main(game: GameSpec | None, argv: list[str]) -> int:
     root = repository()
     if game is not None:
         if args.probe:
+            registered = {s.name: s for s in DEFAULT_ORACLES if s.game == game.slug}
             specs = [
-                OracleSpec(
+                registered.get(name) or OracleSpec(
                     name=name,
                     game=game.slug,
                     director_version=game.data["port"]["director_version"],
@@ -679,8 +680,9 @@ def main(game: GameSpec | None, argv: list[str]) -> int:
         if args.probe:
             wanted = set(args.probe)
             specs = [s for s in specs if s.name in wanted]
-            if not specs:
-                raise ValueError(f"no default oracles match --probe {sorted(wanted)}")
+            unknown = wanted - {s.name for s in specs}
+            if unknown:
+                raise ValueError(f"no default oracles match --probe {sorted(unknown)}")
 
     results = []
     for spec in specs:
@@ -721,16 +723,17 @@ def main(game: GameSpec | None, argv: list[str]) -> int:
             )
 
     passing_statuses = {"exact-match", "format-only-diff", "port-ok"}
-    if args.port_only:
-        passing_statuses.add("skipped")
-    failed = [r for r in results if r["status"] not in passing_statuses]
+    passed = sum(r["status"] in passing_statuses for r in results)
+    skipped = sum(r["status"] == "skipped" for r in results)
+    failed = len(results) - passed - skipped
     report = {
         "schema_version": 1,
         "created_utc": datetime.now(UTC).isoformat(),
         "backend": "port-only" if args.port_only else args.backend,
         "total": len(results),
-        "passed": len(results) - len(failed),
-        "failed": len(failed),
+        "passed": passed,
+        "skipped": skipped,
+        "failed": failed,
         "results": results,
     }
     output_dir = (
@@ -742,4 +745,4 @@ def main(game: GameSpec | None, argv: list[str]) -> int:
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / "matrix.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"oracle matrix: {output_dir / 'matrix.json'}")
-    return 1 if failed else 0
+    return int(bool(failed or not passed or (skipped and not args.port_only)))

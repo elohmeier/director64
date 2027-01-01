@@ -85,7 +85,7 @@ def evaluate_report_issues(
 
     audio = report.get("audio", {})
     if audio.get("status") in {
-        "silent-mismatch", "diverged", "activity-diverged", "extra-port-audio"
+        "silent-mismatch", "diverged", "activity-diverged", "extra-port-audio", "original-silent"
     }:
         issues.append(f"audio: {audio['status']}")
 
@@ -350,7 +350,8 @@ def main(game: GameSpec | None, argv: list[str]) -> int:
                         "report": str(run_dir / "report.json"),
                         "triage": triage,
                     })
-                except (OSError, ValueError, subprocess.CalledProcessError, ProbeFailure) as error:
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError,
+                        ProbeFailure) as error:
                     journey_results.append({
                         "game": g.slug,
                         "journey": plan["name"],
