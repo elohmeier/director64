@@ -120,13 +120,15 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     help_text = {
-        "playtest": "RECORDING [--symptom JSON] [--minimize] [--output DIR]",
+        "playtest": "RECORDING [--symptom JSON] [--minimize] [--regression REPORT] "
+        "[--no-track] [--output DIR]",
         "fuzz": "Options: --duration SECONDS --episodes N --actions N --jobs N --seed N "
         "--movie NAME --replay CASE --no-minimize --output DIR --probe EXECUTABLE "
-        "--prelude FILE",
+        "--prelude FILE --journeys --playtest FILE",
         "parity": "Options: --against PROBE --probe PROBE --episodes N --actions N --seed N "
         "--movie NAME --output DIR (side A defaults to the web build kept at parity/site-a)",
-        "journey": "Arguments: [NAME] --list --output DIR --baseline DIR --repeat N "
+        "journey": "Arguments: [NAME] --list --verify-replay --output DIR --baseline DIR "
+        "--repeat N "
         "--timeout SECONDS --max-slowdown RATIO --max-memory-growth RATIO; "
         "--game all runs all ports",
         "reference": "Adapter options: --backend wine|windows --vm NAME --snapshot NAME "
@@ -142,14 +144,16 @@ def main(argv=None):
         "android-validate": "Replay journeys through an isolated Android validation APK",
         "compare": "Options: --journey NAME|all | --replay FILE | --original CAPTURE, "
         "--backend wine|windows --align offset|dtw --port-audio FILE --browser-capture DIR "
-        "--start SECONDS --fps N --window SECONDS --tolerance N --persist FRACTION --output DIR",
+        "--start SECONDS --fps N --dense --window SECONDS --tolerance N --persist FRACTION "
+        "--output DIR",
         "scan": "Options: --window-ticks N --no-explore --max-rooms N --strict --output DIR "
         "(automated glitch, flicker, transition-flash, script-error, and leak scan)",
         "gpu-parity": "Options: --tol N --sample-frames N --sample-stride N --no-explore "
         "--max-rooms N --strict --output DIR (headless Mesa GLES3 vs CPU compositor parity)",
         "ref-audit": "Options: --fps N --window SECONDS --tolerance N --persist FRACTION "
         "--align offset|dtw --jobs N --only ID --capture-journeys --backend wine|windows "
-        "--strict --output DIR (multi-capture original-projector visual audit + HTML gallery)",
+        "--strict --dense --require-audio --require-saves --output DIR "
+        "(multi-capture original-projector visual audit + HTML gallery)",
         "convert": "Options: --force --output DIR (default build/<slug>/<source>/converted)",
         "web": "Options: --reconvert --serve --port N (default 18064) --no-build (docs/web.md)",
     }

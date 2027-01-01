@@ -190,11 +190,22 @@ def replay(game, env, folder, commands, *, timeout=600, copies=3, recent=None):
                 probe.kill()
 
 
+def track(ledger, digest, reproduced, caught):
+    """Keep historical evidence when a fixed build no longer exhibits the bug."""
+    ledger.mkdir(parents=True, exist_ok=True)
+    path = ledger / f"{digest}.json"
+    previous = json.loads(path.read_text()) if path.exists() else {}
+    row = {"reproduced": reproduced or previous.get("reproduced", False),
+           "caught": caught or previous.get("caught", False)}
+    path.write_text(json.dumps(row) + "\n")
+
+
 def main(game, argv):
     parser = argparse.ArgumentParser(prog="director64 playtest")
     parser.add_argument("recording", type=Path)
     parser.add_argument("--symptom", type=json.loads, help="observed incorrect final state as JSON")
     parser.add_argument("--minimize", action="store_true")
+    parser.add_argument("--no-track", action="store_true", help="exclude this run from bug rates")
     parser.add_argument("--regression", type=Path, help="journey result that caught this symptom")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
@@ -302,8 +313,8 @@ def main(game, argv):
     }
     (folder / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
     ledger = base / "reports"
-    ledger.mkdir(parents=True, exist_ok=True)
-    (ledger / f"{digest}.json").write_text(json.dumps({"reproduced": reproduced, "caught": caught}))
+    if not args.no_track:
+        track(ledger, digest, reproduced, caught)
     records = [json.loads(p.read_text()) for p in ledger.glob("*.json")]
     print(
         json.dumps(
@@ -311,7 +322,8 @@ def main(game, argv):
             | {
                 "total_reports": len(records),
                 "rates": {
-                    k: sum(r[k] for r in records) / len(records) for k in ("reproduced", "caught")
+                    k: sum(r[k] for r in records) / len(records) if records else None
+                    for k in ("reproduced", "caught")
                 },
             }
         )

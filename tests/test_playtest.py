@@ -45,3 +45,11 @@ def test_recorded_simulation_tail_and_exact_input_boundaries():
     assert playtest.recorded_difference(data | {"dropped": 0}, observed)["replayed"] == "0 boot"
     assert playtest.recorded_difference(data, observed[:-1] + ["2 seek 2 4"])["recorded"] == (
         "2 seek 2 3")
+
+
+def test_fixed_build_preserves_prior_reproduction_and_regression_evidence(tmp_path):
+    import json
+
+    for reproduced, caught in ((True, False), (True, True), (False, False)):
+        playtest.track(tmp_path, "same", reproduced, caught)
+    assert json.loads((tmp_path / "same.json").read_text()) == {"reproduced": True, "caught": True}
