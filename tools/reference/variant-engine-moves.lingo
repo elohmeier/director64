@@ -1,0 +1,22 @@
+out = new(xtra("FileIO"))
+out.createFile("C:\variant-engine-moves.txt")
+out.openFile("C:\variant-engine-moves.txt", 2)
+a = new(xtra("Acker"))
+a.init()
+out.writeString("acker=" & string(a.newGame()) & RETURN)
+repeat with mv in ["a2a4", "b7b5", "a4b5", "d7d6", "b5b6", "d6d5", "b6b7", "d5d4", "b7b8", "a7a5", "b8b7", "a1a1"]
+  out.writeString(mv & "=" & string(a.move(mv)) & RETURN)
+  out.writeString(string(a.getMoveList("")) & RETURN)
+end repeat
+out.writeString("invalidposition=" & string(a.newPosition("Z")) & RETURN)
+out.writeString("position=" & string(a.newPosition("ZZZZZZZZNZZZZZZZZZZZZZZTZZZZZZZZ1")) & RETURN)
+out.writeString("moves=" & string(a.getMoveList("a3")) & RETURN)
+s = new(xtra("Sumo"))
+s.init()
+out.writeString("sumo=" & string(s.newGame()) & RETURN)
+repeat with mv in ["e4e6", "e4a5", "e4d4", "e6d6", "d4c5", "d6c6", "c5c6", "c5b5", "d6d7", "c6c7", "e9e9"]
+  out.writeString(mv & "=" & string(s.move(mv)) & RETURN)
+  out.writeString(string(s.getMoveList("")) & RETURN)
+end repeat
+out.writeString("invalidposition=" & string(s.newPosition("Z")) & RETURN)
+out.closeFile()

@@ -1692,6 +1692,10 @@ pub unsafe extern "C" fn dg_set_value(
                 return;
             }
             if ln == LN_LOC {
+                // Director 8.5 keeps the existing location for a VOID value.
+                if d85 && lv_type(value) == LV_VOID {
+                    return;
+                }
                 if lv_type(value) == LV_NUMBER {
                     let v = lv_integer(r, value);
                     dg_set_position(d, s, v, v);
@@ -2931,6 +2935,14 @@ static SEND_SPRITE_MOVIE: SyncMovie = SyncMovie(lv_movie_t {
     bucket_count: 0,
 });
 
+// Keep class identity separate from the position bytes in each Xtra slot.
+const ENGINE_XTRA: i32 = 13;
+const ENGINE_INSTANCE_START: i32 = 14;
+const SUMO_XTRA: i32 = 18;
+const ACKER_XTRA: i32 = 19;
+const THRON_XTRA: i32 = 20;
+const ENGINE_CLASS_BYTE: usize = 126;
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn dg_call_value(
     r: *mut lv_runtime_t,
@@ -2955,18 +2967,23 @@ pub unsafe extern "C" fn dg_call_value(
         };
         if d85 && argc > 0 && lv_type(args[0]) == LV_XTRA {
             let xid = lv_id(args[0]);
-            if xid == 13 && ln == LN_NEW && argc == 1 {
-                for i in 0..4 {
-                    if !lv_has_reference(r, LV_XTRA, 14 + i) {
-                        (*d).engine[i as usize].fill(0);
-                        *out = lv_make(LV_XTRA, 14 + i);
+            if matches!(xid, ENGINE_XTRA | SUMO_XTRA | ACKER_XTRA | THRON_XTRA)
+                && ln == LN_NEW
+                && argc == 1
+            {
+                for i in 0..(*d).engine.len() {
+                    let instance = ENGINE_INSTANCE_START + i as i32;
+                    if !lv_has_reference(r, LV_XTRA, instance) {
+                        (*d).engine[i].fill(0);
+                        (*d).engine[i][ENGINE_CLASS_BYTE] = xid as u8;
+                        *out = lv_make(LV_XTRA, instance);
                         return true;
                     }
                 }
                 dg_error(d, c"Engine instance capacity".as_ptr(), c"exceeded".as_ptr());
                 return true;
             }
-            if (14..18).contains(&xid) && argc <= 2 {
+            if (ENGINE_INSTANCE_START..SUMO_XTRA).contains(&xid) && argc <= 2 {
                 let number;
                 let arg = if argc == 2 && lv_type(args[1]) == LV_NUMBER {
                     number = lv_integer(r, args[1]).to_string();
@@ -2974,11 +2991,17 @@ pub unsafe extern "C" fn dg_call_value(
                 } else {
                     args.get(1).map(|&a| cstr_bytes(lv_cstr(r, a)))
                 };
-                let result = super::engine::call(
-                    &mut (*d).engine[(xid - 14) as usize],
-                    cstr_bytes(name),
-                    arg,
-                );
+                let state = &mut (*d).engine[(xid - ENGINE_INSTANCE_START) as usize];
+                let class = state[ENGINE_CLASS_BYTE];
+                let selector = cstr_bytes(name);
+                let result = match i32::from(class) {
+                    SUMO_XTRA => super::variant_engine::sumo(state, selector, arg),
+                    ACKER_XTRA => super::variant_engine::acker(state, selector, arg),
+                    THRON_XTRA => super::variant_engine::thron(state, selector, arg),
+                    ENGINE_XTRA => super::engine::call(state, selector, arg),
+                    _ => None,
+                };
+                state[ENGINE_CLASS_BYTE] = class;
                 if let Some(text) = result {
                     let mut buf = [0; 512];
                     write_c_buf(&mut buf, text.as_bytes());
@@ -3496,14 +3519,20 @@ pub unsafe extern "C" fn dg_call_value(
                 } else {
                     lv_cstr(r, args[0])
                 };
-                let mut id: i32 = if lv_type(args[0]) == LV_NUMBER {
+                let id: i32 = if lv_type(args[0]) == LV_NUMBER {
                     dg_native_xtra_index(&(*d).profile, lv_integer(r, args[0]) as c_uint) as i32
                 } else if cstr_eq_ci(xtra, b"fileio") {
                     1
                 } else if cstr_eq_ci(xtra, b"glu32") {
                     2
                 } else if d85 && cstr_eq_ci(xtra, b"engine") {
-                    13
+                    ENGINE_XTRA
+                } else if d85 && cstr_eq_ci(xtra, b"sumo") {
+                    SUMO_XTRA
+                } else if d85 && cstr_eq_ci(xtra, b"acker") {
+                    ACKER_XTRA
+                } else if d85 && cstr_eq_ci(xtra, b"thron") {
+                    THRON_XTRA
                 } else if d85 && cstr_eq_ci(xtra, b"xmlparser") {
                     3
                 } else if d85 && cstr_eq_ci(xtra, b"vlist") {
@@ -3525,9 +3554,6 @@ pub unsafe extern "C" fn dg_call_value(
                 } else {
                     0
                 };
-                if id < 1 || id > if d85 { 13 } else if d10 { 12 } else { 2 } {
-                    id = 0;
-                }
                 if id == 0 {
                     if d10 {
                         if let Some(trace) = (*d).platform.trace {

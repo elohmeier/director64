@@ -1,0 +1,35 @@
+-- director64: full-script
+on startup
+  global probeWindow, wrote, out
+  wrote = FALSE
+  out = new(xtra("FileIO"))
+  out.createFile("C:\sprite-location-void.txt")
+  reader = new(xtra("FileIO"))
+  reader.openFile(the applicationPath & "LINGO.INI", 1)
+  code = reader.readFile()
+  reader.closeFile()
+  probeWindow = window("director64-sprite-location")
+  probeWindow.fileName = the applicationPath & "DEBUG\ALLGEMEI\LOGFILE.DXR"
+  probeWindow.open()
+  tell probeWindow
+    h = new(#script, castLib 1)
+    h.scriptType = #movie
+    h.scriptText = code
+  end tell
+end
+
+on prepareFrame
+  global out, wrote
+  if (the movieName <> "LOGFILE.DXR") or wrote then exit
+  wrote = TRUE
+  out.openFile("C:\sprite-location-void.txt", 2)
+  puppetSprite(1, TRUE)
+  sprite(1).loc = point(14, 21)
+  out.writeString("before=" & string(sprite(1).loc) & RETURN)
+  out.closeFile ()
+  sprite(1).loc = VOID
+  out.openFile("C:\sprite-location-void.txt", 2)
+  out.setPosition(out.getLength())
+  out.writeString("after=" & string(sprite(1).loc) & RETURN)
+  out.closeFile()
+end

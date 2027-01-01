@@ -183,6 +183,10 @@ static void test_cast_only_mouse_routing(void) {
     dg_sprite_changed(&director, i);
   }
   dg_update_stage(&director);
+  // The D8.5 projector preserves the sprite location for a VOID assignment.
+  lv_set(&values, NULL, "loc", lv_make(LV_SPRITE, 1), (lv_t){0});
+  assert(director.sprites[1].value.x == 10 && director.sprites[1].value.y == 10);
+  assert(!values.failed);
   assert(dg_tick(&director, 15, 15, false, DG_SERVICE_BUDGET));
   assert(hover_enters == 1 && hover_leaves == 0 && lower_clicks == 0);
   assert(dg_tick(&director, 15, 15, true, DG_SERVICE_BUDGET));

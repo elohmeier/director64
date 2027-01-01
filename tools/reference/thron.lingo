@@ -1,0 +1,22 @@
+out = new(xtra("FileIO"))
+out.createFile("C:\thron.txt")
+out.openFile("C:\thron.txt", 2)
+engine = new(xtra("Thron"))
+out.writeString("init=" & string(engine.init()) & RETURN)
+repeat with mv in ["a2a1", "a1b1", "a2h7", "h4h3", "a2b3", "h4h3", "a2a3"]
+  out.writeString("pos=" & string(engine.newPosition("VZZZZZZZIZZZZZZZZZZZZZZUZZZZZZZOZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ1")) & RETURN)
+  out.writeString("legal=" & string(engine.getMoveList("a2")) & RETURN)
+  out.writeString(mv & "=" & string(engine.move(mv)) & RETURN)
+end repeat
+repeat with pos in ["Z","VZZZZZZZIZZZZZZZZZZZZZZUZZZZZZZOZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ", "ZZZZZZZZIZZZZZZZZZZZZZZZZZZZZZZOZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ1", "VZZZZZZZIZZZZZZZZZZZZZZUZZZZZZZIZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ1"]
+  out.writeString("error=" & string(engine.newPosition(pos)) & RETURN)
+end repeat
+repeat with setup in ["VZZZZZZZZZZZZZZZZZZIZZZZZZZUZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZOZZZZ1", "UZZZZZZVZZZZZZZZIZZZZZZZZZZZZZZZOZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ1", "UZZZZZZVZZZZZZZZIZZZZZZZZZZZZZZZZZZZZZZZOZZZZZZZZZZZZZZZZZZZZZZZ1", "UZZZZZZVZZZZZZZZIZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZOZZZZZZZ1"]
+  out.writeString("pos=" & string(engine.newPosition(setup)) & RETURN)
+  out.writeString("legal=" & string(engine.getMoveList("")) & RETURN)
+  out.writeString("walk=" & string(engine.move("a3a4")) & RETURN)
+  out.writeString("run=" & string(engine.run()) & RETURN)
+  out.writeString("run=" & string(engine.run()) & RETURN)
+  out.writeString("run=" & string(engine.run()) & RETURN)
+end repeat
+out.closeFile()

@@ -2,6 +2,22 @@
   "schema_version": 1,
   "journeys": [
     {
+      "name": "sumo-opening",
+      "description": "Visit the Sumo board after the chess demonstration. Play e4 to d3 and verify that the opponent replies from e6 to e5.",
+      "covers": ["sumo", "legal-move", "computer-reply"],
+      "steps": [
+        {"idle": 3600},
+        {"command": "text 21 ANNA"},
+        {"idle": 240},
+        {"sprite": 15, "settle": 11400},
+        {"click": [750, 300], "settle": 2400},
+        {"idle": 18000},
+        {"click": [765, 300], "settle": 4500},
+        {"click": [522, 157], "settle": 6500, "expect": {"movie": "B020S.DXR", "frame": 7, "sprites.45.id": 55, "sprites.45.loc": [302, 353], "sprites.46.id": 56, "sprites.46.loc": [309, 240]}, "label": "opening"},
+        {"click": [250, 408], "settle": 2000, "expect": {"movie": "B020S.DXR", "sprites.45.id": 55, "sprites.45.loc": [250, 407], "sprites.46.id": 56, "sprites.46.loc": [305, 297], "script_errors": 0}, "label": "opponent-replied"}
+      ]
+    },
+    {
       "name": "chess-demonstration-and-map",
       "description": "Register a player and watch the chess demonstration through checkmate. Use the crown to open the map and return to the statue.",
       "covers": ["registration", "story", "chess-playback", "sprite-timeouts", "map"],

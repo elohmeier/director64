@@ -1,0 +1,22 @@
+out = new(xtra("FileIO"))
+out.createFile("C:\variant-engine.txt")
+out.openFile("C:\variant-engine.txt", 2)
+forEachXtra = ["Sumo", "Acker", "Thron"]
+repeat with xtraName in forEachXtra
+  engine = new(xtra(xtraName))
+  out.writeString(xtraName & RETURN)
+  out.writeString("init=" & string(engine.init()) & RETURN)
+  out.writeString("newGame=" & string(engine.newGame()) & RETURN)
+  out.writeString("strength=" & string(engine.getPlayStrength()) & RETURN)
+  out.writeString("setStrength=" & string(engine.setPlayStrength(3)) & RETURN)
+  out.writeString("legal=" & string(engine.getMoveList("")) & RETURN)
+  out.writeString("one=" & string(engine.getMoveList("e1")) & RETURN)
+  out.writeString("invalid=" & string(engine.move("a1a1")) & RETURN)
+  out.writeString("run=" & string(engine.run()) & RETURN)
+  out.writeString("status=" & string(engine.status()) & RETURN)
+  out.writeString("run=" & string(engine.run()) & RETURN)
+  out.writeString("reset=" & string(engine.newGame()) & RETURN)
+  out.writeString("status=" & string(engine.status()) & RETURN)
+  out.writeString("exit=" & string(engine.exit()) & RETURN)
+end repeat
+out.closeFile()
