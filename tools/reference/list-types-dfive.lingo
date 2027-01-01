@@ -1,0 +1,17 @@
+-- director64: fileio-xobject
+-- D5 alias and mutation. The bundled 16-bit XObject cannot log for the Win32 projector.
+global out
+set items = [1,2]
+set aliasList = items
+add(items, 3)
+set firstResult = string([count(aliasList), getAt(aliasList, 3)])
+deleteAt(aliasList, 1)
+set secondResult = string([count(items), getAt(items, 1)])
+-- begin projector host
+alert "D5 alias" && firstResult && secondResult
+-- end projector host
+openXLib("FileIO")
+set out = FileIO(mNew, "write", "C:\list-types-dfive.txt")
+out(mWriteString, firstResult & RETURN)
+out(mWriteString, secondResult & RETURN)
+out(mDispose)

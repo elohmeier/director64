@@ -1,0 +1,59 @@
+-- director64: full-script
+-- Compare two complete cycles from the first observed prepareFrame.
+-- The projector can install the script in the middle of a preceding frame.
+on startup
+  global out, passNumber
+  out = new(xtra("fileio"))
+  out.createFile("C:\score-event-order.txt")
+  out.openFile("C:\score-event-order.txt", 2)
+  passNumber = 0
+-- begin projector host
+  global probeWindow
+  reader = new(xtra("fileio"))
+  reader.openFile(the applicationPath & "LINGO.INI", 1)
+  code = reader.readFile()
+  reader.closeFile()
+  probeWindow = window("director64-score-test")
+  probeWindow.fileName = the applicationPath & "DEBUG\ALLGEMEI\LOGFILE.DXR"
+  probeWindow.open()
+  tell probeWindow
+    h = new(#script, castLib 1)
+    h.scriptType = #movie
+    h.scriptText = code
+  end tell
+-- end projector host
+end
+
+on prepareFrame
+  global out, passNumber
+-- begin projector host
+  if (the movieName <> "LOGFILE.DXR") or (passNumber >= 2) then exit
+-- end projector host
+  passNumber = passNumber + 1
+  out.writeString(string(["prepare", passNumber]) & RETURN)
+  if passNumber = 2 then
+    updateStage()
+    out.writeString(string(["stage", passNumber]) & RETURN)
+  end if
+end
+
+on enterFrame
+  global out, passNumber
+-- begin projector host
+  if (the movieName <> "LOGFILE.DXR") or (passNumber < 1) or (passNumber > 2) then exit
+-- end projector host
+  out.writeString(string(["enter", passNumber]) & RETURN)
+end
+
+on exitFrame
+  global out, passNumber
+-- begin projector host
+  if (the movieName <> "LOGFILE.DXR") or (passNumber < 1) or (passNumber > 2) then exit
+-- end projector host
+  out.writeString(string(["exit", passNumber]) & RETURN)
+  if passNumber = 2 then
+    passNumber = 3
+    out.closeFile()
+  end if
+  go(1)
+end

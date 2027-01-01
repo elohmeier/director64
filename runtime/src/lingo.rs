@@ -1960,13 +1960,22 @@ unsafe fn format_value(
         if capacity < 3 {
             return false;
         }
-        *out = b'[' as c_char;
-        out = out.add(1);
-        capacity -= 1;
         let obj = object(r, v);
         if obj.is_null() {
             return false;
         }
+        // D8.5 string() retains geometry types, including inside lists.
+        let opener: &[u8] = match ((*r).profile.version, ty, (*obj).geometry) {
+            (850, LV_LIST, 2) => b"point(",
+            (850, LV_LIST, 4) => b"rect(",
+            _ => b"[",
+        };
+        if capacity < opener.len() + 2 {
+            return false;
+        }
+        ptr::copy_nonoverlapping(opener.as_ptr(), out.cast::<u8>(), opener.len());
+        out = out.add(opener.len());
+        capacity -= opener.len();
         let count = if ty == LV_BYTES {
             lv_count(r, v)
         } else {
@@ -2019,7 +2028,7 @@ unsafe fn format_value(
         if capacity < 2 {
             return false;
         }
-        *out = b']' as c_char;
+        *out = if opener.len() == 1 { b']' } else { b')' } as c_char;
         *out.add(1) = 0;
         return true;
     }

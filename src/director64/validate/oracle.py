@@ -37,8 +37,16 @@ class OracleSpec:
     notes: str = ""
 
 
-# Default differential oracle catalog spanning D6, D7, D8.5, and D10 engines.
+# Default differential oracle catalog spanning D5 through D10.
 DEFAULT_ORACLES: tuple[OracleSpec, ...] = (
+    OracleSpec("list-types-dfive", "loewenzahn-1", 500, "win95"),
+    OracleSpec("score-event-order", "findus-birthday", 850),
+    OracleSpec("geometry-readback", "findus-birthday", 850),
+    OracleSpec("puppet-readback", "findus-birthday", 850),
+    OracleSpec("cast-name-collision", "findus-birthday", 850),
+    OracleSpec("sound-channel-release", "findus-birthday", 850),
+    OracleSpec("idle-handler-defaults", "loewenzahn-5", 800, "win7"),
+    OracleSpec("list-relations", "findus-mucklas", 800),
     OracleSpec(
         name="string-bytes-dsix",
         game="loewenzahn-2",
@@ -243,6 +251,9 @@ def ensure_oracle_runner(root: Path | None = None) -> Path:
 
 def probe_source_to_lingo_movie(body: str) -> str:
     """Wrap a `tools/reference/*.lingo` probe as a MovieScript for `parse_movie`."""
+    # The projector has no active score during startup. The native runner
+    # already owns an isolated synthetic score, so omit only window setup.
+    body = re.sub(r"(?ms)^-- begin projector host\n.*?^-- end projector host\n", "", body)
     wrapped = experiment_lingo(body)
     # `on startup` followed by `global ...` is valid in Director LINGO.INI;
     # hoist top-level `global` declarations above `on startup` for `parse_movie`,
@@ -280,9 +291,10 @@ def run_probe_in_port(
     *,
     director_version: int = 850,
     extended_d6: bool = False,
+    full_engine: bool = False,
     root: Path | None = None,
 ) -> dict:
-    """Compile and execute a `.lingo` probe on director64's own C runtime."""
+    """Compile and execute a `.lingo` probe on director64's Rust runtime."""
     root = root or repository()
     result_name, io_mode = experiment_output(probe_source)
     runner_bin = ensure_oracle_runner(root)
@@ -305,11 +317,13 @@ def run_probe_in_port(
         model = {
             "problems": [],
             "extendedD6": extended_d6,
+            "fullEngine": full_engine,
             "movies": [
                 {
                     "id": 1,
                     "name": movie_name,
                     "directorVersion": director_version,
+                    "fullEngine": full_engine,
                     "tempo": 15,
                     "palette": [i * 0x010101 for i in range(256)],
                     "casts": [{"number": 1, "name": "Internal", "file": movie_name}],
@@ -418,7 +432,11 @@ def run_probe_in_reference(
     )
     if use_cache and not force_refresh and cache.is_file():
         cached = json.loads(cache.read_text(encoding="utf-8"))
-        if cached.get("probe_sha256") == probe_sha and cached.get("ok"):
+        if (cached.get("probe_sha256") == probe_sha and cached.get("ok")
+                and cached.get("game") == game.slug and cached.get("backend") == backend
+                and cached.get("source_sha256") == game.source["sha256"]
+                and cached.get("director_version") == game.data["port"]["director_version"]
+                and cached.get("windows_version") == windows_version and cached.get("output")):
             cached["from_cache"] = True
             return cached
 
@@ -544,12 +562,10 @@ def evaluate_oracle(
                 "status": "reference-error",
                 "error": ref.get("error"),
             }
-        ink = ref.get("ink_comparison")
-        if ink is None:
-            from .reference import compare_experiment
+        from .reference import compare_precision
 
-            rc = compare_experiment(game, spec.name, Path(ref["capture_dir"]))
-            ink = {"status": "passing" if rc == 0 else "failed"}
+        ink = compare_precision(game, ref["output"], ref.get("loaded_modules", {}),
+                                native_windows=backend == "windows")
         return {
             "probe": spec.name,
             "game": spec.game,
@@ -561,10 +577,14 @@ def evaluate_oracle(
             "comparison": ink,
         }
 
+    profile = GameSpec.load(spec.game).data["port"]
+    if spec.director_version != profile["director_version"]:
+        raise ValueError(f"{spec.game}: wrong Director version in oracle catalog")
     port = run_probe_in_port(
         probe_source,
         director_version=spec.director_version,
-        extended_d6=spec.extended_d6,
+        extended_d6=bool(profile.get("extended_d6")),
+        full_engine=bool(profile.get("full_engine")),
         root=root,
     )
     if port_only:
@@ -682,6 +702,9 @@ def main(game: GameSpec | None, argv: list[str]) -> int:
             port_only=args.port_only,
             root=root,
         )
+        profile = GameSpec.load(spec.game).data["port"]
+        record["profile"] = {"full_engine": bool(profile.get("full_engine")),
+                             "extended_d6": bool(profile.get("extended_d6"))}
         results.append(record)
         summary = (
             f"{spec.name} (D{spec.director_version} / {spec.game} / {args.backend}): "

@@ -1,0 +1,11 @@
+-- Synthetic D8.5 type-preserving string conversion with plain-list controls.
+global out
+out = new(xtra("fileio"))
+out.createFile("C:\geometry-readback.txt")
+out.openFile("C:\geometry-readback.txt", 2)
+p = point(80, 90)
+r = rect(1, 2, 80, 90)
+out.writeString(string(p) & RETURN)
+out.writeString(string(r) & RETURN)
+out.writeString(string([p, r, [80, 90], [1, 2, 80, 90]]) & RETURN)
+out.closeFile()

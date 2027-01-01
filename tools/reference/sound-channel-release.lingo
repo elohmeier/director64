@@ -1,0 +1,13 @@
+-- Synthetic D8.5 channel reads before and after releasing silent channels.
+global out
+out = new(xtra("fileio"))
+out.createFile("C:\sound-channel-release.txt")
+out.openFile("C:\sound-channel-release.txt", 2)
+repeat with ch in [1, 2, 8]
+  out.writeString(string(["initial", ch, soundBusy(ch)]) & RETURN)
+  sound(ch).breakLoop()
+  out.writeString(string(["break", ch, soundBusy(ch)]) & RETURN)
+  sound(ch).stop()
+  out.writeString(string(["stop", ch, soundBusy(ch)]) & RETURN)
+end repeat
+out.closeFile()

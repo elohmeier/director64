@@ -1,0 +1,22 @@
+-- Synthetic case collision. Compare name resolution before and after a rename.
+global out
+out = new(xtra("fileio"))
+out.createFile("C:\cast-name-collision.txt")
+out.openFile("C:\cast-name-collision.txt", 2)
+-- begin projector host
+probeWindow = window("director64-score-test")
+probeWindow.fileName = the applicationPath & "DEBUG\ALLGEMEI\LOGFILE.DXR"
+probeWindow.open()
+tell probeWindow
+-- end projector host
+a = new(#bitmap)
+b = new(#bitmap)
+a.name = "D64HotSpot"
+b.name = "D64Hotspot"
+out.writeString(string(["first", member("D64Hotspot") = a, member("D64Hotspot") = b]) & RETURN)
+a.name = "D64Other"
+out.writeString(string(["renamed", member("d64hotspot") = b]) & RETURN)
+-- begin projector host
+end tell
+-- end projector host
+out.closeFile()

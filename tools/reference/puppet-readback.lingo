@@ -1,0 +1,25 @@
+-- Synthetic D8.5 property ordering. Observe immediately, after staging and after release.
+global out
+out = new(xtra("fileio"))
+out.createFile("C:\puppet-readback.txt")
+out.openFile("C:\puppet-readback.txt", 2)
+-- begin projector host
+probeWindow = window("director64-score-test")
+probeWindow.fileName = the applicationPath & "DEBUG\ALLGEMEI\LOGFILE.DXR"
+probeWindow.open()
+tell probeWindow
+-- end projector host
+out.writeString(string(["original", sprite(15).memberNum, sprite(15).loc]) & RETURN)
+puppetSprite(15, TRUE)
+sprite(15).loc = point(80, 90)
+sprite(15).visible = FALSE
+out.writeString(string(["before", sprite(15).loc, sprite(15).visible]) & RETURN)
+updateStage()
+out.writeString(string(["after", sprite(15).loc, sprite(15).visible]) & RETURN)
+sprite(15).visible = TRUE
+puppetSprite(15, FALSE)
+out.writeString(string(["release", sprite(15).loc, sprite(15).visible, sprite(15).puppet]) & RETURN)
+-- begin projector host
+end tell
+-- end projector host
+out.closeFile()

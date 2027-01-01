@@ -99,3 +99,43 @@ def test_reference_cache_path_keys_on_probe_and_backend(tmp_path):
     )
     assert p1 != p2
     assert p1.is_relative_to(Path(tmp_path) / "build/validation/oracles/cache")
+
+
+def test_synthetic_score_value_type_and_side_effect_contracts():
+    expected = {
+        "list-types-dfive": ["[3, 3]", "[2, 2]"],
+        "score-event-order": [
+            '["prepare", 1]', '["enter", 1]', '["exit", 1]', '["prepare", 2]',
+            '["stage", 2]', '["enter", 2]', '["exit", 2]'],
+        "geometry-readback": [
+            "point(80, 90)", "rect(1, 2, 80, 90)",
+            "[point(80, 90), rect(1, 2, 80, 90), [80, 90], [1, 2, 80, 90]]"],
+        "puppet-readback": [
+            '["original", 0, point(0, 0)]', '["before", point(80, 90), 0]',
+            '["after", point(80, 90), 0]', '["release", point(80, 90), 1, 0]'],
+        "cast-name-collision": ['["first", 1, 0]', '["renamed", 1]'],
+        "sound-channel-release": [
+            f'["{action}", {channel}, 0]' for channel in (1, 2, 8)
+            for action in ("initial", "break", "stop")],
+    }
+    for name, lines in expected.items():
+        source = (repository() / "tools/reference" / f"{name}.lingo").read_text()
+        version = 500 if name.endswith("dfive") else 850
+        result = run_probe_in_port(source, director_version=version, extended_d6=version == 850)
+        assert result["ok"], result["error"]
+        assert result["output"].splitlines() == [*lines, "DIRECTOR64_PROBE_COMPLETE"]
+
+
+def test_ink_recomputes_cached_verdict_using_raw_observations(monkeypatch):
+    from director64.validate import oracle, reference
+
+    spec = next(spec for spec in oracle.DEFAULT_ORACLES if spec.kind == "ink-precision")
+    record = {"ok": True, "output": "observations", "ink_comparison": {"status": "passing"}}
+    monkeypatch.setattr(oracle, "run_probe_in_reference", lambda *args, **kwargs: record)
+
+    def fresh(game, text, modules, *, native_windows):
+        assert text == "observations" and not native_windows
+        return {"status": "failed"}
+
+    monkeypatch.setattr(reference, "compare_precision", fresh)
+    assert oracle.evaluate_oracle(spec)["status"] == "diverged"

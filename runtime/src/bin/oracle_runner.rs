@@ -51,6 +51,7 @@ fn main() -> std::process::ExitCode {
     struct OracleCtx {
         files: [VfsFile; VFS_SLOTS],
         channel_busy: [bool; 8],
+        channel_looping: [bool; 8],
         channel_stream: [[u8; VFS_NAME_LEN]; 8],
     }
 
@@ -59,6 +60,7 @@ fn main() -> std::process::ExitCode {
             Self {
                 files: core::array::from_fn(|_| VfsFile::new()),
                 channel_busy: [false; 8],
+                channel_looping: [false; 8],
                 channel_stream: [[0u8; VFS_NAME_LEN]; 8],
             }
         }
@@ -171,8 +173,8 @@ fn main() -> std::process::ExitCode {
 
     unsafe extern "C" fn oracle_sound_busy(raw: *mut c_void, channel: c_uint) -> bool {
         let ctx = unsafe { &*(raw as *const OracleCtx) };
-        if (1..=8).contains(&channel) {
-            ctx.channel_busy[(channel - 1) as usize]
+        if channel < 8 {
+            ctx.channel_busy[channel as usize]
         } else {
             false
         }
@@ -184,8 +186,19 @@ fn main() -> std::process::ExitCode {
         member: *const dg_member_t,
     ) {
         let ctx = unsafe { &mut *(raw as *mut OracleCtx) };
-        if (1..=8).contains(&channel) {
-            ctx.channel_busy[(channel - 1) as usize] = !member.is_null();
+        if channel < 8 {
+            ctx.channel_busy[channel as usize] = !member.is_null();
+            ctx.channel_looping[channel as usize] =
+                !member.is_null() && unsafe { (*member).looping != 0 };
+        }
+    }
+
+    // Director passes zero-based service channels. Breaking a loop leaves
+    // playback busy until the tail completes. This fixture has no PCM clock.
+    unsafe extern "C" fn oracle_break_loop(raw: *mut c_void, channel: c_uint) {
+        let ctx = unsafe { &mut *(raw as *mut OracleCtx) };
+        if let Some(looping) = ctx.channel_looping.get_mut(channel as usize) {
+            *looping = false;
         }
     }
 
@@ -195,10 +208,11 @@ fn main() -> std::process::ExitCode {
         stream: *const c_char,
     ) {
         let ctx = unsafe { &mut *(raw as *mut OracleCtx) };
-        if !(1..=8).contains(&channel) {
+        if channel >= 8 {
             return;
         }
-        let idx = (channel - 1) as usize;
+        let idx = channel as usize;
+        ctx.channel_looping[idx] = false;
         let bytes = cstr_bytes(stream);
         if bytes.is_empty() {
             ctx.channel_busy[idx] = false;
@@ -302,6 +316,7 @@ fn main() -> std::process::ExitCode {
     platform.remove_file = Some(vfs_remove);
     platform.sound_busy = Some(oracle_sound_busy);
     platform.sound = Some(oracle_sound);
+    platform.sound_break_loop = Some(oracle_break_loop);
     platform.play_file = Some(oracle_play_file);
     platform.stream_name = Some(oracle_stream_name);
 
@@ -373,7 +388,16 @@ fn main() -> std::process::ExitCode {
             eprintln!("lingo error: {}", c_buf_string(&values.error));
             return ExitCode::from(1);
         }
-        if values.depth == 0 && !values.yielded {
+        if values.script_error_count > 0 {
+            eprintln!("script error: {}", c_buf_string(&values.last_script_error));
+            return ExitCode::from(1);
+        }
+        if values.depth == 0 && !values.yielded
+            && vfs_find_index(&ctx, args[2].as_bytes()).is_some_and(|i| {
+                let marker = b"DIRECTOR64_PROBE_COMPLETE";
+                ctx.files[i].data.windows(marker.len()).any(|x| x == marker)
+            })
+        {
             break;
         }
     }
@@ -387,6 +411,11 @@ fn main() -> std::process::ExitCode {
         return ExitCode::from(2);
     };
     let result_data = &ctx.files[result_idx].data;
+    let marker = b"DIRECTOR64_PROBE_COMPLETE";
+    if !result_data.windows(marker.len()).any(|x| x == marker) {
+        eprintln!("probe did not complete within tick budget");
+        return ExitCode::from(2);
+    }
     let mut out = match std::fs::File::create(&args[3]) {
         Ok(f) => f,
         Err(_) => {

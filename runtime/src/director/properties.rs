@@ -3935,8 +3935,17 @@ pub unsafe extern "C" fn dg_call_value(
                 if !(*s).puppet {
                     (*s).auto_mask = 0;
                     if old && index > 0 {
-                        let spec = &(*d).score[(index + 5) as usize] as *const _;
-                        dg_apply_spec(d, s, spec, DG_ALL);
+                        let spec = &(*d).score[(index + 5) as usize];
+                        // D8.5 keeps the last location on an empty channel. There
+                        // is no authored position to restore on puppet release.
+                        let mask = if (*d).profile.version == 850 && spec.type_ == 0
+                            && spec.member == 0 && (*s).value.member == 0
+                        {
+                            DG_ALL & !DG_POSITION
+                        } else {
+                            DG_ALL
+                        };
+                        dg_apply_spec(d, s, spec, mask);
                         if d10 {
                             let swapped = d10_swap_member(d, (*s).value.member);
                             dg_set_member(s, swapped);

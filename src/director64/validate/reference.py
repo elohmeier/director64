@@ -294,18 +294,37 @@ def compare_experiment(game, name: str, output: Path) -> int:
     if game.data["port"]["director_version"] != 850:
         raise ValueError("ink-precision comparison currently qualifies Director 8.5 only")
     capture = json.loads((output / "capture.json").read_text())
-    modules = capture.get("loaded_modules", {})
+    if not capture.get("experiment_complete"):
+        raise ValueError("incomplete original experiment")
+    provenance_path = output / "provenance.json"
+    runner_name = (
+        json.loads(provenance_path.read_text()).get("runner", {}).get("name", "wine-xvfb")
+        if provenance_path.is_file()
+        else "wine-xvfb"
+    )
+    native_windows = runner_name == "lima-windows"
+    report = compare_precision(game, (output / "experiment-result.txt").read_text(),
+                               capture.get("loaded_modules", {}), native_windows=native_windows)
+    (output / "comparison.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps({k: v for k, v in report.items() if k != "loaded_modules"}))
+    return int(report["status"] != "passing")
+
+
+def compare_precision(game, text, modules, *, native_windows):
+    """Always run the current Rust comparator, including on cached raw observations."""
+    if game.data["port"]["director_version"] != 850:
+        raise ValueError("ink-precision comparison currently qualifies Director 8.5 only")
     engines = {
         p.replace("\\", "/").split("/")[-1].lower(): info
         for p, info in modules.items()
         if p.replace("\\", "/").split("/")[-1].lower() in {"dirapi.dll", "iml32.dll"}
     }
-    if (set(engines) != {"dirapi.dll", "iml32.dll"} or not capture.get("experiment_complete")
+    if (set(engines) != {"dirapi.dll", "iml32.dll"}
             or not all(any(v.startswith("8.5") for v in info.get("file_versions", []))
                        and re.fullmatch(r"[a-f0-9]{64}", info.get("sha256", ""))
                        for info in engines.values())):
         raise ValueError("comparison requires observed Director 8.5 DLLs and a completed probe")
-    rows = parse_precision((output / "experiment-result.txt").read_text())
+    rows = parse_precision(text)
     subprocess.run(
         [
             "cargo",
@@ -324,16 +343,9 @@ def compare_experiment(game, name: str, output: Path) -> int:
     binary = game.root / "runtime/target/release/compare_ink"
     completed = subprocess.run([binary], input="\n".join(" ".join(map(str, r)) for r in rows),
                                text=True, capture_output=True, check=False)
-    provenance_path = output / "provenance.json"
-    runner_name = (
-        json.loads(provenance_path.read_text()).get("runner", {}).get("name", "wine-xvfb")
-        if provenance_path.is_file()
-        else "wine-xvfb"
-    )
-    native_windows = runner_name == "lima-windows"
-    report = {
+    return {
         "schema_version": 1,
-        "experiment": name,
+        "experiment": "ink-precision",
         "status": "passing" if not completed.returncode else "failed",
         "observations": len(rows),
         "source_sha256": game.source["sha256"],
@@ -347,9 +359,6 @@ def compare_experiment(game, name: str, output: Path) -> int:
         "detail": completed.stdout + completed.stderr,
         "loaded_modules": modules,
     }
-    (output / "comparison.json").write_text(json.dumps(report, indent=2) + "\n")
-    print(json.dumps({k: v for k, v in report.items() if k != "loaded_modules"}))
-    return int(bool(completed.returncode))
 
 
 def main(game, argv: list[str]) -> int:
