@@ -422,6 +422,8 @@ def run_gpu_parity(
     for rname, steps in routes:
         sess = ParitySession(binary, site_dir, stage_w, stage_h)
         try:
+            identities = replay.InstanceIds()
+            pending_seeds = dict(seed_prefixes)
             for idx, step in enumerate(steps):
                 prefix, count, advance = replay.split_tail(
                     step["command"], sample_frames if "label" in step else 1, sample_stride
@@ -429,15 +431,16 @@ def run_gpu_parity(
                 sess.cmd(prefix)
                 if "label" in step:
                     _sample_parity(sess, f"{rname}/{step['label']}", count, advance)
-                replay.verify_step(sess.last_state, step)
+                replay.verify_step(sess.last_state, step, identities)
                 cur_movie = str(sess.last_state.get("movie", ""))
                 if cur_movie:
                     visited_movies.add(cur_movie)
                     prefix = list(steps[: idx + 1])
-                    if cur_movie not in seed_prefixes or len(prefix) < len(
-                        seed_prefixes[cur_movie]
+                    if cur_movie not in pending_seeds or len(prefix) < len(
+                        pending_seeds[cur_movie]
                     ):
-                        seed_prefixes[cur_movie] = prefix
+                        pending_seeds[cur_movie] = prefix
+            seed_prefixes.update(pending_seeds)
             completed.append({"route": rname, "commands_sha256": replay.command_hash(steps),
                               "checkpoints": [s["label"] for s in steps if "label" in s]})
         except (RuntimeError, ValueError) as exc:

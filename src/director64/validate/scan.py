@@ -2211,27 +2211,46 @@ def scan_game(
         for rname, steps in routes:
             session = ProbeSession(site_dir, entry_movie, cap_dir, stage_w, stage_h, date=date)
             try:
+                identities = replay.InstanceIds()
+                pending_seeds = dict(seed_prefixes)
                 for idx, step in enumerate(steps):
                     lbl = step.get("label") or f"step{idx}"
                     ctx = f"{rname}/{lbl}"
+                    command = step["command"]
+                    previous = steps[idx-1]["command"] if idx else ""
+                    # Observe presses and the first ticks of their releases, preserving
+                    # the exact pointer/buttons even when the settle lasts minutes.
+                    if command.startswith(("step ", "pad ")):
+                        verb, length, args = command.split(" ", 2)
+                        edge = previous.startswith(verb + " ") and (
+                            previous.split()[-1] != command.split()[-1])
+                        if edge and int(length) > 0:
+                            n = min(int(length), window_ticks)
+                            one = f"{verb} 1 {args}"
+                            session.cmd(one, context=ctx)
+                            findings.extend(session.sample_window(
+                                n, ctx + "/edge", advance=one, anomaly_dir=anomaly_dir
+                            ))
+                            command = f"{verb} {int(length) - n} {args}" if int(length) > n else ""
                     prefix, count, advance = replay.split_tail(
-                        step["command"], window_ticks if "label" in step else 1
+                        command, window_ticks if "label" in step else 1
                     )
-                    session.cmd(prefix, context=ctx)
-                    if "label" in step:
+                    if prefix:
+                        session.cmd(prefix, context=ctx)
+                    if "label" in step and prefix:
                         findings.extend(session.sample_window(
                             count, ctx, advance=advance, anomaly_dir=anomaly_dir
                         ))
                     st = session.last_state
-                    replay.verify_step(st, step)
+                    replay.verify_step(st, step, identities)
                     cur_movie = str(st.get("movie", ""))
                     if cur_movie:
                         visited_movies.add(cur_movie)
                         prefix = list(steps[: idx + 1])
-                        if cur_movie not in seed_prefixes or len(prefix) < len(
-                            seed_prefixes[cur_movie]
+                        if cur_movie not in pending_seeds or len(prefix) < len(
+                            pending_seeds[cur_movie]
                         ):
-                            seed_prefixes[cur_movie] = prefix
+                            pending_seeds[cur_movie] = prefix
                     if "label" in step:
                         visits.append(
                             {
@@ -2243,6 +2262,7 @@ def scan_game(
                                 "idle_count": session.idle_list_count(),
                             }
                         )
+                seed_prefixes.update(pending_seeds)
                 completed.append({"route": rname, "commands_sha256": replay.command_hash(steps),
                                   "checkpoints": [s["label"] for s in steps if "label" in s]})
                 findings.extend(session.runtime_failures)

@@ -311,54 +311,56 @@ mod runner {
             return 0;
         }
         unsafe {
-            let mut adv = if !style.is_null() && (*style).size > 4 {
-                ((*style).size * 3 / 5) as i32
+            // The Node probe uses nominal advances and (x, y, width, height)
+            // boxes, including zero-sized entries for line separators.
+            let (advance, line) = if style.is_null() {
+                (7, 13)
             } else {
-                8
+                let size = f64::from((*style).size);
+                let height = (*style).line_height;
+                (((size * 0.55).round() as i32).max(1),
+                 if height > 0 { height } else { (size * 1.2).round() as i32 })
             };
-            let mut lh = if !style.is_null() && (*style).line_height > 4 {
-                (*style).line_height
-            } else {
-                adv + 4
-            };
-            if adv < 4 {
-                adv = 4;
-            }
-            if lh < 6 {
-                lh = 6;
-            }
-            let mut cx: i32 = 1;
-            let mut cy: i32 = 1;
-            let mut count: i32 = 0;
-            let bytes = CStr::from_ptr(utf8).to_bytes();
-            for &ch in bytes {
-                if count >= max_chars {
-                    break;
-                }
-                let base = (count as usize) * 4;
-                if ch == b'\r' || ch == b'\n' {
-                    *boxes.add(base) = cx as i16;
-                    *boxes.add(base + 1) = cy as i16;
-                    *boxes.add(base + 2) = (cx + 2) as i16;
-                    *boxes.add(base + 3) = (cy + lh) as i16;
-                    cx = 1;
-                    cy += lh;
-                    count += 1;
+            let text = CStr::from_ptr(utf8).to_string_lossy();
+            let chars: Vec<_> = text.chars().collect();
+            let count = chars.len().min(max_chars as usize);
+            let mut x = 0;
+            let mut y = 0;
+            for (i, &ch) in chars.iter().take(count).enumerate() {
+                let row = boxes.add(4 * i);
+                if matches!(ch, '\r' | '\n') {
+                    ptr::write_bytes(row, 0, 4);
+                    if ch != '\n' || i == 0 || chars[i - 1] != '\r' {
+                        x = 0;
+                        y += line;
+                    }
                     continue;
                 }
-                if cx + adv > width && width > adv {
-                    cx = 1;
-                    cy += lh;
+                if ch != ' ' && x > 0 && !style.is_null() && i > 0 && chars[i - 1] == ' ' {
+                    let word = chars[i..].iter().take_while(|&&c| !matches!(c, ' ' | '\r' | '\n')).count();
+                    if x + word as i32 * advance > width {
+                        x = 0;
+                        y += line;
+                    }
                 }
-                *boxes.add(base) = cx as i16;
-                *boxes.add(base + 1) = cy as i16;
-                *boxes.add(base + 2) = (cx + adv) as i16;
-                *boxes.add(base + 3) = (cy + lh) as i16;
-                cx += adv;
-                count += 1;
+                *row = x as i16;
+                *row.add(1) = y as i16;
+                *row.add(2) = advance as i16;
+                *row.add(3) = line as i16;
+                x += advance;
             }
-            count
+            count as i32
         }
+    }
+
+    #[test]
+    fn nominal_boxes_are_extents() {
+        let mut boxes = [0i16; 8];
+        let count = unsafe {
+            parity_layout(ptr::null_mut(), c"AB".as_ptr(), 100, 13, ptr::null(), boxes.as_mut_ptr(), 2)
+        };
+        assert_eq!(count, 2);
+        assert_eq!(boxes, [0, 0, 7, 13, 7, 0, 7, 13]);
     }
 
     unsafe extern "C" fn parity_rich_text(

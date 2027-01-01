@@ -49,3 +49,15 @@ def test_legacy_recording_keeps_boot_and_reboot_but_drops_inspections(tmp_path):
     assert [s["command"] for s in replay] == ["state", commands[2], "reboot"]
     assert replay[-1]["label"] == "complete"
     assert replay[-1]["expected"]["tick"] == 3
+
+
+def test_allocation_serial_drift_preserves_aliases_and_identity():
+    from director64.validate import routes
+
+    ids = routes.InstanceIds()
+    step = {"expected": {"globals": {"a": "<instance 5>", "b": "<instance 5>"}}}
+    routes.verify_step({"globals": {"a": "<instance 8>", "b": "<instance 8>"}}, step, ids)
+    with pytest.raises(RuntimeError):
+        routes.verify_step({"globals": {"a": "<instance 9>", "b": "<instance 9>"}}, step, ids)
+    with pytest.raises(RuntimeError):
+        routes.verify_step({"globals": {"a": "<instance 8>", "b": "<instance 9>"}}, step)

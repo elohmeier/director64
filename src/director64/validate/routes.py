@@ -147,13 +147,40 @@ def command_hash(steps):
     return hashlib.sha256(json.dumps([s["command"] for s in steps]).encode()).hexdigest()
 
 
-def verify_step(state, step):
+class InstanceIds:
+    """Compare aliases and lifetime across checkpoints, independent of temporary allocations."""
+
+    def __init__(self):
+        self.ids = ({}, {})
+
+    def normalize(self, value, side):
+        from .parity import INSTANCE
+
+        if isinstance(value, dict):
+            return {k: self.normalize(value[k], side) for k in sorted(value)}
+        if isinstance(value, list):
+            return [self.normalize(v, side) for v in value]
+        if isinstance(value, str):
+            ids = self.ids[side]
+            return INSTANCE.sub(lambda m: f"<instance #{ids.setdefault(m[1], len(ids))}>", value)
+        return value
+
+
+def verify_step(state, step, identities=None):
     if state.get("script_errors") or state.get("error") or state.get("quit"):
         raise RuntimeError(
             state.get("error") or state.get("last_script_error") or "unexpected exit"
         )
+    if identities is None:
+        identities = InstanceIds()
+    if step.get("command") == "reboot":
+        identities.ids = ({}, {})
     for key, expected in step["expected"].items():
-        if key not in state or state[key] != expected:
+        actual = state.get(key)
+        if key == "globals":
+            expected = identities.normalize(expected, 0)
+            actual = identities.normalize(actual, 1)
+        if key not in state or actual != expected:
             raise RuntimeError(
                 f"{key}: expected {str(expected)[:180]}, got {str(state.get(key))[:180]}"
             )
