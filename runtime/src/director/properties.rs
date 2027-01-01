@@ -129,27 +129,6 @@ unsafe fn dg_is_video(m: *const dg_member_t) -> bool {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-unsafe fn local_time_hmsy(_ticks: u32) -> (i32, i32, i32, i32) {
-    unsafe {
-        let now = libc::time(core::ptr::null_mut());
-        let tm = libc::localtime(&now);
-        if tm.is_null() {
-            return (0, 0, 0, 1970);
-        }
-        ((*tm).tm_hour, (*tm).tm_min, (*tm).tm_sec, (*tm).tm_year + 1900)
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-unsafe fn local_time_hmsy(ticks: u32) -> (i32, i32, i32, i32) {
-    let seconds = ticks / 60;
-    let hour = (10 + (seconds / 3600) % 12) as i32;
-    let min = ((seconds / 60) % 60) as i32;
-    let sec = (seconds % 60) as i32;
-    (hour, min, sec, 2026)
-}
-
 #[inline(never)]
 unsafe fn marker_list(r: *mut lv_runtime_t, d: *mut dg_runtime_t) -> lv_t {
     unsafe {
@@ -485,27 +464,8 @@ pub unsafe extern "C" fn dg_get_value(
                 if ln == LN_COLORQD || ln == LN_CENTERSTAGE {
                     return lv_num(1.0);
                 }
-                if ln == LN_ABBRDATE {
-                    return lv_text(r, c"Sun, Oct 11, 2026".as_ptr(), false);
-                }
-                if ln == LN_DATE || ln == LN_SHORTDATE {
-                    return lv_text(r, c"11.10.2026".as_ptr(), false);
-                }
-                if ln == LN_LONGTIME || ln == LN_SHORTTIME || ln == LN_TIME {
-                    let seconds = (*d).ticks / 60;
-                    let formatted = if ln == LN_LONGTIME {
-                        format!(
-                            "{}:{:02}:{:02}",
-                            10 + seconds / 3600 % 12,
-                            seconds / 60 % 60,
-                            seconds % 60
-                        )
-                    } else {
-                        format!("{}:{:02}", 10 + seconds / 3600 % 12, seconds / 60 % 60)
-                    };
-                    let mut text = [0 as c_char; 16];
-                    write_c_buf(&mut text, formatted.as_bytes());
-                    return lv_text(r, text.as_ptr(), false);
+                if matches!(ln, LN_ABBRDATE | LN_DATE | LN_SHORTDATE | LN_LONGTIME | LN_SHORTTIME | LN_TIME) {
+                    return super::calendar::text(r, ln);
                 }
                 if ln == LN_FRAMELABEL {
                     let mut label = c"".as_ptr();
@@ -4232,15 +4192,15 @@ pub unsafe extern "C" fn dg_call_value(
         }
         if ln == LN_GETHOURS || ln == LN_GETMINUTES || ln == LN_GETSECONDS || ln == LN_GETYEAR {
             arity!(0);
-            let (hour, min, sec, year) = local_time_hmsy((*d).ticks);
+            let time = super::calendar::now();
             *out = lv_num(f64::from(if ln == LN_GETHOURS {
-                hour
+                time.hour
             } else if ln == LN_GETMINUTES {
-                min
+                time.minute
             } else if ln == LN_GETYEAR {
-                year
+                time.year
             } else {
-                sec
+                time.second
             }));
             return true;
         }

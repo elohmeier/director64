@@ -1754,41 +1754,16 @@ unsafe fn d10_video_seek(s: *mut dg_sprite_t, m: *const dg_member_t, time: f64) 
     }
 }
 
-fn local_ymd() -> (i32, i32, i32) {
-    #[cfg(unix)]
-    unsafe {
-        let now = libc::time(core::ptr::null_mut());
-        let mut local: libc::tm = core::mem::zeroed();
-        if !libc::localtime_r(&now, &mut local).is_null() {
-            return (local.tm_year + 1900, local.tm_mon + 1, local.tm_mday);
-        }
-        (2026, 10, 11)
-    }
-    #[cfg(all(not(unix), not(target_arch = "wasm32")))]
-    unsafe {
-        let now = libc::time(core::ptr::null_mut());
-        let local = libc::localtime(&now);
-        if !local.is_null() {
-            return ((*local).tm_year + 1900, (*local).tm_mon + 1, (*local).tm_mday);
-        }
-        (2026, 10, 11)
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        (2026, 10, 11)
-    }
-}
-
 unsafe fn d85_system_date(r: *mut lv_runtime_t) -> lv_t {
     unsafe {
-        let (year, month, day) = local_ymd();
+        let time = super::calendar::now();
         let pairs = [
             lv_symbol(r, c"year".as_ptr()),
-            lv_num(f64::from(year)),
+            lv_num(f64::from(time.year)),
             lv_symbol(r, c"month".as_ptr()),
-            lv_num(f64::from(month)),
+            lv_num(f64::from(time.month)),
             lv_symbol(r, c"day".as_ptr()),
-            lv_num(f64::from(day)),
+            lv_num(f64::from(time.day)),
         ];
         lv_list(r, 6, pairs.as_ptr(), true)
     }
@@ -2415,12 +2390,8 @@ pub unsafe extern "C" fn d10_get(
                     *out = lv_text(r, c"Projector.exe".as_ptr(), false);
                     return true;
                 }
-                LN_DATE | LN_SHORTDATE => {
-                    *out = lv_text(r, c"11.10.2026".as_ptr(), false);
-                    return true;
-                }
-                LN_ABBRDATE => {
-                    *out = lv_text(r, c"Sun, Oct 11, 2026".as_ptr(), false);
+                LN_DATE | LN_SHORTDATE | LN_ABBRDATE | LN_LONGTIME | LN_SHORTTIME | LN_TIME => {
+                    *out = super::calendar::text(r, ln);
                     return true;
                 }
                 LN_SYSTEMDATE if dg_p_d85(&(*d).profile) => {
@@ -2490,23 +2461,6 @@ pub unsafe extern "C" fn d10_get(
                 }
                 LN_PLATFORM => {
                     *out = lv_text(r, c"Windows,32".as_ptr(), false);
-                    return true;
-                }
-                LN_LONGTIME | LN_SHORTTIME | LN_TIME => {
-                    let seconds = (*d).ticks / 60;
-                    let s = if ln == LN_LONGTIME {
-                        format!(
-                            "{}:{:02}:{:02}",
-                            10 + (seconds / 3600) % 12,
-                            (seconds / 60) % 60,
-                            seconds % 60
-                        )
-                    } else {
-                        format!("{}:{:02}", 10 + (seconds / 3600) % 12, (seconds / 60) % 60)
-                    };
-                    let mut text = [0 as c_char; 16];
-                    write_c_buf(&mut text, s.as_bytes());
-                    *out = lv_text(r, text.as_ptr(), false);
                     return true;
                 }
                 LN_GLOBALS => {

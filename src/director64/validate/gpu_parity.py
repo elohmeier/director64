@@ -22,6 +22,7 @@ from pathlib import Path
 
 from ..project import GameSpec
 from ..runtime_build import profile_rust
+from . import journeys
 from . import routes as replay
 from .scan import rgba_to_rgb, save_rgb_png
 
@@ -150,11 +151,13 @@ def sample_kind(result: dict) -> str:
 class ParitySession:
     """RPC client for the native headless Mesa GLES3 parity binary."""
 
-    def __init__(self, binary: Path, site_dir: Path, width: int, height: int) -> None:
+    def __init__(self, binary: Path, site_dir: Path, width: int, height: int, *,
+                 date: str | None = None) -> None:
         self.width = width
         self.height = height
         env = dict(os.environ)
         env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+        env["DIRECTOR64_PROBE_DATE"] = date or journeys.calendar_date()
         # Spool stderr to an unlinked temp file instead of an undrained PIPE so
         # verbose native traces can never fill the 64 KiB pipe buffer and deadlock.
         self._stderr = tempfile.TemporaryFile(  # noqa: SIM115
@@ -385,7 +388,8 @@ def run_gpu_parity(
     out_dir.mkdir(parents=True, exist_ok=True)
     mismatch_dir = out_dir / "mismatches"
 
-    routes, failed = replay.resolve(game, out_dir)
+    date = journeys.calendar_date()
+    routes, failed = replay.resolve(game, out_dir, date=date)
     completed = []
     visited_movies: set[str] = set()
     mismatches: list[ParityMismatch] = []
@@ -424,7 +428,7 @@ def run_gpu_parity(
     seed_prefixes: dict[str, list[dict]] = {}
     entry_movie = str(build["game"].get("entry_movie", ""))
     for rname, steps in routes:
-        sess = ParitySession(binary, site_dir, stage_w, stage_h)
+        sess = ParitySession(binary, site_dir, stage_w, stage_h, date=date)
         try:
             identities = replay.InstanceIds()
             pending_seeds = dict(seed_prefixes)
@@ -503,7 +507,7 @@ def run_gpu_parity(
             base_prelude, base_path, base_movie = queue.pop(0)
             if len(base_path) >= 3:
                 continue
-            disc = ParitySession(binary, site_dir, stage_w, stage_h)
+            disc = ParitySession(binary, site_dir, stage_w, stage_h, date=date)
             try:
                 if _boot_to(disc, base_prelude, base_path) != base_movie:
                     continue
@@ -515,7 +519,7 @@ def run_gpu_parity(
                 if explored >= max_rooms or attempts >= max_attempts:
                     break
                 attempts += 1
-                sess = ParitySession(binary, site_dir, stage_w, stage_h)
+                sess = ParitySession(binary, site_dir, stage_w, stage_h, date=date)
                 try:
                     if _boot_to(sess, base_prelude, base_path) != base_movie:
                         continue
@@ -541,6 +545,9 @@ def run_gpu_parity(
     report = {
         "game": game.slug,
         "routes": completed,
+        "calendar_date": date,
+        "sample_frames": sample_frames,
+        "sample_stride": sample_stride,
         "route_failures": failed,
         "tolerance": tol,
         "visited_movies": sorted(m for m in visited_movies if m),

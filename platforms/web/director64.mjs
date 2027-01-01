@@ -185,6 +185,11 @@ export default async function createDirector64(config = {}) {
 
   const imports = {
     env: {
+      d64_host_local_time(out) {
+        const now = new Date();
+        heap32().set([now.getFullYear(), now.getMonth() + 1, now.getDate(), now.getDay(),
+          now.getHours(), now.getMinutes(), now.getSeconds()], (out >>> 0) >>> 2);
+      },
       d64_host_asset(name, out, cap) {
         const key = UTF8ToString(name);
         const outPtr = out >>> 0;

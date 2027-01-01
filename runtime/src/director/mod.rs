@@ -1,3 +1,4 @@
+pub mod calendar;
 pub mod core;
 pub mod d10;
 pub mod d5;

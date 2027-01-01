@@ -701,6 +701,12 @@ mod runner {
             eprintln!("usage: gles_parity <web_site_dir> [seed]");
             return ExitCode::from(2);
         }
+        if let Ok(date) = std::env::var("DIRECTOR64_PROBE_DATE")
+            && !director64_runtime::director::calendar::set_probe_date(&date)
+        {
+            eprintln!("invalid DIRECTOR64_PROBE_DATE: {date}");
+            return ExitCode::from(2);
+        }
         let site_dir = PathBuf::from(&args[1]);
         let boot_seed = if args.len() >= 3 {
             parse_seed(&args[2])
@@ -863,10 +869,14 @@ mod runner {
                         "no_stage"
                     } else if !director64_runtime::c_abi::dg_stage_image(dir).is_null() {
                         "stage_image"
-                    } else if (*dir).native_dialog || (*dir).ticks < (*dir).alert_until {
-                        "dialog"
                     } else if (*comp).cache_disabled {
                         "disabled_cache"
+                    } else if (*comp).gpu.begin_scene.is_none() {
+                        "gpu_unavailable"
+                    } else if (*dir).native_dialog && !(*dir).suspended_stage.is_null()
+                        && !director64_runtime::c_abi::dg_stage_image((*dir).suspended_stage.cast()).is_null()
+                    {
+                        "suspended_stage_image"
                     } else {
                         "scene_unavailable"
                     };
