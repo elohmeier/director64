@@ -175,3 +175,15 @@ def test_d8_marker_positions_match_original_projector():
         "[1, 0, 1, 1]", "[23, 1, <Void>, 2]", "[40, 0, 2, 2]",
         "[100, 1, <Void>, 4]", "DIRECTOR64_PROBE_COMPLETE",
     ]
+
+
+def test_fractional_sprite_positions_match_three_projectors():
+    from director64.validate import oracle
+
+    # Direct locH/locV and a point assigned to loc, positive and negative.
+    expected = [f"[{v}, -{v}, {v}, -{v}]" for v in (18, 19, 19, 20, 128, 255)]
+    for name in ("rounding-seven", "rounding-eight", "coordinate-rounding"):
+        spec = next(s for s in oracle.DEFAULT_ORACLES if s.name == name)
+        result = oracle.evaluate_oracle(spec, port_only=True)
+        assert result["status"] == "port-ok", result
+        assert result["port"]["output"].splitlines() == [*expected, "DIRECTOR64_PROBE_COMPLETE"]

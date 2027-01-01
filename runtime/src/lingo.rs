@@ -1223,12 +1223,16 @@ unsafe fn integral_operand(r: *mut lv_runtime_t, v: lv_t) -> bool {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lv_integer(r: *mut lv_runtime_t, value: lv_t) -> i32 {
+    checked_integer(r, value, false)
+}
+
+pub(crate) unsafe fn checked_integer(r: *mut lv_runtime_t, value: lv_t, round: bool) -> i32 {
     let n = lv_number(r, value);
     if !n.is_finite() || n < f64::from(i32::MIN) || n > f64::from(i32::MAX) {
         lv_script_fail(r, c"integer out of range".as_ptr());
         return 0;
     }
-    n as i32
+    if round { n.round() as i32 } else { n as i32 }
 }
 
 #[unsafe(no_mangle)]

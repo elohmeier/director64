@@ -41,6 +41,9 @@ class OracleSpec:
 DEFAULT_ORACLES: tuple[OracleSpec, ...] = (
     OracleSpec("list-types-dfive", "loewenzahn-1", 500, "win95"),
     OracleSpec("score-event-order", "findus-birthday", 850),
+    OracleSpec("rounding-seven", "loewenzahn-4", 700, extended_d6=True),
+    OracleSpec("rounding-eight", "loewenzahn-5", 800, extended_d6=True),
+    OracleSpec("coordinate-rounding", "findus-birthday", 850, extended_d6=True),
     OracleSpec("geometry-readback", "findus-birthday", 850),
     OracleSpec("puppet-readback", "findus-birthday", 850),
     OracleSpec("cast-name-collision", "findus-birthday", 850),

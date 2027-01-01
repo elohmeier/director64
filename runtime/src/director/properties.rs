@@ -1716,20 +1716,30 @@ pub unsafe extern "C" fn dg_set_value(
                 sr.auto_mask |= DG_MOVEABLE;
                 return;
             }
-            if ln == LN_LOC {
+            if matches!(ln, LN_LOC | LN_LOCH | LN_LOCV) {
                 // Director 8.5 keeps the existing location for a VOID value.
-                if d85 && lv_type(value) == LV_VOID {
+                if ln == LN_LOC && d85 && lv_type(value) == LV_VOID {
                     return;
                 }
-                if lv_type(value) == LV_NUMBER {
-                    let v = lv_integer(r, value);
-                    dg_set_position(d, s, v, v);
-                } else {
-                    let x = lv_integer(r, lv_at(r, value, 1));
-                    let y = lv_integer(r, lv_at(r, value, 2));
+                // Projectors round fractional axes and point components. A scalar
+                // assigned to loc has its own coercion, as do dimensions and edges.
+                let round = dg_p_d7(&(*d).profile) || dg_p_d8(&(*d).profile) || d85;
+                let coordinate = |v| crate::lingo::checked_integer(
+                    r, v, round && crate::c_helpers::lv_is_float(v),
+                );
+                let (x, y) = match ln {
+                    LN_LOCH => (coordinate(value), i32::from(sr.value.y)),
+                    LN_LOCV => (i32::from(sr.value.x), coordinate(value)),
+                    _ if lv_type(value) == LV_NUMBER => {
+                        let v = lv_integer(r, value);
+                        (v, v)
+                    }
+                    _ => (coordinate(lv_at(r, value, 1)), coordinate(lv_at(r, value, 2))),
+                };
+                if !(*r).failed {
                     dg_set_position(d, s, x, y);
+                    (*s).auto_mask |= DG_POSITION;
                 }
-                (*s).auto_mask |= DG_POSITION;
                 return;
             }
             if modern
@@ -1745,9 +1755,7 @@ pub unsafe extern "C" fn dg_set_value(
                 (*s).video_rate = lv_number(r, value);
                 return;
             }
-            if ln == LN_LOCH
-                || ln == LN_LOCV
-                || (d10 && ln == LN_BLENDLEVEL)
+            if (d10 && ln == LN_BLENDLEVEL)
                 || ln == LN_BLEND
                 || ln == LN_WIDTH
                 || ln == LN_HEIGHT
@@ -1760,18 +1768,6 @@ pub unsafe extern "C" fn dg_set_value(
                 || ln == LN_BOTTOM
             {
                 let mut v = lv_integer(r, value);
-                if ln == LN_LOCH {
-                    let cy = i32::from((*s).value.y);
-                    dg_set_position(d, s, v, cy);
-                    (*s).auto_mask |= DG_POSITION;
-                    return;
-                }
-                if ln == LN_LOCV {
-                    let cx = i32::from((*s).value.x);
-                    dg_set_position(d, s, cx, v);
-                    (*s).auto_mask |= DG_POSITION;
-                    return;
-                }
                 if d10 && ln == LN_BLENDLEVEL {
                     ln = LN_BLEND;
                     v = v.clamp(0, 255);

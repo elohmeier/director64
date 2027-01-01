@@ -370,6 +370,36 @@ uv run --locked director64 oracle --game all --port-only
 
 ### Reproducible projector observations
 
+#### Fractional sprite positions
+
+```sh
+uv run --locked director64 oracle --game all --refresh \
+  --probe rounding-seven --probe rounding-eight --probe coordinate-rounding
+```
+
+All three projectors ran under Debian Wine 8.0 with the Windows 7 setting.
+The table lists the loaded DIRAPI and IML32 versions. The Birthday launcher
+reported 9.0r383 and PROJ reported 9.0r371.
+
+| Probe | Host | Playback DLLs |
+| --- | --- | --- |
+| `rounding-seven` | Löwenzahn 4, LOEWE4.EXE | 7.0.2r85 |
+| `rounding-eight` | Löwenzahn 5, LWENZAHN.EXE | 8.0r187 |
+| `coordinate-rounding` | Findus Birthday, PF3.EXE | 8.5.1r104 |
+
+On puppet sprite 15, write x to locH and −x to locV, then assign
+point(x, −x) to loc. For x in 18.25, 18.5, 18.75, 19.5, 127.9 and 254.8
+both forms read back 18, 19, 19, 20, 128 and 255 horizontally and their
+negatives vertically. Halfway cases round away from zero. These observations
+cover axis and point assignments only. ScummVM at clean commit
+`41ac2b31847622d0662d22c03fe6979e3b43cfbc` uses integer conversion for
+the axes in `engines/director/lingo/lingo-the.cpp`. Its `lingo.cpp`
+truncates floats for these versions. Director64 follows the projector results.
+The source-free oracle test pins the readbacks. The native compositor test
+also checks rendering, hit boundaries and invalid writes.
+
+#### Other projector probes
+
 The probe files supply the inputs. `tests/test_oracle.py` records the expected
 values and event order. The D8.5 runs used the Birthday projector under
 Wine with the Windows 7 profile and DIRAPI and IML32 version 8.5.1r104.

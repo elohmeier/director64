@@ -381,6 +381,29 @@ int main(void) {
   assert(pixel(22, 10) == 0x00ff00);
   assert(pixel(17, 10) == 0x302010);
 
+  // Fractional locH moves the rendered film as well as the hit rectangle.
+  lv_t film = lv_make(LV_SPRITE, 3);
+  lv_set(&values, NULL, "locH", film, lv_float(20.5));
+  wc_render(&compositor, &director, 0, 0, false, 0);
+  assert(pixel(19, 10) == 0x302010 && pixel(20, 10) == 0x0000ff);
+  assert(pixel(23, 10) == 0x00ff00);
+  lv_set(&values, NULL, "locH", film, lv_num(20));
+  lv_t button = lv_make(LV_SPRITE, 2);
+  lv_set(&values, NULL, "visible", button, lv_num(1));
+  assert(dg_hit(&director, 174, 90) == 2);
+  lv_set(&values, NULL, "loc", button, lv_point(&values, 200.5, 100.75));
+  assert(dg_hit(&director, 174, 90) == 0 && dg_hit(&director, 175, 91) == 2);
+  assert(dg_hit(&director, 294, 150) == 2 && dg_hit(&director, 295, 150) == 0);
+  lv_set(&values, NULL, "loc", button, lv_point(&values, 10, 2147483648.0));
+  assert(values.failed && strstr(values.error, "integer out of range"));
+  assert(lv_recover_script(&values));
+  lv_set(&values, NULL, "locH", button, lv_float(NAN));
+  assert(values.failed && lv_recover_script(&values));
+  assert(lv_get(&values, NULL, "locH", button) == lv_num(201));
+  assert(lv_get(&values, NULL, "locV", button) == lv_num(101));
+  lv_set(&values, NULL, "loc", button, lv_point(&values, 200, 100));
+  lv_set(&values, NULL, "visible", button, lv_num(0));
+
   // 3. Lingo call(#openPopUp, propList) dispatches to every proplist value.
   lv_t inst_a = lv_instance(&values, lv_make(LV_SCRIPT, DG_ID(1, 1, 2)));
   lv_t inst_b = lv_instance(&values, lv_make(LV_SCRIPT, DG_ID(1, 1, 2)));

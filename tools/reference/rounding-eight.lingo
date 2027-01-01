@@ -1,0 +1,25 @@
+-- Synthetic fractional positions on a puppet.
+global out
+out = new(xtra("fileio"))
+out.createFile("C:\rounding-eight.txt")
+out.openFile("C:\rounding-eight.txt", 2)
+-- begin projector host
+probeWindow = window("director64-score-test")
+probeWindow.fileName = "D:\DATA\FZ\FZ.DCR"
+probeWindow.open()
+tell probeWindow
+-- end projector host
+puppetSprite(15, TRUE)
+repeat with x in [18.25, 18.5, 18.75, 19.5, 127.9, 254.8]
+  sprite(15).locH = x
+  sprite(15).locV = 0 - x
+  directH = sprite(15).locH
+  directV = sprite(15).locV
+  sprite(15).loc = point(x, 0 - x)
+  out.writeString(string([directH, directV, sprite(15).locH, sprite(15).locV]) & RETURN)
+end repeat
+puppetSprite(15, FALSE)
+-- begin projector host
+end tell
+-- end projector host
+out.closeFile()
