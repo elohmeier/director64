@@ -77,12 +77,15 @@ def expect(state: dict, expected: dict) -> None:
             raise ValueError(f"{path}: expected {wanted!r}, got {actual!r}")
 
 
-def run_script(game: GameSpec, plan: dict, output: Path) -> dict:
+def run_script(game: GameSpec, plan: dict, output: Path, *, date=None) -> dict:
     from ..web import probe_path
 
     output.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    if date:
+        env["DIRECTOR64_PROBE_DATE"] = date
     probe = Probe(probe_path(game), game.data["port"]["entry_movie"],
-                  output / "stderr.txt", os.environ.copy())
+                  output / "stderr.txt", env, timeout=600)
     states, checkpoints = [], []
 
     def read(state):
@@ -270,7 +273,7 @@ def environment() -> dict:
             "rendered": True}
 
 
-def run_case(game, plan, output, timeout, baseline, slowdown, memory_growth):
+def run_case(game, plan, output, timeout, baseline, slowdown, memory_growth, *, date=None):
     output.mkdir(parents=True, exist_ok=True)
     metrics = output / "metrics"
     metrics.mkdir(exist_ok=True)
@@ -289,7 +292,8 @@ def run_case(game, plan, output, timeout, baseline, slowdown, memory_growth):
         report["environment"]["calendar_date"] = datetime.now().astimezone().isoformat()[:10]
     site = game.dist / "web/build.json"
     if site.is_file():
-        report["build"] = json.loads(site.read_text())
+        from .routes import verified_build
+        report["build"] = verified_build(game)
     report["runner_sha256"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     harness = game.root / "platforms/web/node"
     report["harness_sha256"] = {name: hashlib.sha256((harness / name).read_bytes()).hexdigest()
@@ -302,10 +306,11 @@ def run_case(game, plan, output, timeout, baseline, slowdown, memory_growth):
                "--source", game.source["id"], plan["name"], "--worker", "--output", str(output),
                "--plan-sha256", report["plan_sha256"]]
     started = time.monotonic()
+    env = os.environ | {"DIRECTOR64_PROBE_METRICS": str(metrics), "DIRECTOR64_PROBE_STRICT": "1"}
+    if date:
+        env["DIRECTOR64_PROBE_DATE"] = date
     with (output / "runner.log").open("w") as log:
-        process = subprocess.Popen(command, stdout=log, stderr=log, start_new_session=True,
-                                   env=os.environ | {"DIRECTOR64_PROBE_METRICS": str(metrics),
-                                                     "DIRECTOR64_PROBE_STRICT": "1"})
+        process = subprocess.Popen(command, stdout=log, stderr=log, start_new_session=True, env=env)
         try:
             code = process.wait(timeout=timeout)
             if code:

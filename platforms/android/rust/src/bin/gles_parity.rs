@@ -44,7 +44,7 @@ mod runner {
     use director64_runtime::web_runtime::{
         d64_boot_rpc, d64_frame, d64_load_package, d64_movie, d64_package_error, d64_pixels,
         d64_probe_render, d64_render, d64_rpc, d64_set_gpu, d64_shutdown, d64_stage_height,
-        d64_stage_width, d64_ticks, web_runtime_host,
+        d64_stage_width, d64_ticks, web_runtime_host, d64_user_cancel, d64_user_request_id,
     };
 
     struct HostPackEntry {
@@ -941,13 +941,20 @@ mod runner {
                     continue;
                 }
 
+                if raw_line == b"document cancel" {
+                    if d64_user_cancel(d64_user_request_id()) == 0 {
+                        eprintln!("no pending document");
+                        return ExitCode::FAILURE;
+                    }
+                    raw_line = b"step 1 0 0 0".to_vec();
+                }
                 // Truncate at first embedded NUL if any, matching C fgets/d64_rpc.
                 if let Some(pos) = raw_line.iter().position(|&b| b == 0) {
                     raw_line.truncate(pos);
                 }
                 raw_line.push(0);
                 let resp = d64_rpc(raw_line.as_ptr().cast::<c_char>());
-                if resp.is_null() {
+                if resp.is_null() || *resp == 0 {
                     let _ = out.write_all(b"{\"error\":\"unknown command\"}\n");
                 } else {
                     let _ = out.write_all(CStr::from_ptr(resp).to_bytes());

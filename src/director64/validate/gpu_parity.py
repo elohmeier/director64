@@ -1,7 +1,7 @@
 """Layer-2 headless Mesa OpenGL ES 3.0 vs CPU compositor parity checker.
 
-Builds a native Linux runner (`tools/director/gles_parity.c`) linking the real
-game runtime + the real Android GLES3 compositor (`platforms/android/jni/gl_renderer.c`)
+Builds a native Linux runner (`gles_parity.rs`) linking the real
+game runtime + the real Android GLES3 compositor (`platforms/android/rust/src/gl_renderer.rs`)
 against system Mesa `libEGL` + `libGLESv2`, drives it across authored journeys,
 visual routes, and BFS-explored rooms, and compares every GPU-composited and
 GPU-presented frame pixel-for-pixel against a pure-CPU reference compositor.
@@ -20,8 +20,9 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from ..project import GameSpec, repository
+from ..project import GameSpec
 from ..runtime_build import profile_rust
+from . import routes as replay
 from .scan import rgba_to_rgb, save_rgb_png
 
 
@@ -197,6 +198,8 @@ class ParitySession:
             err = self._read_stderr()
             raise RuntimeError(f"gles-parity exited on {line!r}:\n{err[-800:]}")
         data = json.loads(resp)
+        if data.get("error"):
+            raise RuntimeError(data["error"])
         if "movie" in data and "frame" in data and "gpu_rendered" not in data:
             self.last_state = data
             require_playback(data, line.split()[0])
@@ -324,43 +327,6 @@ class ParitySession:
         self._stderr.close()
 
 
-def _matches_expect(state: dict, expect: dict) -> bool:
-    for k, want in expect.items():
-        got = state.get(k)
-        if isinstance(want, dict):
-            if "gte" in want and not (isinstance(got, int | float) and got >= want["gte"]):
-                return False
-            if "lte" in want and not (isinstance(got, int | float) and got <= want["lte"]):
-                return False
-            if "ne" in want and got == want["ne"]:
-                return False
-        elif got != want:
-            return False
-    return True
-
-
-def _run_route_step(session: ParitySession, step: dict) -> None:
-    if "when" in step and not _matches_expect(session.last_state, step["when"]):
-        return
-    if "command" in step:
-        session.cmd(str(step["command"]))
-    elif "idle" in step or "step" in step:
-        session.step(int(step.get("idle", step.get("step", 0))))
-    elif "sprite" in step:
-        session.click_sprite(int(step["sprite"]), settle=int(step.get("settle", 60)))
-    elif "click" in step:
-        x, y = step["click"]
-        session.click(int(x), int(y), settle=int(step.get("settle", 60)))
-    if "wait" in step:
-        target = step["wait"]
-        limit = int(step.get("ticks", 6000))
-        elapsed = 0
-        while elapsed < limit and not _matches_expect(session.last_state, target):
-            chunk = min(60, limit - elapsed)
-            session.step(chunk)
-            elapsed += chunk
-
-
 def _discover_hotspots(session: ParitySession) -> list[tuple[int, int, str]]:
     base = session.step(1, 2, 2, 0).get("cursor", {}).get("hash")
     candidates: list[tuple[int, int, str]] = []
@@ -409,7 +375,7 @@ def run_gpu_parity(
         raise ValueError(
             f"missing web build at {site_dir}; run `director64 web --game {game.slug}` first"
         )
-    build = json.loads((site_dir / "build.json").read_text(encoding="utf-8"))
+    build = replay.verified_build(game)
     stage_w = int(build["game"].get("stage_width") or build["game"].get("width") or 800)
     stage_h = int(build["game"].get("stage_height") or build["game"].get("height") or 600)
 
@@ -418,33 +384,21 @@ def run_gpu_parity(
     out_dir.mkdir(parents=True, exist_ok=True)
     mismatch_dir = out_dir / "mismatches"
 
-    routes: list[tuple[str, list[dict]]] = []
-    jpath = repository() / "games" / game.slug / "journeys.json"
-    if jpath.exists():
-        jdata = json.loads(jpath.read_text(encoding="utf-8"))
-        for j in jdata.get("journeys", ()):
-            if j.get("steps"):
-                routes.append((f"journey:{j['name']}", list(j["steps"])))
-    for vpath in sorted((repository() / "games" / game.slug).glob("visual*.json")):
-        vdata = json.loads(vpath.read_text(encoding="utf-8"))
-        if vdata.get("steps"):
-            routes.append((f"route:{vpath.stem}", list(vdata["steps"])))
-    if not routes:
-        routes.append(("boot", [{"step": 180, "label": "boot"}]))
-
+    routes, failed = replay.resolve(game, out_dir)
+    completed = []
     visited_movies: set[str] = set()
     mismatches: list[ParityMismatch] = []
     samples = Counter()
     uncovered = []
 
-    def _sample_parity(sess: ParitySession, ctx: str, *, include_cursor: bool = True) -> None:
+    def _sample_parity(sess: ParitySession, ctx: str, count=sample_frames, advance=None) -> None:
         before = samples["gpu"]
         st = sess.state()
         visited_movies.add(str(st.get("movie", "")))
-        for k in range(sample_frames):
+        for k in range(count):
             if k > 0:
-                sess.step(sample_stride)
-            shown = include_cursor and (k == sample_frames - 1)
+                sess.cmd(advance or f"step {sample_stride} 0 0 0")
+            shown = k == count - 1
             px, py = (sess.width // 2, sess.height // 2) if shown else (0, 0)
             m = sess.check_parity(
                 f"{ctx}_f{k}" + ("_cursor" if shown else ""),
@@ -469,7 +423,13 @@ def run_gpu_parity(
         sess = ParitySession(binary, site_dir, stage_w, stage_h)
         try:
             for idx, step in enumerate(steps):
-                _run_route_step(sess, step)
+                prefix, count, advance = replay.split_tail(
+                    step["command"], sample_frames if "label" in step else 1, sample_stride
+                )
+                sess.cmd(prefix)
+                if "label" in step:
+                    _sample_parity(sess, f"{rname}/{step['label']}", count, advance)
+                replay.verify_step(sess.last_state, step)
                 cur_movie = str(sess.last_state.get("movie", ""))
                 if cur_movie:
                     visited_movies.add(cur_movie)
@@ -478,8 +438,10 @@ def run_gpu_parity(
                         seed_prefixes[cur_movie]
                     ):
                         seed_prefixes[cur_movie] = prefix
-                if "label" in step:
-                    _sample_parity(sess, f"{rname}/{step['label']}")
+            completed.append({"route": rname, "commands_sha256": replay.command_hash(steps),
+                              "checkpoints": [s["label"] for s in steps if "label" in s]})
+        except (RuntimeError, ValueError) as exc:
+            failed.append({"route": rname, "step": idx, "error": str(exc)})
         finally:
             sess.close()
 
@@ -503,7 +465,7 @@ def run_gpu_parity(
             path: list[tuple[int, int, str]],
         ) -> str:
             for step in prelude_steps:
-                _run_route_step(sess, step)
+                replay.verify_step(sess.cmd(step["command"]), step)
             cur = str(sess.state().get("movie", ""))
             for px, py, _lbl in path:
                 nxt = _click_wait_movie(sess, px, py, cur)
@@ -571,6 +533,8 @@ def run_gpu_parity(
 
     report = {
         "game": game.slug,
+        "routes": completed,
+        "route_failures": failed,
         "tolerance": tol,
         "visited_movies": sorted(m for m in visited_movies if m),
         "checks_run": samples["gpu"] + samples["cpu_fallback"],
@@ -623,6 +587,10 @@ def main(game: GameSpec, argv: list[str] | None = None) -> int:
     print(f"sample counts: {report['sample_counts']}")
     for ctx in report["uncovered_windows"]:
         print(f"  [NO GPU SCENE] {ctx}")
+    for error in report["route_failures"]:
+        print(f"  [FAILED] {error}")
+    if report["route_failures"]:
+        return 1
     if args.strict and (report["mismatch_count"] or not report["gpu_frames"]
                         or report["uncovered_windows"]):
         return 1

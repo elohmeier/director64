@@ -32,6 +32,7 @@ from pathlib import Path
 
 from .. import api_spec as _api_spec
 from ..project import GameSpec, repository
+from . import routes as replay
 from .probe import state_line
 
 GRID_COLS = 8
@@ -2014,6 +2015,7 @@ class ProbeSession:
         x: int = 0,
         y: int = 0,
         sweep_pointer: bool = False,
+        advance: str | None = None,
         anomaly_dir: Path | None = None,
     ) -> list[GlitchFinding]:
         """Step single ticks and run flicker, oscillation, dropout, and flash detectors."""
@@ -2038,7 +2040,7 @@ class ProbeSession:
             if i + 1 < ticks:
                 px = (120 + (i * 19) % max(1, self.width - 240)) if sweep_pointer else x
                 py = (self.height * 2 // 3) if sweep_pointer else y
-                self.step(1, px, py, 0, context=context)
+                self.cmd(advance or f"step 1 {px} {py} 0", context=context)
 
         findings: list[GlitchFinding] = []
         findings.extend(detect_film_oscillations(samples, context))
@@ -2104,102 +2106,6 @@ class ProbeSession:
         self._stderr.close()
 
 
-def _matches_condition(state: dict, target: dict) -> bool:
-    for k, expected in target.items():
-        val = state.get(k)
-        if isinstance(expected, dict):
-            if "gte" in expected and (val or 0) < expected["gte"]:
-                return False
-            if "lte" in expected and (val or 0) > expected["lte"]:
-                return False
-            if "ne" in expected and str(val).upper() == str(expected["ne"]).upper():
-                return False
-        elif str(val).upper() != str(expected).upper():
-            return False
-    return True
-
-
-def _run_step(
-    session: ProbeSession,
-    step: dict,
-    context: str,
-    watch_transitions: bool,
-    anomaly_dir: Path | None,
-) -> list[GlitchFinding]:
-    """Execute one journey/visual step, sampling transitions if requested."""
-    findings: list[GlitchFinding] = []
-    if "when" in step and not _matches_condition(session.last_state, step["when"]):
-        return findings
-    before_movie = session.last_state.get("movie", "")
-    if "idle" in step or "step" in step:
-        ticks = int(step.get("idle", step.get("step", 0)))
-        if watch_transitions and ticks >= 60:
-            head = min(24, ticks)
-            findings.extend(
-                session.sample_window(head, f"{context}:idle_head", anomaly_dir=anomaly_dir)
-            )
-            if ticks > head:
-                session.step(ticks - head, context=context)
-        else:
-            session.step(ticks, context=context)
-    elif "command" in step:
-        session.cmd(str(step["command"]), context=context)
-    elif "sprite" in step:
-        sp = int(step["sprite"])
-        settle = int(step.get("settle", 0))
-        pt = session.cmd(f"point {sp}", context=context).get("point")
-        if pt:
-            session.click(int(pt[0]), int(pt[1]), settle=0, context=context)
-            if watch_transitions and settle >= 30:
-                findings.extend(
-                    session.sample_window(
-                        min(30, settle), f"{context}:sp{sp}", anomaly_dir=anomaly_dir
-                    )
-                )
-                if settle > 30:
-                    session.step(settle - 30, context=context)
-            elif settle > 0:
-                session.step(settle, context=context)
-    elif "click" in step:
-        x, y = int(step["click"][0]), int(step["click"][1])
-        settle = int(step.get("settle", 0))
-        session.click(x, y, settle=0, context=context)
-        if watch_transitions and settle >= 30:
-            findings.extend(
-                session.sample_window(
-                    min(30, settle), f"{context}:click_{x}_{y}", anomaly_dir=anomaly_dir
-                )
-            )
-            if settle > 30:
-                session.step(settle - 30, context=context)
-        elif settle > 0:
-            session.step(settle, context=context)
-
-    if "wait" in step:
-        target = step["wait"]
-        max_ticks = int(step.get("ticks", 18000))
-        elapsed = 0
-        chunk = 30
-        while elapsed < max_ticks:
-            st = session.state()
-            if _matches_condition(st, target):
-                break
-            prev_m = st.get("movie", "")
-            nxt = session.step(chunk, context=context)
-            elapsed += chunk
-            if watch_transitions and nxt.get("movie", "") != prev_m:
-                mname = nxt.get("movie")
-                findings.extend(
-                    session.sample_window(18, f"{context}:enter_{mname}", anomaly_dir=anomaly_dir)
-                )
-    elif watch_transitions and session.last_state.get("movie", "") != before_movie:
-        mname = session.last_state.get("movie")
-        findings.extend(
-            session.sample_window(18, f"{context}:switch_{mname}", anomaly_dir=anomaly_dir)
-        )
-    return findings
-
-
 def _discover_hotspots(session: ProbeSession) -> list[tuple[int, int, str]]:
     """Find interactive hotspots on the current screen by probing cursor changes."""
     # Park pointer at corner to establish the neutral cursor hash.
@@ -2252,7 +2158,7 @@ def scan_game(
         raise ValueError(
             f"missing web build at {site_dir}; run `director64 web --game {game.slug}` first"
         )
-    build = json.loads((site_dir / "build.json").read_text(encoding="utf-8"))
+    build = replay.verified_build(game)
     entry_movie = build["game"]["entry_movie"]
     stage_w = int(build["game"].get("stage_width") or build["game"].get("width") or 800)
     stage_h = int(build["game"].get("stage_height") or build["game"].get("height") or 600)
@@ -2286,23 +2192,12 @@ def scan_game(
     total_movies = 0
     if model_path.is_file():
         model_meta = json.loads(model_path.read_text(encoding="utf-8"))
-        total_movies = len(model_meta.get("movies", ()))
+        total_movies = sum(m["name"].upper().endswith((".DXR", ".DIR", ".DCR"))
+                           for m in model_meta.get("movies", ()))
 
     # 2. Collect authored journeys & visual routes
-    routes: list[tuple[str, list[dict]]] = []
-    jpath = repository() / "games" / game.slug / "journeys.json"
-    if jpath.exists():
-        jdata = json.loads(jpath.read_text(encoding="utf-8"))
-        for j in jdata.get("journeys", ()):
-            if j.get("steps"):
-                routes.append((f"journey:{j['name']}", list(j["steps"])))
-    for vpath in sorted((repository() / "games" / game.slug).glob("visual*.json")):
-        vdata = json.loads(vpath.read_text(encoding="utf-8"))
-        if vdata.get("steps"):
-            routes.append((f"route:{vpath.stem}", list(vdata["steps"])))
-    if not routes:
-        routes.append(("boot", [{"step": 180, "label": "boot"}]))
-
+    routes, failed = replay.resolve(game, out_dir, date)
+    completed = []
     visited_movies: set[str] = set()
     visits: list[dict] = []
     # Map each movie reached along authored routes to the shortest step prefix
@@ -2319,8 +2214,16 @@ def scan_game(
                 for idx, step in enumerate(steps):
                     lbl = step.get("label") or f"step{idx}"
                     ctx = f"{rname}/{lbl}"
-                    findings.extend(_run_step(session, step, ctx, True, anomaly_dir))
-                    st = session.state()
+                    prefix, count, advance = replay.split_tail(
+                        step["command"], window_ticks if "label" in step else 1
+                    )
+                    session.cmd(prefix, context=ctx)
+                    if "label" in step:
+                        findings.extend(session.sample_window(
+                            count, ctx, advance=advance, anomaly_dir=anomaly_dir
+                        ))
+                    st = session.last_state
+                    replay.verify_step(st, step)
                     cur_movie = str(st.get("movie", ""))
                     if cur_movie:
                         visited_movies.add(cur_movie)
@@ -2330,14 +2233,6 @@ def scan_game(
                         ):
                             seed_prefixes[cur_movie] = prefix
                     if "label" in step:
-                        findings.extend(
-                            session.sample_window(
-                                window_ticks,
-                                f"{ctx}:sample",
-                                sweep_pointer=True,
-                                anomaly_dir=anomaly_dir,
-                            )
-                        )
                         visits.append(
                             {
                                 "session": rname,
@@ -2348,10 +2243,13 @@ def scan_game(
                                 "idle_count": session.idle_list_count(),
                             }
                         )
+                completed.append({"route": rname, "commands_sha256": replay.command_hash(steps),
+                                  "checkpoints": [s["label"] for s in steps if "label" in s]})
                 findings.extend(session.runtime_failures)
                 findings.extend(session.script_error_findings())
                 findings.extend(session.native_trace_findings(rname))
-            except RuntimeError as exc:
+            except (RuntimeError, ValueError) as exc:
+                failed.append({"route": rname, "step": idx, "error": str(exc)})
                 st = session.last_state
                 findings.append(
                     GlitchFinding(
@@ -2406,8 +2304,8 @@ def scan_game(
                 prelude_steps: list[dict],
                 path: list[tuple[int, int, str]],
             ) -> str:
-                for idx, step in enumerate(prelude_steps):
-                    _run_step(sess, step, f"explore/prelude{idx}", False, None)
+                for step in prelude_steps:
+                    replay.verify_step(sess.cmd(step["command"]), step)
                 cur = str(sess.state().get("movie", ""))
                 for step_i, (px, py, plbl) in enumerate(path):
                     nxt = _click_and_wait_movie(
@@ -2563,6 +2461,8 @@ def scan_game(
         "date": date,
         "visited_movies": visited_sorted,
         "total_movies": total_movies,
+        "routes": completed,
+        "route_failures": failed,
         "coverage_ratio": round(len(visited_sorted) / total_movies, 4) if total_movies else None,
         "finding_count": len(deduped),
         "error_count": sum(1 for f in deduped if f.severity == "error"),
@@ -2620,4 +2520,6 @@ def main(game: GameSpec, argv: list[str] | None = None) -> int:
         print(f"  [{sev:7}] {item['kind']:24} {item['movie']} f{item['frame']}: {item['summary']}")
     out_path = (args.output or (game.work / "scan")) / "scan-report.json"
     print(f"report: {out_path}")
-    return 1 if (args.strict and report["error_count"] > 0) else 0
+    for error in report["route_failures"]:
+        print(f"  [FAILED] {error}")
+    return int(bool(report["route_failures"]) or (args.strict and report["error_count"] > 0))

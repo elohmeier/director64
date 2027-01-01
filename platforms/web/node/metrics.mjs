@@ -29,6 +29,8 @@ export function probeMetrics(directory = process.env.DIRECTOR64_PROBE_METRICS) {
         wasm_bytes: module.HEAPU8.byteLength,
         movie: module._d64_movie ? module.UTF8ToString(module._d64_movie()) : "",
         frame: module._d64_frame?.() ?? 0,
+        tick: module._d64_ticks?.(),
+        save_generation: module._d64_save_generation?.(),
         script_errors: module._d64_script_errors?.() ?? 0,
         render_work: module._d64_render_work_json
           ? JSON.parse(module.UTF8ToString(module._d64_render_work_json())) : null,
