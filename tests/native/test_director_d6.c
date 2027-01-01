@@ -48,10 +48,12 @@ static const dg_member_t members[]={
 static const dg_member_t shared_members[]={
   {.id=0x410005,.number=5,.cast=1,.type=1,.width=10,.height=10,.name="Willy"},
   {.id=0x410006,.number=6,.cast=1,.type=1,.width=14,.height=11,.name="Next drawing"},
+  {.id=0x410007,.number=7,.cast=1,.type=3,.name="Terrain",.text="\x05\xef\xa3\xbf\x07"},
+  {.id=0x410008,.number=8,.cast=1,.type=3,.name="Caption",.text="Logo \xef\xa3\xbf"},
 };
 static const dg_cast_t shared_casts[]={{.name="External",.file=2,.cast=1}};
 static const dg_movie_t shared_movie={.code=&shared_code,.id=2,.tempo=30,.cast_count=1,
-  .casts=shared_casts,.member_count=2,.members=shared_members};
+  .casts=shared_casts,.member_count=4,.members=shared_members};
 static const dg_behavior_t behaviors[]={{0x210001,"[#counter:7]"},{0x210002,""}};
 static const dg_delta_t deltas[]={{.channel=6,.mask=DG_ALL,
   .value={.member=0x210003,.type=16,.behaviors=behaviors,.behavior_count=2}}};
@@ -89,6 +91,13 @@ static void data_contracts(void) {
   lv_t byte=lv_chunk(&r,"char",r.roots[1],lv_num(7),lv_num(7));
   assert(lv_numeric(call("chartonum",1,&byte))==255);
   assert(!memcmp(lv_cstr(&r,r.roots[1]),raw,sizeof(raw)));
+  lv_t terrain=lv_get(&r,NULL,"text",lv_make(LV_MEMBER,0x410007));
+  r.roots[1]=lv_binary(&r,"&",terrain,r.roots[0]);
+  const unsigned char combined[]={5,240,7,0,255,16,0,32};
+  assert(lv_chunk_count(&r,"char",r.roots[1])==sizeof(combined));
+  assert(!memcmp(lv_cstr(&r,r.roots[1]),combined,sizeof(combined)));
+  lv_t caption=lv_get(&r,NULL,"text",lv_make(LV_MEMBER,0x410008));
+  assert(!strcmp(lv_cstr(&r,caption),"Logo \xef\xa3\xbf"));
   r.roots[0]=lv_literal(&r,"[rect(1,2,3,4),point(-2,3)]");
   assert(r.objects[lv_id(lv_at(&r,r.roots[0],1))].geometry==4);
   assert(lv_type(lv_literal(&r,"point(alert(1),2)"))==LV_VOID);

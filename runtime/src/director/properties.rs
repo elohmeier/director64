@@ -80,6 +80,24 @@ use crate::c_helpers::{
     write_c_buf,
 };
 
+fn macroman_control_bytes(text: &[u8]) -> Option<Vec<u8>> {
+    let text = std::str::from_utf8(text).ok()?;
+    if !text.bytes().any(|b| b < b' ' && !b.is_ascii_whitespace())
+        || !text.contains('\u{f8ff}')
+        || !text.chars().all(|c| c < ' ' || c == '\u{f8ff}')
+    {
+        return None;
+    }
+    // The converter keeps NUL-bearing fields as bytes. Older cast members can
+    // also contain NUL-free control data, with MacRoman byte F0 decoded as the
+    // Apple logo. Recover those bytes before byte-string operations see them.
+    Some(
+        text.chars()
+            .map(|c| if c == '\u{f8ff}' { 0xf0 } else { c as u8 })
+            .collect(),
+    )
+}
+
 #[inline]
 fn dg_p_d7_up(p: &dg_profile_t) -> bool {
     p.version >= 700
@@ -1127,19 +1145,18 @@ pub unsafe extern "C" fn dg_get_value(
                             return (*r).roots[DG_FIELD_TEXT_ROOT as usize + i];
                         }
                     }
-                    return if !m.is_null() && (*m).text_bytes != 0 {
-                        lv_bytes(r, (*m).text as *const c_void, (*m).text_bytes)
-                    } else {
-                        lv_text(
-                            r,
-                            if !m.is_null() && !(*m).text.is_null() {
-                                (*m).text
-                            } else {
-                                c"".as_ptr()
-                            },
-                            false,
-                        )
-                    };
+                    if m.is_null() || (*m).text.is_null() {
+                        return lv_text(r, c"".as_ptr(), false);
+                    }
+                    if (*m).text_bytes != 0 {
+                        return lv_bytes(r, (*m).text as *const c_void, (*m).text_bytes);
+                    }
+                    if (*d).profile.version == 600 && !(*m).editable {
+                        if let Some(bytes) = macroman_control_bytes(cstr_bytes((*m).text)) {
+                            return lv_bytes(r, bytes.as_ptr().cast(), bytes.len() as u32);
+                        }
+                    }
+                    return lv_text(r, (*m).text, false);
                 }
                 let i = dg_field(d, oid);
                 return if i >= 0 {
