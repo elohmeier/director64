@@ -146,6 +146,8 @@ def main(argv=None):
         "--backend wine|windows --align offset|dtw --port-audio FILE --browser-capture DIR "
         "--start SECONDS --fps N --dense --window SECONDS --tolerance N --persist FRACTION "
         "--output DIR",
+        "breadth": "Options: --inputs DIR --inputs-only --output DIR --jobs N "
+        "--minimum PERCENT --date DATE",
         "scan": "Options: --window-ticks N --no-explore --max-rooms N --strict --output DIR "
         "(automated glitch, flicker, transition-flash, script-error, and leak scan)",
         "gpu-parity": "Options: --tol N --sample-frames N --sample-stride N --no-explore "
@@ -186,6 +188,7 @@ def main(argv=None):
         "metamorphic",
         "android-validate",
         "compare",
+        "breadth",
         "scan",
         "gpu-parity",
         "ref-audit",
@@ -233,6 +236,12 @@ def main(argv=None):
             game.activate()
             game.require_port()
             return assess(game, remaining)
+        if args.command == "breadth":
+            from .validate.breadth import main as breadth
+
+            if args.source:
+                raise ValueError("breadth uses the default edition of each selected game")
+            return breadth(args.game, remaining)
         if args.command == "journey" and args.game == "all":
             from .validate.journeys import main as journeys
 

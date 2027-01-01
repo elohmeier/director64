@@ -77,6 +77,7 @@ Every game command takes `--game <slug>` and optionally `--source <id>`.
 | `director64 fuzz` | Randomized input against the web build's probe ([docs/fuzzing.md](docs/fuzzing.md)) |
 | `director64 playtest` | [Record, replay and minimize a local glitch](docs/playtesting.md) |
 | `director64 parity` | Compare two builds state by state |
+| `director64 breadth` | Measure [movie visits and handler coverage](docs/journeys.md#movie-visit-coverage) separately from gameplay outcomes |
 | `director64 journey` | Run regression journeys with timing and memory reports (`--game all` for every port) |
 | `director64 reference` | Capture original projectors and synthetic experiments under Wine |
 | `director64 compare` | Find persistent image differences between the port and the original projector under Wine ([validation](docs/validation.md#original-projector-image-comparison)) |

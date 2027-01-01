@@ -142,7 +142,7 @@ def verify_sessions(game, plan, folder, date, timeout):
     return sessions
 
 
-def resolve(game, output: Path, date: str | None = None) -> tuple[list, list]:
+def resolve(game, output: Path, date: str | None = None, *, extra_plans=()) -> tuple[list, list]:
     """Only import successful live executions. Keep each session independently replayable."""
     if not output.resolve().is_relative_to((game.root / "build").resolve()):
         raise ValueError("route evidence must stay under build/")
@@ -151,6 +151,7 @@ def resolve(game, output: Path, date: str | None = None) -> tuple[list, list]:
     sources = [("journey:" + p["name"], p) for p in journeys.plans(game)]
     for path in sorted(game.directory.glob("visual*.json")):
         sources.append(("route:" + path.stem, json.loads(path.read_text())))
+    sources.extend(("breadth:" + p["name"], p) for p in extra_plans)
     for name, plan in sources:
         folder = output / "routes" / name.replace(":", "-")
         try:

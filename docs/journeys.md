@@ -18,6 +18,21 @@ game and the suite continues. `--source` selects an edition for one game;
 saves; explicit reboots retain that session's saves and never touch the
 browser's or Android player's saves.
 
+## Movie visit coverage
+
+Run the default journeys, visual routes and optional per-game `breadth.json` cases on verified web builds. Each extra case follows the journey format and needs an explicit outcome check. A resolved case is replayed from the entry movie with rendering and coverage diagnostics enabled. The checked-in cases exercise selected regressions. Reaching the full campaign percentage also requires local player inputs.
+
+```sh
+mise run build-web-all --workers 4
+uv run --locked director64 breadth --game all --jobs 6 --minimum 95
+```
+
+The percentage uses distinct game and movie pairs. All converted DXR, DIR and DCR scores in each selected port's default edition count toward the denominator, including alternate launchers and platform variants. The 20-port inventory has 744 movies, so the 95% threshold is 707. A visit requires a returned playback state, an executed score span, or a sprite draw from the movie's own score. A shared cast, asset request or failed attempt to enter a movie earns no credit. The report lists movies seen only through draws separately. Offscreen window snapshots are listed under `window_pictures`. The snapshot event alone earns no credit. Handler counts use the defining movie or cast, cast name, member, script type and handler name.
+
+Include additional local player inputs with `--inputs DIR`, organized as `DIR/<game>/*.json`. Use `--inputs-only` to replay just those files. These inputs stay private. Each JSON object contains `date` (ISO calendar date) and `commands` (a list of ordinary probe player commands). Optional fields are `source` (edition SHA-256), `seed` (default 42), `shortcut` (true when using a built-in game shortcut) and `expect` (a final journey assertion). A reboot retains the current session's saves. Each input starts with erased saves. Movie selectors, injected saves and arbitrary probe commands are rejected.
+
+Results go to `build/validation/breadth` by default. Choose a fresh directory under `build/` with `--output` to retain independent runs. The summary distinguishes visits, movies reached on at least one error-free route, movies seen only with declared shortcuts, handler hits and assertion results. A failed route retains credit for visits already observed. The expectation counts describe session-end assertions, including replay checks of the resolved movie, frame and tick. A runtime failure that prevents a required assertion from running counts as a failed expectation. The command exits unsuccessfully if the visit threshold is missed, a selected port has no replay, or any plan, assertion or runtime check fails. A successful visit alone establishes neither activity completion nor parity with a retail projector.
+
 ## Coverage
 
 These are representative regression paths, not complete-game walkthroughs.

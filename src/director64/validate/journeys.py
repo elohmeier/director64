@@ -22,10 +22,10 @@ from .fuzz import Probe, ProbeFailure
 from .render_work import summarize as summarize_render_work
 
 
-def plans(game: GameSpec) -> list[dict]:
-    path = game.directory / "journeys.json"
+def plans(game: GameSpec, filename: str = "journeys.json") -> list[dict]:
+    path = game.directory / filename
     if not path.is_file():
-        raise ValueError(f"{game.slug}: missing journeys.json")
+        raise ValueError(f"{game.slug}: missing {filename}")
     data = json.loads(path.read_text())
     if data.get("schema_version") != 1 or not data.get("journeys"):
         raise ValueError(f"{path}: expected schema_version 1 and nonempty journeys")

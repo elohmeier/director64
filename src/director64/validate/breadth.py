@@ -1,0 +1,291 @@
+"""Measure movie visits in rendered, entry-point replays of private player inputs."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+from itertools import repeat
+from pathlib import Path
+
+from .. import web
+from ..project import GameSpec, repository
+from . import journeys, routes
+from .fuzz import Probe, ProbeFailure, player_commands
+
+
+def inventory(game):
+    model = json.loads((game.work / "model.json").read_text())
+    movies = {
+        m["name"] for m in model["movies"] if m["name"].upper().endswith((".DXR", ".DCR", ".DIR"))
+    }
+    program = json.loads((game.work / "program.json").read_text())
+    handlers = {
+        "/".join(str(h[k]) for k in ("movie", "cast", "member", "script_type", "name"))
+        for h in program["handlers"]
+    }
+    return movies, handlers
+
+
+def observe(state, movies, handlers, drawn, pictures):
+    diagnostics = state["diagnostics"]
+    if diagnostics["incomplete"]:
+        raise ValueError("incomplete diagnostic capture")
+    movies.add(state["movie"])
+    for feature in diagnostics["features"]:
+        if feature.startswith("span/"):
+            movies.add(feature[5:].rsplit("/", 1)[0])
+        elif feature.startswith("draw/"):
+            # draw_sprite emits the active director's movie, not the cast
+            # that owns the member. Linked scores can play inside a parent.
+            drawn.add(feature[5:].rsplit("/", 2)[0])
+        elif feature.startswith("window-picture/"):
+            pictures.add(feature.removeprefix("window-picture/"))
+        elif feature.startswith("handler/"):
+            handlers.add(feature[8:])
+
+
+def replay(game, path: Path, log: Path):
+    raw = path.read_bytes()
+    item = json.loads(raw)
+    commands = player_commands(item["commands"], max_commands=65536, max_ticks=10_000_000)
+    if item.get("source", game.source["sha256"]) != game.source["sha256"]:
+        raise ValueError(f"{path}: wrong source edition")
+    if type(item.get("shortcut", False)) is not bool:
+        raise ValueError(f"{path}: shortcut must be a boolean")
+    if "expect" in item and (not isinstance(item["expect"], dict) or not item["expect"]):
+        raise ValueError(f"{path}: expect must be a nonempty object")
+    calendar = date.fromisoformat(item["date"]).isoformat()
+    seed = item.get("seed", 42)
+    if type(seed) is not int or not 0 <= seed <= 0xFFFFFFFF:
+        raise ValueError("invalid seed")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("DIRECTOR64_")}
+    env.update(
+        DIRECTOR64_PROBE_DIAGNOSTICS="coverage",
+        DIRECTOR64_PROBE_DATE=calendar,
+        DIRECTOR64_PROBE_SEED=str(seed),
+    )
+    probe = Probe(web.probe_path(game), game.data["port"]["entry_movie"], log, env, timeout=600)
+    movies, handlers, alerts, drawn, pictures = set(), set(), set(), set(), set()
+    error = None
+    outcome = False if "expect" in item else None
+    state = None
+    try:
+        for index, command in enumerate([None, *commands]):
+            previous = state
+            if command is None:
+                state = probe.receive(120)
+            else:
+                ticks = int(command.split()[1]) if command.startswith(("step ", "pad ")) else 0
+                state = probe.send(command, ticks)
+            observe(state, movies, handlers, drawn, pictures)
+            if state.get("script_errors"):
+                alerts.add(state.get("last_script_error") or "script alert")
+            if state.get("quit") and (
+                index != len(commands) or not item.get("expect", {}).get("quit")
+            ):
+                raise ValueError("unexpected quit")
+        result = probe.close()
+        if result.kind != "ok":
+            raise ProbeFailure(result)
+        if item.get("expect"):
+            journeys.expect(state, item["expect"], previous)
+            outcome = True
+    except ProbeFailure as failure:
+        error = failure.outcome.error or failure.outcome.kind
+    except ValueError as exc:
+        error = str(exc)
+    finally:
+        if not probe.stderr_file.closed:
+            probe.kill()
+    return dict(
+        game=game.slug,
+        source=game.source["sha256"],
+        date=calendar,
+        seed=seed,
+        shortcut=item.get("shortcut", False),
+        sha256=hashlib.sha256(raw).hexdigest(),
+        commands=len(commands),
+        movies=sorted(movies),
+        drawn=sorted(drawn),
+        window_pictures=sorted(pictures),
+        handlers=sorted(handlers),
+        alerts=sorted(alerts),
+        error=error,
+        expectation=outcome,
+        final_movie=state.get("movie") if state else None,
+    )
+
+
+def summarize(movies, handlers, results):
+    """Distinguish exposure, error-free visits and explicit checkpoint results."""
+    primary, drawn, passed, executed, regular = set(), set(), set(), set(), set()
+    pictures = set()
+    for row in results:
+        pictures.update(row.get("window_pictures", ()))
+        primary.update(row["movies"])
+        drawn.update(row["drawn"])
+        executed.update(row["handlers"])
+        if not row.get("shortcut"):
+            regular.update(row["movies"])
+            regular.update(row["drawn"])
+        if not row["error"] and not row["alerts"]:
+            passed.update(row["movies"])
+            passed.update(row["drawn"])
+    observed = (primary | drawn) & movies
+    return {
+        "inventory": len(movies),
+        "visited": len(observed),
+        "primary": sorted(primary & movies),
+        "drawn_only": sorted(observed - primary),
+        "window_pictures": sorted(pictures & movies),
+        "unvisited": sorted(movies - observed),
+        "shortcut_only": sorted(observed - regular),
+        "clean": len(passed & movies),
+        "without_clean_replay": sorted(movies - passed),
+        "handlers": len(handlers & executed),
+        "handler_inventory": len(handlers),
+        "routes": len(results),
+        "failures": sum(bool(r["error"] or r["alerts"]) for r in results),
+        "expectations_passed": sum(r["expectation"] is True for r in results),
+        "expectations_failed": sum(r["expectation"] is False for r in results),
+    }
+
+
+def score(games, minimum):
+    fields = (
+        "inventory",
+        "visited",
+        "clean",
+        "handlers",
+        "handler_inventory",
+        "routes",
+        "failures",
+        "expectations_passed",
+        "expectations_failed",
+    )
+    totals = {key: sum(g[key] for g in games.values()) for key in fields}
+    required = math.ceil(totals["inventory"] * minimum / 100)
+    covered = bool(games) and all(g["routes"] and g["inventory"] for g in games.values())
+    reached = covered and totals["visited"] >= required
+    return totals | {
+        "required": required,
+        "shortcut_only": sum(len(g["shortcut_only"]) for g in games.values()),
+        "drawn_only": sum(len(g["drawn_only"]) for g in games.values()),
+        "coverage_met": reached,
+        "passing": reached and totals["failures"] == 0,
+    }
+
+
+def authored(game, output, calendar):
+    """Run the actual assertions, then measure the resulting input from a fresh boot."""
+    extra = []
+    if (game.directory / "breadth.json").is_file():
+        extra = journeys.plans(game, "breadth.json")
+        for plan in extra:
+            if not any(a.get("expect") for a in plan.get("steps", [])):
+                raise ValueError(f"{game.slug}/{plan['name']}: missing outcome check")
+    sessions, failures = routes.resolve(game, output, calendar, extra_plans=extra)
+    inputs = []
+    for name, steps in sessions:
+        final = steps[-1]["expected"]
+        item = {
+            "commands": [s["command"] for s in steps if s["command"] != "state"],
+            "date": calendar,
+            "source": game.source["sha256"],
+            "expect": {key: final[key] for key in ("movie", "frame", "tick")},
+        }
+        candidate = output / (name.replace(":", "-") + ".json")
+        candidate.write_text(json.dumps(item) + "\n")
+        inputs.append(candidate)
+    return inputs, failures
+
+
+def main(slug, argv):
+    parser = argparse.ArgumentParser(prog="director64 breadth")
+    parser.add_argument("--inputs", type=Path, help="directory with <game>/*.json player inputs")
+    parser.add_argument(
+        "--inputs-only", action="store_true", help="replay only the supplied private inputs"
+    )
+    parser.add_argument("--output", type=Path, default=Path("build/validation/breadth"))
+    parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--date", default=journeys.calendar_date())
+    parser.add_argument("--minimum", type=float, default=95)
+    args = parser.parse_args(argv)
+    if not 0 <= args.minimum <= 100 or args.jobs <= 0:
+        parser.error("minimum must be 0..100 and jobs must be positive")
+    calendar = date.fromisoformat(args.date).isoformat()
+    root = repository()
+    output = args.output.resolve()
+    if not output.is_relative_to(root / "build"):
+        parser.error("private results must stay under build/")
+    if args.inputs_only and not args.inputs:
+        parser.error("--inputs-only requires --inputs")
+    if args.inputs and not args.inputs.is_dir():
+        parser.error("missing input directory")
+    games = (
+        [GameSpec.load(slug)]
+        if slug != "all"
+        else [GameSpec.load(p.parent.name) for p in sorted(root.glob("games/*/game.toml"))]
+    )
+    if slug == "all":
+        games = [g for g in games if g.data["status"] != "catalogued"]
+    if args.inputs:
+        # Start longer campaigns first so the last few routes do not leave
+        # most of the replay workers idle.
+        games.sort(
+            key=lambda g: sum(p.stat().st_size for p in (args.inputs / g.slug).glob("*.json")),
+            reverse=True,
+        )
+    output.mkdir(parents=True, exist_ok=True)
+    # Bound concurrent inventory loads and keep all replay workers within --jobs.
+    parallel_games = min(args.jobs, len(games) or 1, 4)
+
+    def measure(game):
+        game.require_port()
+        build = routes.verified_build(game)
+        folder = output / game.slug
+        folder.mkdir(parents=True, exist_ok=True)
+        paths, failures = ([], []) if args.inputs_only else authored(game, folder, calendar)
+        if args.inputs:
+            paths.extend(sorted((args.inputs / game.slug).glob("*.json")))
+        logs = [folder / f"{index}.log" for index in range(len(paths))]
+        with ThreadPoolExecutor(args.jobs // parallel_games) as pool:
+            results = list(pool.map(replay, repeat(game), paths, logs))
+        if build != routes.verified_build(game):
+            raise ValueError(f"{game.slug}: web build changed during replay")
+        report = summarize(*inventory(game), results)
+        report["failed_plans"] = failures
+        report["failures"] += len(failures)
+        (folder / "report.json").write_text(
+            json.dumps(
+                {
+                    "summary": report,
+                    "build": build,
+                    "sessions": [
+                        dict(input=str(p), **r) for p, r in zip(paths, results, strict=True)
+                    ],
+                },
+                indent=2,
+            )
+            + "\n"
+        )
+        print(
+            f"{game.slug} {report['visited']}/{report['inventory']} "
+            f"({report['clean']} clean, {report['failures']} failed routes)",
+            flush=True,
+        )
+        return game.slug, report
+
+    with ThreadPoolExecutor(parallel_games) as pool:
+        reports = dict(pool.map(measure, games))
+    total = score(reports, args.minimum)
+    (output / "summary.json").write_text(
+        json.dumps({"games": reports, "total": total}, indent=2) + "\n"
+    )
+    print(json.dumps(total))
+    return int(not total["passing"])
