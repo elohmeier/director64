@@ -113,6 +113,40 @@ def test_synthetic_score_value_type_and_side_effect_contracts():
         "puppet-readback": [
             '["original", 0, point(0, 0)]', '["before", point(80, 90), 0]',
             '["after", point(80, 90), 0]', '["release", point(80, 90), 1, 0]'],
+        "puppet-reentry": [
+            '["prepare", 1, 1, point(81, 91), 0]',
+            '["enter", 1, 1, point(81, 91), 0]',
+            '["exit", 1, 1, point(81, 91), 0]',
+            '["prepare", 2, 1, point(81, 91), 0]',
+            '["stage", 2]',
+            '["enter", 2, 0, point(81, 91), 0]',
+            '["exit", 2, 0, point(81, 91), 0]',
+            '["prepare", 3, 0, point(0, 0), 0]',
+            '["enter", 3, 0, point(0, 0), 0]',
+            '["exit", 3, 0, point(0, 0), 0]'],
+        "color-argument": ["[42, 34, 30]"],
+        "color-alias": [
+            "[91, 91, 91, 91, 91, 12]", "[19, 19, 19]", "[30, 30, 30]", '[0, 1, "#5B131E"]'],
+        "color-storage": [
+            "[91, 91, 91, 12]", "[71, 12, 91]",
+            *[f"[{v}, {v}]" for v in (18, 19, 19, 20, 128, 255)]],
+        "window-defaults": [
+            f"[{kind}, {visible if kind == -1 else 1}, {kind}]"
+            for kind in (-1, 0, 1, 2, 4, -1) for visible in (0, 1)],
+        "window-flags": [
+            '["CONTROL", 1, -1]', '["CONTROL", 0, -1]', '["Before", 0, 1]', '["Before", 0, 4]',
+            *[f"[{kind}, 0, {kind}]" for kind in range(5)],
+            '["After", 0, 4]', '["CONTROL", 1, -1]'],
+        "window-reopen": [
+            '["CONTROL", 1, -1]', '["CONTROL", 1, 4]', '["Renamed", 1, 1]', '["Renamed", 1, 1]'],
+        "stream-switch": [
+            '[1, "playing", 1, 0]', '[1, "empty", 1, 0]', '[1, "stopped", 0, 0]',
+            '[2, "playing", 0, 1]', '[2, "empty", 0, 1]', '[2, "stopped", 0, 0]',
+            '["overlap", 1, 1]', '["remaining", 1, 0]', '["done", 0, 0]'],
+        "idle-clock": [
+            "[1, 34, -25, 0, 1, 1, 1]", "[2, 74, -10, 0, 1, 1, 1]",
+            "[8, 255, 80, 0, 1, 1, 1]"] * 2,
+        "channel-fraction": [f"[{v}, -{v}]" for v in (18, 19, 19, 20, 81)],
         "cast-name-collision": ['["first", 1, 0]', '["renamed", 1]'],
         "sound-channel-release": [
             f'["{action}", {channel}, 0]' for channel in (1, 2, 8)

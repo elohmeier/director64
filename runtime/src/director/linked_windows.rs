@@ -931,6 +931,35 @@ pub unsafe extern "C" fn linked_call(
 // context/root transport used by linked movies without their host-clock or
 // script restrictions. The selected corpus authors only window("control").
 
+// The stage owns the secondary window's metadata, even when the active
+// interpreter is inside that window. Use the stage's traced root table so
+// titles survive collection and context switches without a fixed byte limit.
+#[repr(C)]
+#[derive(Default)]
+pub(super) struct WindowProperties {
+    pub title: lv_t,
+    pub kind: lv_t,
+    pub title_visible: lv_t,
+    pub opened: lv_t,
+}
+
+pub(super) unsafe fn window_properties(d: *mut dg_runtime_t) -> *mut WindowProperties {
+    const START: usize = crate::c_abi::DG_HELD_RESULT_ROOT as usize + 1;
+    const _: () = assert!(size_of::<WindowProperties>() == 4 * size_of::<lv_t>());
+    const _: () = assert!(START + 4 <= LV_ROOTS as usize - 2);
+    unsafe {
+        let root = window_root(d);
+        let r = (*root).values;
+        let saved = (*root).linked_state.cast::<LinkedState>();
+        let roots = if (*r).context == root.cast() || saved.is_null() {
+            ptr::addr_of_mut!((*r).roots)
+        } else {
+            ptr::addr_of_mut!((*saved).roots)
+        };
+        roots.cast::<lv_t>().add(START).cast()
+    }
+}
+
 unsafe fn window_root(mut d: *mut dg_runtime_t) -> *mut dg_runtime_t {
     unsafe {
         while !(*d).window_parent.is_null() {
@@ -1349,6 +1378,7 @@ pub unsafe extern "C" fn window_dispose(d: *mut dg_runtime_t) {
         // broadcasts after forget; the independent score/roots have been released.
         (*d).window_movie_name[0] = 0;
         (*d).window_movie_queue[0] = 0;
+        *window_properties(d) = WindowProperties::default();
         (*d).window_open = false;
         (*d).window_visible = false;
         (*d).window_focus = false;

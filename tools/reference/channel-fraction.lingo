@@ -1,0 +1,10 @@
+global out
+out = new(xtra("fileio"))
+out.createFile("C:\channel-fraction.txt")
+out.openFile("C:\channel-fraction.txt", 2)
+repeat with x in [18.25, 18.5, 18.75, 19.5, 80.9]
+  sound(1).volume = x
+  sound(1).pan = 0 - x
+  out.writeString(string([sound(1).volume, sound(1).pan]) & RETURN)
+end repeat
+out.closeFile()

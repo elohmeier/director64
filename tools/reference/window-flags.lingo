@@ -1,0 +1,29 @@
+global out
+out = new(xtra("fileio"))
+out.createFile("C:\window-flags.txt")
+out.openFile("C:\window-flags.txt", 2)
+w = window("CONTROL")
+out.writeString(string([w.title, w.titleVisible, w.windowType]) & RETURN)
+w.titleVisible = FALSE
+out.writeString(string([w.title, w.titleVisible, w.windowType]) & RETURN)
+-- begin projector host
+w.fileName = the applicationPath & "DEBUG\ALLGEMEI\LOGFILE.DXR"
+-- end projector host
+w.title = "Before"
+w.windowType = 1
+out.writeString(string([w.title, w.titleVisible, w.windowType]) & RETURN)
+w.open()
+out.writeString(string([w.title, w.titleVisible, w.windowType]) & RETURN)
+repeat with t in [0, 1, 2, 3, 4]
+  w.windowType = t
+  w.titleVisible = FALSE
+  out.writeString(string([t, w.titleVisible, w.windowType]) & RETURN)
+end repeat
+w.titleVisible = TRUE
+w.title = "After"
+w.close()
+out.writeString(string([w.title, w.titleVisible, w.windowType]) & RETURN)
+w.forget()
+fresh = window("CONTROL")
+out.writeString(string([fresh.title, fresh.titleVisible, fresh.windowType]) & RETURN)
+out.closeFile()

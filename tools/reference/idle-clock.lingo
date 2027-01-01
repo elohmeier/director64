@@ -1,0 +1,15 @@
+-- D8.5 idle channels retain independent controls across stop.
+global out
+out = new(xtra("fileio"))
+out.createFile("C:\idle-clock.txt")
+out.openFile("C:\idle-clock.txt", 2)
+repeat with ch in [1, 2, 8]
+  sound(ch).volume = 40 * ch - 6
+  sound(ch).pan = 15 * ch - 40
+  out.writeString(string([ch, sound(ch).volume, sound(ch).pan, soundBusy(ch), floatP(sound(ch).currentTime), floatP(sound(ch).elapsedTime), floatP(sound(ch).endTime)]) & RETURN)
+  sound(ch).stop()
+end repeat
+repeat with ch in [1, 2, 8]
+  out.writeString(string([ch, sound(ch).volume, sound(ch).pan, soundBusy(ch), floatP(sound(ch).currentTime), floatP(sound(ch).elapsedTime), floatP(sound(ch).endTime)]) & RETURN)
+end repeat
+out.closeFile()

@@ -56,7 +56,7 @@ static lv_t make(int w, int h, unsigned depth) {
 }
 static lv_t rect(int l, int t, int r, int b) { return lv_rect(&values, l, t, r, b); }
 static uint32_t pixel(lv_t image, int x, int y) {
-  return (uint32_t)lv_id(call("getpixel", 3, (lv_t[]){image, lv_num(x), lv_num(y)}));
+  return (uint32_t)lv_integer(&values, call("getpixel", 3, (lv_t[]){image, lv_num(x), lv_num(y)}));
 }
 static void setpixel(lv_t image, int x, int y, unsigned rgb) {
   call("setpixel", 4, (lv_t[]){image, lv_num(x), lv_num(y), color(rgb)});

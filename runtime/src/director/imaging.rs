@@ -1510,7 +1510,7 @@ pub unsafe extern "C" fn dg_imaging_changed(mut d: *mut dg_runtime_t, p: *mut dg
 unsafe fn imaging_rgb(d: *mut dg_runtime_t, color: lv_t) -> u32 {
     unsafe {
         let c = if lv_type(color) == LV_COLOR {
-            lv_id(color) as u32
+            lv_id(crate::lingo::color_snapshot((*d).values, color)) as u32
         } else {
             let n = lv_integer((*d).values, color);
             let pal = dg_stage_palette(d);
@@ -3482,10 +3482,12 @@ pub unsafe extern "C" fn dg_imaging_call(
                         rgb |= (255 - (pixel >> 24)) << 24;
                     }
                     *out = lv_num(f64::from(rgb as i32));
-                } else if let Some(index) = index {
-                    *out = lv_indexed_color(rgb, index);
                 } else {
-                    *out = lv_make(LV_COLOR, rgb as i32);
+                    let packed = match index {
+                        Some(i) => lv_indexed_color(rgb, i),
+                        None => lv_make(LV_COLOR, rgb as i32),
+                    };
+                    *out = crate::lingo::color_value(r, packed);
                 }
             }
             return true;

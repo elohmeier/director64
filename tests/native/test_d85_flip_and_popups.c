@@ -525,6 +525,40 @@ int main(void) {
   assert(frame_begin_count == 2 && frame_end_count == 1);
   assert(anc_begin_count == 2 && anc_end_count == 1);
 
+  // Releasing an empty channel defers the location reset. Later explicit
+  // movement and re-puppeting still win over the pending reset.
+  for (int i = 15; i <= 17; i++) {
+    lv_call(&values, &frame, "puppetsprite", 2, (lv_t[]){lv_num(i), lv_num(1)});
+    lv_set(&values, NULL, "locH", lv_make(LV_SPRITE, i), lv_num(81));
+    lv_call(&values, &frame, "puppetsprite", 2, (lv_t[]){lv_num(i), lv_num(0)});
+    assert(director.sprites[i].value.x == 81);
+  }
+  lv_set(&values, NULL, "locH", lv_make(LV_SPRITE, 16), lv_num(95));
+  lv_call(&values, &frame, "puppetsprite", 2, (lv_t[]){lv_num(17), lv_num(1)});
+  assert(dg_seek(&director, director.frame));
+  assert(director.sprites[15].value.x == 0 && director.sprites[16].value.x == 95);
+  assert(director.sprites[17].puppet && director.sprites[17].value.x == 81);
+
+  // The only live reference to this color is inside a rooted list. Churn
+  // through more than the entire handle table, then write via that alias.
+  lv_t rgb_args[] = {lv_num(12), lv_num(34), lv_num(56)};
+  lv_t paint = lv_call(&values, &frame, "rgb", 3, rgb_args);
+  values.roots[DG_SCRATCH_ROOT] = lv_list(&values, 1, &paint, false);
+  lv_collect(&values);
+  unsigned live = values.object_count;
+  for (unsigned i = 0; i < LV_OBJECTS * 2; i++) {
+    lv_call(&values, &frame, "rgb", 3, rgb_args);
+    if (i % 1024 == 1023) lv_collect(&values);
+  }
+  assert(!values.failed && values.object_count <= live + 1);
+  lv_t alias = lv_at(&values, values.roots[DG_SCRATCH_ROOT], 1);
+  lv_set(&values, NULL, "red", alias, lv_float(90.5));
+  assert(lv_integer(&values, paint) == 0x5b2238);
+  lv_set(&values, NULL, "red", alias, lv_float(NAN));
+  assert(values.failed && lv_recover_script(&values));
+  assert(lv_integer(&values, paint) == 0x5b2238);
+  values.roots[DG_SCRATCH_ROOT] = 0;
+
   // D7 projector keeps a scripted sprite's instance, location and blend
   // on a rewind inside a span. Reusing the script in another span restarts it.
   dg_films_dispose(&director);

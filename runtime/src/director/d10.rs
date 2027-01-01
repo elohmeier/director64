@@ -79,7 +79,7 @@ use crate::c_helpers::{
     dg_p_sprite_limit, lv_color_index, lv_id, lv_make, lv_name_id, lv_numeric, lv_type, write_c_buf,
 };
 
-use super::linked_windows::{window_is_modal, window_set_modal};
+use super::linked_windows::{WindowProperties, window_is_modal, window_properties, window_set_modal};
 
 fn named_windows(profile: &crate::c_abi::dg_profile_t) -> bool {
     matches!(profile.version, 600 | 700) || dg_p_d85(profile)
@@ -2902,6 +2902,17 @@ pub unsafe extern "C" fn d10_get(
                 *out = lv_num(f64::from(u8::from(window_is_modal(d))));
                 true
             }
+            LN_TITLE | LN_TITLEVISIBLE | LN_WINDOWTYPE
+                if dg_p_d85(&(*d).profile) && lv_id(owner) != 0 =>
+            {
+                let props = window_properties(d);
+                *out = match ln {
+                    LN_TITLE => (*props).title,
+                    LN_TITLEVISIBLE => (*props).title_visible,
+                    _ => (*props).kind,
+                };
+                true
+            }
             LN_TITLEVISIBLE | LN_WINDOWTYPE => {
                 *out = lv_num(0.0);
                 true
@@ -2939,6 +2950,7 @@ pub unsafe extern "C" fn d10_get(
                 (*d).window_open = false;
                 (*d).window_visible = false;
                 (*d).window_forget = true;
+                *window_properties(d) = WindowProperties::default();
                 (*d).window_movie_name[0] = 0;
                 (*d).window_movie_queue[0] = 0;
                 (*d).visual_revision = (*d).visual_revision.wrapping_add(1);
@@ -2955,6 +2967,13 @@ pub unsafe extern "C" fn d10_get(
                     if name[0] != 0 && !d10_window_request(d, name.as_ptr()) {
                         *out = 0;
                         return true;
+                    }
+                }
+                if ln == LN_OPEN && dg_p_d85(&(*d).profile) && lv_id(owner) != 0 {
+                    let props = window_properties(d);
+                    if (*props).opened == 0 {
+                        (*props).kind = lv_num(4.0);
+                        (*props).opened = lv_num(1.0);
                     }
                 }
                 (*d).window_open = true;
@@ -3064,6 +3083,7 @@ pub unsafe extern "C" fn d10_set(
                         (*root).window_open = false;
                         (*root).window_visible = false;
                         (*root).window_forget = true;
+                        *window_properties(root) = WindowProperties::default();
                         (*root).window_movie_name[0] = 0;
                         (*root).visual_revision = (*root).visual_revision.wrapping_add(1);
                     }
@@ -3385,6 +3405,30 @@ pub unsafe extern "C" fn d10_set(
                 window_set_modal(d, lv_integer(r, value) != 0);
                 true
             }
+            LN_TITLE | LN_TITLEVISIBLE | LN_WINDOWTYPE
+                if dg_p_d85(&(*d).profile) && lv_id(owner) != 0 =>
+            {
+                let props = window_properties(d);
+                match ln {
+                    LN_TITLE => (*props).title = if lv_type(value) == LV_STRING {
+                        value
+                    } else {
+                        lv_text(r, lv_cstr(r, value), false)
+                    },
+                    LN_WINDOWTYPE => {
+                        let kind = lv_integer(r, value);
+                        if !(*r).failed {
+                            (*props).kind = lv_num(f64::from(kind));
+                        }
+                    }
+                    // Director honors this write only for the default type.
+                    _ if (*props).kind == lv_num(-1.0) => {
+                        (*props).title_visible = lv_num(if crate::lingo::lv_truth(r, value) { 1.0 } else { 0.0 });
+                    }
+                    _ => {}
+                }
+                true
+            }
             LN_TITLE | LN_TITLEVISIBLE | LN_WINDOWTYPE | LN_NAME => true,
             _ => false,
         }
@@ -3557,6 +3601,17 @@ pub unsafe extern "C" fn d10_call(
             } else if !d10_stem_matches(b"CONTROL", cstr_bytes(wname)) {
                 dg_script_error(d, c"unsupported movie window".as_ptr(), wname);
                 return true;
+            }
+            if dg_p_d85(&(*d).profile) {
+                let props = window_properties(d);
+                if (*props).title == 0 {
+                    *props = WindowProperties {
+                        title: lv_text(r, wname, false),
+                        kind: lv_num(-1.0),
+                        title_visible: lv_num(1.0),
+                        opened: 0,
+                    };
+                }
             }
             *out = lv_make(LV_WINDOW, 1);
             return true;
@@ -4877,7 +4932,7 @@ pub unsafe extern "C" fn d10_call(
             } else {
                 0
             };
-            *out = lv_make(LV_COLOR, rgb as i32);
+            *out = crate::lingo::color_value(r, lv_make(LV_COLOR, rgb as i32));
             return true;
         }
         if matches!(ln, LN_POSTNETTEXT | LN_GETNETTEXT) && argc >= 1 {

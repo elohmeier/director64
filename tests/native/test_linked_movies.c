@@ -120,7 +120,7 @@ static void sound(void *ctx,unsigned channel,const dg_member_t *m) {
 }
 static uint32_t pixel(lv_t image) {
   lv_frame_t f={.movie=values.current};
-  return (uint32_t)lv_id(lv_call(&values,&f,"getpixel",3,(lv_t[]){image,lv_num(0),lv_num(0)}));
+  return (uint32_t)lv_integer(&values,lv_call(&values,&f,"getpixel",3,(lv_t[]){image,lv_num(0),lv_num(0)}));
 }
 static void tick(int x,int y,bool down) {
   if (!dg_tick(&host,x,y,down,DG_SERVICE_BUDGET)) fprintf(stderr,"linked failure %s\n",values.error);

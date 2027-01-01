@@ -146,6 +146,17 @@ static void verify_named_windows(unsigned version, bool d85) {
   assert(lv_truth(&values, lv_get(&values, NULL, "modal", win)));
   call("open", 1, &win);
   assert(stage.window_runtime && stage.window_runtime->movie == &panel && stage.window_visible);
+  if (d85) {
+    assert(!strcmp(lv_cstr(&values, lv_get(&values, NULL, "title", win)), "panel.dir"));
+    assert(lv_integer(&values, lv_get(&values, NULL, "windowtype", win)) == 4);
+    assert(dg_window_begin(&stage));
+    lv_set(&values, NULL, "title", win, lv_text(&values, "From child", false));
+    lv_collect(&values);
+    dg_window_end(&stage);
+    lv_collect(&values);
+    assert(!strcmp(lv_cstr(&values, lv_get(&values, NULL, "title", win)), "From child"));
+    name = lv_text(&values, "panel.dir", false);
+  }
   tick(30,30,true);tick(30,30,false);tick(30,30,false);
   assert(stage_clicks == before && stage_bridges == bridges);
   tick(5,4,true);tick(5,4,false);tick(5,4,false);

@@ -52,7 +52,7 @@ unsafe fn d10_avm_from_lingo(vm: *mut dg_avm1_t, value: lv_t, depth: u32) -> lv_
             return dg_avm1_null();
         }
         if kind == LV_COLOR {
-            return lv_num(f64::from(lv_id(value) as u32));
+            return lv_num(f64::from(lv_id(crate::lingo::color_snapshot(r, value)) as u32));
         }
         if kind == LV_SYMBOL {
             return lv_text(r, lv_cstr(r, value), false);

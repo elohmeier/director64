@@ -526,6 +526,7 @@ typedef struct dg_runtime {
   dg_sprite_t sprites[DG_SPRITES];
   dg_sprite_t staged[DG_SPRITES];
   bool stage_dirty[DG_SPRITES];
+  bool pending_puppet_release;
   // Live graphics or pending sprite mutations; avoids scanning empty channels.
   uint32_t active_sprites[(DG_SPRITES + 31) / 32];
   uint16_t stage_channels[DG_SPRITES];

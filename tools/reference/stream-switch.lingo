@@ -1,0 +1,55 @@
+-- D8.5 FileIO PCM and independent channel lifetimes, including an empty playFile.
+global out
+tone = new(xtra("fileio"))
+tone.createFile("C:\d64-stream-tone")
+tone.openFile("C:\d64-stream-tone", 2)
+header = [82,73,70,70,164,56,1,0,87,65,86,69,102,109,116,32,16,0,0,0,1,0,1,0,64,31,0,0,64,31,0,0,1,0,8,0,100,97,116,97,128,56,1,0]
+binaryHeader = EMPTY
+repeat with byteNumber = 1 to header.count
+  binaryHeader = binaryHeader & numToChar(header[byteNumber])
+end repeat
+tone.writeString(binaryHeader)
+samples = EMPTY
+repeat with sampleNumber = 1 to 1000
+  samples = samples & numToChar(96) & numToChar(160)
+end repeat
+repeat with blockNumber = 1 to 40
+  tone.writeString(samples)
+end repeat
+tone.closeFile()
+out = new(xtra("fileio"))
+out.createFile("C:\stream-switch.txt")
+out.openFile("C:\stream-switch.txt", 2)
+ch = 1
+sound playFile ch, "C:\d64-stream-tone"
+delay(6)
+out.writeString(string([ch, "playing", soundBusy(1), soundBusy(2)]) & RETURN)
+sound playFile ch, EMPTY
+delay(6)
+out.writeString(string([ch, "empty", soundBusy(1), soundBusy(2)]) & RETURN)
+sound stop ch
+delay(6)
+out.writeString(string([ch, "stopped", soundBusy(1), soundBusy(2)]) & RETURN)
+ch = 2
+sound playFile ch, "C:\d64-stream-tone"
+delay(6)
+out.writeString(string([ch, "playing", soundBusy(1), soundBusy(2)]) & RETURN)
+sound playFile ch, EMPTY
+delay(6)
+out.writeString(string([ch, "empty", soundBusy(1), soundBusy(2)]) & RETURN)
+sound stop ch
+delay(6)
+out.writeString(string([ch, "stopped", soundBusy(1), soundBusy(2)]) & RETURN)
+-- Reuse the same source on two channels and stop them independently.
+sound playFile 1, "C:\d64-stream-tone"
+delay(6)
+sound playFile 2, "C:\d64-stream-tone"
+delay(6)
+out.writeString(string(["overlap", soundBusy(1), soundBusy(2)]) & RETURN)
+sound stop 2
+delay(6)
+out.writeString(string(["remaining", soundBusy(1), soundBusy(2)]) & RETURN)
+sound stop 1
+delay(6)
+out.writeString(string(["done", soundBusy(1), soundBusy(2)]) & RETURN)
+out.closeFile()

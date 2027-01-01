@@ -4531,7 +4531,7 @@ unsafe fn draw_flash_overlays(
             }
             v = lv_get(values, ptr::null_mut(), c"color".as_ptr(), bag);
             if lv_type(v) == LV_COLOR {
-                color = opaque_rgb(lv_id(v) as u32);
+                color = opaque_rgb(lv_id(crate::lingo::color_snapshot(values, v)) as u32);
             }
         }
         if local {

@@ -3422,6 +3422,20 @@ unsafe fn seek_now(d: *mut dg_runtime_t, mut frame: u32) -> bool {
             }
             frame = if frame != 0 { last } else { 1 };
         }
+        if (*d).pending_puppet_release {
+            (*d).pending_puppet_release = false;
+            for i in 1..sprite_limit as usize {
+                let s = &mut (*d).sprites[i];
+                if s.auto_mask & RELEASE_POSITION == 0 {
+                    continue;
+                }
+                s.auto_mask &= !RELEASE_POSITION;
+                if !s.puppet && s.auto_mask & DG_POSITION == 0 {
+                    dg_apply_spec(d, s, &(*d).score[i + 5], DG_POSITION);
+                    dg_sprite_changed(d, i as u32);
+                }
+            }
+        }
         let rewind = frame <= (*d).frame;
         crate::diagnostics::event(|| format!("seek {} {frame}", (*d).frame));
         if frame == (*d).frame {
@@ -3766,6 +3780,10 @@ pub unsafe extern "C" fn dg_seek(d: *mut dg_runtime_t, frame: c_uint) -> bool {
         seek_now(d, frame)
     }
 }
+
+// Above the score and flip masks. An empty D8.5 channel retains its last
+// puppet location through exitFrame, including a same-frame go.
+pub(super) const RELEASE_POSITION: u32 = 1 << 18;
 
 const EVENT_PREPARE: u32 = 1 << 0;
 const EVENT_ENTER: u32 = 1 << 1;

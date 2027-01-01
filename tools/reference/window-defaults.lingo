@@ -1,0 +1,13 @@
+global out
+out = new(xtra("fileio"))
+out.createFile("C:\window-defaults.txt")
+out.openFile("C:\window-defaults.txt", 2)
+w = window("CONTROL")
+repeat with t in [-1, 0, 1, 2, 4, -1]
+  w.windowType = t
+  w.titleVisible = FALSE
+  out.writeString(string([t, w.titleVisible, w.windowType]) & RETURN)
+  w.titleVisible = TRUE
+  out.writeString(string([t, w.titleVisible, w.windowType]) & RETURN)
+end repeat
+out.closeFile()

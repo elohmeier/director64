@@ -856,28 +856,24 @@ pub unsafe extern "C" fn dg_get_value(
                 } else {
                     0
                 };
-                // D8.5 stream clocks are floats even at whole milliseconds.
-                // Integer division would freeze progress until the last tick.
-                if d85 && ln == LN_CURRENTTIME && (*d).platform.stream_duration
-                    .is_some_and(|f| f((*d).context, ch as c_uint) != 0)
-                {
-                    return lv_float(f64::from(pos));
-                }
-                return lv_num(f64::from(pos));
+                // D8.5 reports floating-point milliseconds even on idle
+                // channels. The numeric type affects progress division.
+                return if d85 { lv_float(f64::from(pos)) } else { lv_num(f64::from(pos)) };
             }
             if ln == LN_ENDTIME {
-                if let Some(duration) = (*d).platform.stream_duration {
-                    let ms = duration((*d).context, ch as c_uint);
-                    if ms != 0 {
-                        return if d85 { lv_float(f64::from(ms)) } else { lv_num(f64::from(ms)) };
-                    }
-                }
-                let m = dg_member(d, (*d).sounds[ch]);
-                return lv_num(if !m.is_null() && (*m).rate != 0 {
-                    f64::from((*m).samples) * 1000.0 / f64::from((*m).rate)
+                let duration = (*d).platform.stream_duration
+                    .map_or(0, |f| f((*d).context, ch as c_uint));
+                let ms = if duration != 0 {
+                    f64::from(duration)
                 } else {
-                    0.0
-                });
+                    let m = dg_member(d, (*d).sounds[ch]);
+                    if !m.is_null() && (*m).rate != 0 {
+                        f64::from((*m).samples) * 1000.0 / f64::from((*m).rate)
+                    } else {
+                        0.0
+                    }
+                };
+                return if d85 { lv_float(ms) } else { lv_num(ms) };
             }
             if ln == LN_MEMBER {
                 let mid = (*d).sounds[ch];
@@ -1858,14 +1854,24 @@ pub unsafe extern "C" fn dg_set_value(
             let sound_max = dg_p_sound_channels(&(*d).profile);
             let oid = lv_id(owner);
             if ln == LN_VOLUME && oid >= 1 && (oid as u32) <= sound_max {
-                let volume = lv_integer(r, value);
+                let volume = crate::lingo::checked_integer(
+                    r, value, d85 && crate::c_helpers::lv_is_float(value),
+                );
+                if (*r).failed {
+                    return;
+                }
                 let ch = (oid - 1) as usize;
                 dg_cancel_fade(d, ch as c_uint);
                 (*d).channel_volume[ch] = volume.clamp(0, 255) as u16;
                 return;
             }
             if d10 && ln == LN_PAN && oid >= 1 && (oid as u32) <= sound_max {
-                let pan = lv_integer(r, value);
+                let pan = crate::lingo::checked_integer(
+                    r, value, d85 && crate::c_helpers::lv_is_float(value),
+                );
+                if (*r).failed {
+                    return;
+                }
                 (*d).channel_pan[(oid - 1) as usize] = pan.clamp(-100, 100) as i8;
                 return;
             }
@@ -4042,11 +4048,13 @@ pub unsafe extern "C" fn dg_call_value(
                     (*s).auto_mask = 0;
                     if old && index > 0 {
                         let spec = &(*d).score[(index + 5) as usize];
-                        // D8.5 keeps the last location on an empty channel. There
-                        // is no authored position to restore on puppet release.
+                        // On an empty channel, position is restored at the
+                        // next frame boundary, after this frame's exitFrame.
                         let mask = if (*d).profile.version == 850 && spec.type_ == 0
                             && spec.member == 0 && (*s).value.member == 0
                         {
+                            (*s).auto_mask |= super::core::RELEASE_POSITION;
+                            (*d).pending_puppet_release = true;
                             DG_ALL & !DG_POSITION
                         } else {
                             DG_ALL

@@ -1772,6 +1772,7 @@ pub struct dg_runtime {
     pub sprites: [dg_sprite_t; 1001usize],
     pub staged: [dg_sprite_t; 1001usize],
     pub stage_dirty: [bool; 1001usize],
+    pub pending_puppet_release: bool,
     pub active_sprites: [u32; 32usize],
     pub stage_channels: [u16; 1001usize],
     pub seek_changed: [u16; 1001usize],

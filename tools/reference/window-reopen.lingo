@@ -1,0 +1,18 @@
+global out
+out = new(xtra("fileio"))
+out.createFile("C:\window-reopen.txt")
+out.openFile("C:\window-reopen.txt", 2)
+w = window("CONTROL")
+-- begin projector host
+w.fileName = the applicationPath & "DEBUG\ALLGEMEI\LOGFILE.DXR"
+-- end projector host
+out.writeString(string([w.title, w.titleVisible, w.windowType]) & RETURN)
+w.open()
+out.writeString(string([w.title, w.titleVisible, w.windowType]) & RETURN)
+w.title = "Renamed"
+w.windowType = 1
+w.close()
+out.writeString(string([w.title, w.titleVisible, w.windowType]) & RETURN)
+w.open()
+out.writeString(string([w.title, w.titleVisible, w.windowType]) & RETURN)
+out.closeFile()

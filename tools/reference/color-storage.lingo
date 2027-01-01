@@ -1,0 +1,23 @@
+-- Synthetic D8.5 component quantization, shared variables and pixel ownership.
+global out
+out = new(xtra("fileio"))
+out.createFile("C:\color-storage.txt")
+out.openFile("C:\color-storage.txt", 2)
+c = rgb(12, 34, 56)
+other = c
+items = [c]
+im = image(1, 1, 32)
+im.setPixel(0, 0, c)
+c.red = 91
+pixel = im.getPixel(0, 0)
+out.writeString(string([c.red, other.red, items[1].red, pixel.red]) & RETURN)
+pixel.red = 71
+again = im.getPixel(0, 0)
+out.writeString(string([pixel.red, again.red, c.red]) & RETURN)
+repeat with x in [18.25, 18.5, 18.75, 19.5, 127.9, 254.8]
+  c.green = x
+  im.setPixel(0, 0, c)
+  pixel = im.getPixel(0, 0)
+  out.writeString(string([c.green, pixel.green]) & RETURN)
+end repeat
+out.closeFile()

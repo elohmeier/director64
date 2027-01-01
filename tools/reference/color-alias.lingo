@@ -1,0 +1,18 @@
+global out
+out = new(xtra("fileio"))
+out.createFile("C:\color-alias.txt")
+out.openFile("C:\color-alias.txt", 2)
+c = rgb(12, 34, 56)
+other = c
+items = [c]
+props = [#paint: c]
+copies = duplicate(items)
+separate = rgb(12, 34, 56)
+c.red = 91
+out.writeString(string([c.red, other.red, items[1].red, props.paint.red, copies[1].red, separate.red]) & RETURN)
+items[1].green = 18.5
+out.writeString(string([c.green, items[1].green, copies[1].green]) & RETURN)
+props.paint.blue = 29.75
+out.writeString(string([c.blue, props.paint.blue, copies[1].blue]) & RETURN)
+out.writeString(string([c = separate, c = rgb(91, 19, 30), c.hexString()]) & RETURN)
+out.closeFile()

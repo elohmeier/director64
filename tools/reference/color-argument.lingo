@@ -1,0 +1,16 @@
+-- director64: full-script
+on startup
+  global out
+  out = new(xtra("fileio"))
+  out.createFile("C:\color-argument.txt")
+  out.openFile("C:\color-argument.txt", 2)
+  c = rgb(12, 34, 56)
+  paint(c)
+  out.writeString(string([c.red, c.green, c.blue]) & RETURN)
+  out.closeFile()
+end
+
+on paint tint
+  tint.red = 41.5
+  tint.blue = 29.5
+end

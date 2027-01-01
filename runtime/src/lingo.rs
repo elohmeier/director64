@@ -707,6 +707,89 @@ unsafe fn allocate(r: *mut lv_runtime_t, ty: u32, count: u32) -> lv_t {
     lv_make(ty, handle as i32)
 }
 
+// A D8.5 Lingo color has identity. Keep packed colors at the graphics
+// boundary and use a GC handle in Lingo. Tag 0x7f is outside the 0..16
+// RGB/index tags. A color is a leaf, so its slot needs no heap bytes.
+// The script field, unused on leaves, holds the packed color including
+// its palette tag. Never expose the slot as a list or copy it on duplicate.
+const COLOR_HANDLE: lv_t = lv_make(LV_COLOR, 0x7f00_0000);
+
+#[inline]
+const fn is_color_handle(value: lv_t) -> bool {
+    value & !0x00ff_ffff == COLOR_HANDLE
+}
+
+unsafe fn color_slot(r: *mut lv_runtime_t, color: lv_t) -> *mut lv_object_t {
+    let index = lv_id(color) as usize;
+    if index >= LV_OBJECTS as usize || (*r).objects[index].type_ != LV_COLOR as u8 {
+        lv_fail(r, c"invalid color reference".as_ptr());
+        return ptr::null_mut();
+    }
+    (*r).objects.as_mut_ptr().add(index)
+}
+
+pub(crate) unsafe fn color_value(r: *mut lv_runtime_t, packed: lv_t) -> lv_t {
+    if !dg_p_d85(&(*r).profile) || is_color_handle(packed) {
+        return packed;
+    }
+    let slot = allocate(r, LV_COLOR, 0);
+    if slot == 0 {
+        return 0;
+    }
+    (*r).objects[lv_id(slot) as usize].script = packed as i32;
+    COLOR_HANDLE | slot
+}
+
+#[inline]
+pub(crate) unsafe fn color_snapshot(r: *mut lv_runtime_t, value: lv_t) -> lv_t {
+    if !is_color_handle(value) {
+        return value;
+    }
+    let slot = color_slot(r, value);
+    if slot.is_null() { 0 } else { lv_make(LV_COLOR, (*slot).script) }
+}
+
+unsafe fn set_color_property(
+    r: *mut lv_runtime_t, owner: lv_t, prop: *const c_char, value: lv_t,
+) -> lv_t {
+    let mut rgb = lv_id(color_snapshot(r, owner)) as u32;
+    let shift = if equal_text_bytes(prop, b"red") {
+        16
+    } else if equal_text_bytes(prop, b"green") {
+        8
+    } else if equal_text_bytes(prop, b"blue") {
+        0
+    } else if equal_text_bytes(prop, b"paletteindex") {
+        let mut pal = 0;
+        let mut yld = false;
+        if let Some(call) = (*r).services.call
+            && call(r, c"paletteindex".as_ptr(), 1, &value, &mut pal, &mut yld)
+            && lv_type(pal) == LV_COLOR
+        {
+            rgb = lv_id(color_snapshot(r, pal)) as u32;
+        }
+        -1
+    } else {
+        return owner;
+    };
+    if shift >= 0 {
+        let component = checked_integer(r, value, dg_p_d85(&(*r).profile) && lv_is_float(value));
+        rgb = (rgb & !(255 << shift)) | ((component.clamp(0, 255) as u32) << shift);
+    }
+    if (*r).failed {
+        return owner;
+    }
+    if is_color_handle(owner) {
+        let slot = color_slot(r, owner);
+        if !slot.is_null() {
+            (*slot).script = rgb as i32;
+        }
+        owner
+    } else {
+        lv_make(LV_COLOR, rgb as i32)
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Symbols & strings & Western/UTF-8 encoding (string_encoding.inc)
 // ---------------------------------------------------------------------------
@@ -1185,7 +1268,7 @@ pub unsafe extern "C" fn lv_number(r: *mut lv_runtime_t, value: lv_t) -> f64 {
         return f64::from((lv_id(value) as u32) & 65535);
     }
     if ty >= LV_SPRITE {
-        return f64::from(lv_id(value));
+        return f64::from(lv_id(color_snapshot(r, value)));
     }
     if ty == LV_STRING {
         if let Some(parsed) = parse_number(lv_cstr(r, value)) {
@@ -1469,6 +1552,13 @@ pub unsafe extern "C" fn lv_set_at(
 // ---------------------------------------------------------------------------
 
 unsafe fn mark(r: *mut lv_runtime_t, value: lv_t, depth: u32) {
+    if is_color_handle(value) {
+        let slot = color_slot(r, value);
+        if !slot.is_null() {
+            (*slot).mark = 1;
+        }
+        return;
+    }
     if !is_object(value) {
         return;
     }
@@ -1886,9 +1976,11 @@ unsafe fn same_depth(r: *mut lv_runtime_t, a: lv_t, b: lv_t, depth: u32) -> bool
         return true;
     }
     if ta == LV_COLOR {
+        let a = color_snapshot(r, a);
+        let b = color_snapshot(r, b);
         match (lv_color_index(a), lv_color_index(b)) {
             (Some(a), Some(b)) => return a == b,
-            (None, None) => {}
+            (None, None) => return lv_id(a) == lv_id(b),
             _ => return false,
         }
     }
@@ -2055,7 +2147,7 @@ unsafe fn format_value(
         let _ = write!(w, "<instance {birth}>");
         return w.finish().1;
     }
-    if ty == LV_COLOR && let Some(index) = lv_color_index(v) {
+    if ty == LV_COLOR && let Some(index) = lv_color_index(color_snapshot(r, v)) {
         let mut w = CBufWriter::new(c_char_buf_as_u8_mut(out, capacity));
         let _ = write!(w, "paletteIndex( {index} )");
         return w.finish().1;
@@ -3100,7 +3192,8 @@ pub unsafe extern "C" fn lv_get(
         return lv_num(2147483647.0);
     }
     if let Some(get_fn) = (*r).services.get {
-        return get_fn(r, property, owner);
+        let result = get_fn(r, property, color_snapshot(r, owner));
+        return if lv_type(result) == LV_COLOR { color_value(r, result) } else { result };
     }
     lv_fail(r, c"missing property getter".as_ptr());
     0
@@ -3115,6 +3208,12 @@ pub unsafe extern "C" fn lv_set(
     value: lv_t,
 ) {
     let ln = local_name_id(r, property);
+    if is_color_handle(owner) && matches!(ln, crate::c_abi::LN_RED | crate::c_abi::LN_GREEN
+        | crate::c_abi::LN_BLUE | crate::c_abi::LN_PALETTEINDEX)
+    {
+        set_color_property(r, owner, property, value);
+        return;
+    }
     if lv_type(owner) == LV_PROPLIST {
         if let Some(pset) = (*r).services.property_set {
             if pset(r, owner, property, value) {
@@ -4093,7 +4192,7 @@ unsafe fn builtin(
                 packed = (packed << 8) | (channel as u32);
             }
         }
-        *result = lv_make(LV_COLOR, packed as i32);
+        *result = color_value(r, lv_make(LV_COLOR, packed as i32));
         return true;
     }
     if ln == LN_CASTLIB {
@@ -5065,25 +5164,7 @@ unsafe fn builtin(
         let prop = lv_cstr(r, *args.add(1));
         let val = *args.add(2);
         if lv_type(owner) == LV_COLOR {
-            let mut rgb = (lv_id(owner) as u32) & 0x00ff_ffff;
-            let comp = lv_integer(r, val).clamp(0, 255) as u32;
-            if equal_text_bytes(prop, b"red") {
-                rgb = (rgb & 0x0000_ffff) | (comp << 16);
-            } else if equal_text_bytes(prop, b"green") {
-                rgb = (rgb & 0x00ff_00ff) | (comp << 8);
-            } else if equal_text_bytes(prop, b"blue") {
-                rgb = (rgb & 0x00ff_ff00) | comp;
-            } else if equal_text_bytes(prop, b"paletteindex") {
-                let mut pal_val: lv_t = 0;
-                let mut yld = false;
-                if let Some(call_fn) = (*r).services.call
-                    && call_fn(r, c"paletteindex".as_ptr(), 1, &val, &mut pal_val, &mut yld)
-                    && lv_type(pal_val) == LV_COLOR
-                {
-                    rgb = (lv_id(pal_val) as u32) & 0x00ff_ffff;
-                }
-            }
-            *result = lv_make(LV_COLOR, rgb as i32);
+            *result = set_color_property(r, owner, prop, val);
             return true;
         }
         lv_set(r, ptr::null_mut(), prop, owner, val);
@@ -5091,7 +5172,7 @@ unsafe fn builtin(
         return true;
     }
     if ln == LN_HEXSTRING && argc == 1 && lv_type(*args) == LV_COLOR {
-        let rgb = (lv_id(*args) as u32) & 0x00ff_ffff;
+        let rgb = lv_id(color_snapshot(r, *args)) as u32;
         let mut hex = [0 as c_char; 10];
         let mut w = CBufWriter::new(c_char_buf_as_u8_mut(hex.as_mut_ptr(), hex.len()));
         let _ = write!(w, "#{rgb:06X}");
@@ -7261,7 +7342,7 @@ unsafe fn literal(r: *mut lv_runtime_t, p: &mut *const c_char, depth: u32, valid
                 }
                 rgb = rgb << 8 | component as u32;
             }
-            return lv_make(LV_COLOR, rgb as i32);
+            return color_value(r, lv_make(LV_COLOR, rgb as i32));
         }
         let value = lv_list(r, arity, coordinates.as_ptr(), false);
         if !(*r).failed {

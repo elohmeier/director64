@@ -61,7 +61,7 @@ typedef enum {
   LV_INSTANCE,
   LV_XTRA,
   LV_SOUND,
-  LV_COLOR, // Packed 0xRRGGBB in id; distinct from a numeric palette index.
+  LV_COLOR, // Packed RGB or D8.5 shared color. Use lv_integer(r, value) for RGB.
   LV_CASTLIB,
   LV_WINDOW,
   // Live view over the fixed global table: `the globals` reads and writes

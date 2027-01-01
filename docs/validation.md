@@ -416,6 +416,66 @@ truncates floats for these versions. Director64 follows the projector results.
 The source-free oracle test pins the readbacks. The native compositor test
 also checks rendering, hit boundaries and invalid writes.
 
+#### Director 8.5 color, window, score and sound contracts
+
+The following synthetic probes use the Findus Birthday projector under
+Debian Wine 8.0 with the Windows 7 setting. PF3.EXE reported 9.0r383,
+PROJ reported 9.0r371 and both loaded playback DLLs reported 8.5.1r104.
+The port-only checks use the same scripts, with the projector host setup
+removed, and compare the results with the rows in `tests/test_oracle.py`.
+
+```sh
+uv run --locked director64 oracle --game all --refresh \
+  --probe color-argument --probe color-alias --probe color-storage \
+  --probe window-defaults --probe window-flags --probe window-reopen \
+  --probe puppet-reentry --probe channel-fraction --probe idle-clock --probe stream-switch
+```
+
+* Starting with RGB (12, 34, 56), a red write of 91 reached the second
+  variable, list, property and duplicated list. A separately constructed
+  equal color retained 12. Writes through a list element and property
+  produced 19 and 30 for green and blue. A handler changed its caller's
+  color to (42, 34, 30). A 32-bit image retained the value written before
+  the change. Mutating a color returned by getPixel left the image intact.
+  The native test checks alias survival and slot reuse across collections.
+* A fresh CONTROL window reported its name as title, titleVisible 1 and
+  windowType −1. Only type −1 accepted both visibility values in the
+  tested sequence. Types 0, 1, 2 and 4 retained the previous flag.
+  Opening the private LOGFILE.DXR window for the first time yielded type
+  4. Close and reopen retained the new title and assigned type 1.
+  Forget and reacquisition restored defaults. The port uses its existing
+  single secondary window. The probes check the properties visible to Lingo.
+  They do not measure native window decoration or multiple live windows.
+* `puppet-reentry` drives three cycles with go(1). A hidden puppet at
+  (81, 91) kept its location through updateStage and release during the
+  second enterFrame. The second exitFrame still saw (81, 91). The next
+  prepareFrame saw (0, 0). Visibility remained false throughout.
+* Channels 1, 2 and 8 kept distinct volume and pan across stop. Volume
+  clamped to 255. Idle currentTime, elapsedTime and endTime passed floatP.
+  For positive volume and negative pan, magnitudes 18.25, 18.5, 18.75,
+  19.5 and 80.9 yielded 18, 19, 19, 20 and 81. These assertions check
+  numeric behavior independently of float display precision.
+* `stream-switch` creates a synthetic ten-second PCM file. Playing it on
+  channel 1, passing an empty path and stopping yielded busy flags (1, 0),
+  (1, 0), (0, 0). Repeating the operations on channel 2 gave (0, 1),
+  (0, 1), (0, 0). With both channels playing the same file, stopping 2
+  and then 1 yielded (1, 1), (1, 0), (0, 0). The observations use six
+  ticks of delay between operations. The native oracle host models busy
+  state and file lookup. Decoding, sub-delay timing and audible output
+  require separate checks.
+
+An exploratory shorter variant was inconsistent under Wine. After writing
+the same PCM file, play it on 1, play it on 2, send an empty path to 1
+immediately followed by sound(2).stop(), then stop 1. Sample both busy
+flags after three ticks at each of those four steps. The first run yielded
+(1, 0), (1, 0), (0, 0), (0, 0). A repeat matched the port's (1, 0), (1, 1),
+(1, 0), (0, 0). Keep three-tick timing outside the deterministic contract.
+
+ScummVM at clean commit `41ac2b31847622d0662d22c03fe6979e3b43cfbc`
+provides context for window state in `engines/director/lingo/lingo-object.cpp`
+and for score overrides and event dispatch in `engines/director/score.cpp`.
+The expected values above come from the projector runs.
+
 #### Other projector probes
 
 The probe files supply the inputs. `tests/test_oracle.py` records the expected
@@ -429,7 +489,8 @@ The Rust runner supplies its own isolated score. Sections marked
   enter and exit in that order. The second cycle issued updateStage during
   prepare. This log establishes handler order. A presentation test still
   needs visible frame changes and a capture.
-* A released empty puppet kept its assigned point. Geometry stringification
+* Immediately after release, an empty puppet kept its point until the next
+  score cycle in the reentry test. Geometry stringification
   preserved point and rect types even inside a list.
 * Same-cast case collisions selected the first member until rename.
   The channel-release probe covers silent channels. Audible loop tails
