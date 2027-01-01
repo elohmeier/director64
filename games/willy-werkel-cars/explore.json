@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "scenarios": [
+    {
+      "name": "car-reload",
+      "route": "journey:workshop-exit",
+      "through": "workshop",
+      "setup": [
+        {"label": "name-car", "commands": ["step 60 610 120 0", "step 1..16 610 120 1", "step 3000 610 120 0",
+          "step 60 300 200 0", "step 1..16 300 200 1", "step 3000 300 200 0", "text 65 ROADSTER", "step 120 320 440 0"],
+         "expect": {"movie": "06.DXR", "sprites.24.id": 65, "sprites.24.text": "ROADSTER", "objects.gdir.changedname": "1"}},
+        {"label": "save-car", "commands": ["step 60 575 440 0", "step 1..16 575 440 1", "step 3000 575 440 0"],
+         "expect": {"movie": "03.DXR", "save_generation": {"change": "increased"}, "/saves/data.cxt": {"contains": "#name: \"ROADSTER\""}}}
+      ],
+      "cycles": [2, 2],
+      "steps": [
+        {"label": "reboot", "commands": ["step 1..120 320 240 0", "reboot", "step 18000 320 240 0"],
+         "expect": {"movie": "10.DXR", "frame": 4, "/saves/data.cxt": {"change": "unchanged"}}},
+        {"label": "login", "commands": ["text 14 WILLY", "step 1..16 100 250 1", "step 6000 100 250 0",
+          "step 1..16 320 240 1", "step 6000 320 240 0"],
+         "expect": {"movie": "03.DXR", "frame": 2, "/saves/data.cxt": {"change": "unchanged"}}},
+        {"label": "saved-slot", "commands": ["step 60 409 55 0", "step 1..16 409 55 1", "step 3000 409 55 0"],
+         "expect": {"movie": "06.DXR", "frame": 13, "sprites.24.id": 65, "sprites.24.editable": false, "sprites.24.text": "ROADSTER"}},
+        {"label": "load-car", "commands": ["step 60 300 200 0", "step 1..16 300 200 1", "step 3000 300 200 0"],
+         "expect": {"movie": "03.DXR", "frame": 2, "/saves/data.cxt": {"change": "unchanged"}}}
+      ]
+    }
+  ]
+}

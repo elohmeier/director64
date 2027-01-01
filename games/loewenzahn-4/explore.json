@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "scenarios": [
+    {
+      "name": "quiz-rollovers",
+      "route": "breadth:quiz-rollovers",
+      "through": "queue-intact",
+      "game_seed": 42,
+      "cycles": [2, 8],
+      "steps": [
+        {"label": "hover-first", "commands": ["step 4..50 79 249 0"],
+         "expect": {"frame": {"in": [569, 570, 571, 572, 573, 574, 575, 576, 577, 578, 579, 580, 581, 582, 583, 584]}, "globals.gergebnisl": {"change": "unchanged"}, "globals.gendcount": "[]"}},
+        {"label": "hover-second", "commands": ["step 4..50 182 317 0"],
+         "expect": {"frame": {"in": [458, 459, 460, 461, 462, 463, 464, 465, 466, 467, 468, 469, 470, 471, 472, 473, 474]}, "globals.gergebnisl": {"change": "unchanged"}, "globals.gendcount": "[]"}},
+        {"label": "hover-third", "commands": ["step 4..50 217 143 0"],
+         "expect": {"movie": "STERNE__QUIZ.DXR", "frame": {"in": [508, 509, 510, 511, 512, 513, 514, 515]}, "globals.gergebnisl": {"change": "unchanged"}, "globals.gendcount": "[]"}}
+      ],
+      "finish": [
+        {"label": "submit", "commands": ["step 80 168 225 0", "step 2 168 225 1"],
+         "expect": {"globals.gendcount": "[\"Fisch\"]"}},
+        {"label": "advance", "commands": ["step 225 168 225 0", "step 300 168 225 0"],
+         "expect": {"movie": "STERNE__QUIZ.DXR", "globals.gergebnisl": "[17]", "globals.gtruename": "Cassio"}}
+      ]
+    }
+  ]
+}

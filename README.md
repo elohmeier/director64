@@ -75,6 +75,7 @@ Every game command takes `--game <slug>` and optionally `--source <id>`.
 | `director64 extract` | Extract the disc image into `build/<game>/<source>/extracted/` |
 | `director64 repair-media` | Make a separately pinned repaired disc image ([architecture](docs/architecture.md#media-repairs)) |
 | `director64 fuzz` | Randomized input against the web build's probe ([docs/fuzzing.md](docs/fuzzing.md)) |
+| `director64 explore` | [Repeat gameplay with varied timing](docs/fuzzing.md#checked-gameplay-exploration) and verify each outcome |
 | `director64 playtest` | [Record, replay and minimize a local glitch](docs/playtesting.md) |
 | `director64 parity` | Compare two builds state by state |
 | `director64 breadth` | Measure [movie visits and handler coverage](docs/journeys.md#movie-visit-coverage) separately from gameplay outcomes |

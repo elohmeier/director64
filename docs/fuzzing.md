@@ -1,9 +1,78 @@
 # Fuzzing, parity and journeys
 
-All three drive the web build's probe
+These checks drive the web build's probe
 (`dist/<slug>/<source>/director-web-probe`, see [web.md](web.md#probe)):
 the same WebAssembly runtime and converted game as the web app, under Node.
 Run `director64 web --game <slug>` first.
+
+## Checked gameplay exploration
+
+Run a short campaign after changing input, navigation, sound or storage.
+Each episode boots with an empty save, plays to a named checkpoint, then
+varies input timing and checks each interaction. Reboots within the episode
+keep the save. Any missed expectation, failed input control, script alert or
+probe failure fails the campaign.
+
+```sh
+uv run --locked director64 explore --game all --episodes 6 --jobs 6 --seed 19 --date 2026-12-24
+uv run --locked director64 explore --game loewenzahn-7 --episodes 20 --seed 7
+```
+
+`all` selects games with an `explore.json` and requires their current web
+builds. The default is four episodes **per scenario** with seed 42. The
+command prints a new directory under `build/validation/explore/`. Use
+`--output` to choose another new directory under `build/`.
+
+| Game | What each episode checks |
+| --- | --- |
+| Löwenzahn 4 | Hover repeatedly over three answers, preserve the queue, then answer and advance |
+| Löwenzahn 5 | Reenter the desk and bedroom and verify the return destination. Cancel exit repeatedly, check volume restoration and then confirm exit |
+| Löwenzahn 7 | Stop and resume walking. Press a piano key during feedback and check the queue, audio and next answer |
+| Findus Christmas | Vary two drags, check the selected ingredients, release state and round reset |
+| Willy Werkel Cars | Save a named car, reboot twice, check stored data and load the named slot after each login |
+
+### Reproducing a failure
+
+Read `<game>/report.json` in the run directory for the build, inputs,
+failed command and checks. Full episodes stay in `inputs/<game>/`.
+When an error occurs before the end, the runner replays up to the failing
+command. It saves that prefix in `failures/<game>/` only if the error,
+alerts and command match. Otherwise it keeps the full case there.
+Replay the failures with the same checks, including any omitted-input
+[controls](journeys.md#checking-the-effect-of-an-action). Set `run` to the
+printed directory.
+
+```sh
+uv run --locked director64 breadth --game loewenzahn-7 --inputs "$run/failures" --inputs-only --minimum 0
+```
+
+Inspect whether the expectation applies to this game state before keeping
+a case with [regressions](journeys.md#keeping-reported-defects-across-builds).
+Confirm disputed behavior with the original projector. Keep generated
+inputs and reports private.
+
+### Adding a scenario
+
+Use the version 1 `scenarios` array in `games/<slug>/explore.json`.
+Each unique `name` selects a `route` such as `breadth:moor-fog` or
+`journey:login-piano`. Set `through` to a unique label with an expectation.
+The runner resolves that opening once and retains its checks on every
+replay. A skipped opening checkpoint is an error.
+
+Optional `setup` runs once, `steps` repeats an inclusive `cycles` range
+such as `[2, 5]`, then optional `finish` runs once. Each step needs a
+unique `label`, an array of player `commands` and a journey `expect` map.
+Each cycle must check a gameplay field beyond movie, frame, tick, quit
+or error status. Each change check starts immediately before its own
+step, including on later cycles. The usual `region`, `control` and
+`control_expect` fields work here too.
+
+Write `step 1..30 500 400 1` to sample a press lasting 1 to 30 ticks.
+Only the duration of a `step` or `pad` command accepts a range. The
+campaign seed controls timing, cycle count and the game seed independently
+of worker scheduling. Pin `game_seed` when the expected outcome depends on
+a particular layout or question order. For example, some generated moor
+maps block forward movement on the second press.
 
 ## Fuzzing
 

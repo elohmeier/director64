@@ -149,6 +149,7 @@ def main(argv=None):
         "handler-coverage": "Options: --output DIR --jobs N --minimum PERCENT "
         "--metric executed|returned|player|reachable --player-report DIR --witness-report DIR",
         "regressions": "Options: --inputs DIR (repeatable) --output DIR --jobs N",
+        "explore": "Options: --episodes N --seed N --date DATE --jobs N --output DIR",
         "breadth": "Options: --inputs DIR --inputs-only --output DIR --jobs N "
         "--minimum PERCENT --minimum-clean PERCENT --date DATE",
         "scan": "Options: --window-ticks N --no-explore --max-rooms N --strict --output DIR "
@@ -191,6 +192,7 @@ def main(argv=None):
         "metamorphic",
         "android-validate",
         "compare",
+        "explore",
         "breadth",
         "regressions",
         "handler-coverage",
@@ -253,6 +255,12 @@ def main(argv=None):
             if args.source:
                 raise ValueError("regressions uses the default edition of each selected game")
             return regressions(args.game, remaining)
+        if args.command == "explore":
+            from .validate.explore import main as explore
+
+            if args.source:
+                raise ValueError("explore uses the default edition of each selected game")
+            return explore(args.game, remaining)
         if args.command == "breadth":
             from .validate.breadth import main as breadth
 

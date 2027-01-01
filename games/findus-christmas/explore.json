@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "scenarios": [
+    {
+      "name": "baking-drag",
+      "route": "breadth:day-12-baking",
+      "through": "baking",
+      "cycles": [1, 1],
+      "steps": [
+        {"label": "first-ingredient", "commands": ["step 2 400 450 0", "step 1..16 400 450 1", "step 200 400 450 0", "step 5000 350 380 0",
+          "step 40 330 100 0", "step 10..50 330 100 1", "step 10..50 325 211 1", "step 60..140 321 322 1"],
+         "expect": {"globals.spriteinbowl": "7"}},
+        {"label": "first-drop", "commands": ["step 3000 321 322 0"],
+         "expect": {"globals.ingredientlist": "[7]", "globals.spritebeingdragged": "0"}},
+        {"label": "second-ingredient", "commands": ["step 40 112 150 0", "step 10..50 112 150 1", "step 10..50 216 245 1", "step 60..140 321 340 1"],
+         "expect": {"globals.spriteinbowl": "9"}},
+        {"label": "round-reset", "commands": ["step 3000 321 340 0"],
+         "expect": {"movie": "DAG12.DXR", "frame": 2, "globals.ingredientlist": "[]", "globals.spritebeingdragged": "0"}}
+      ]
+    }
+  ]
+}

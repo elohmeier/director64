@@ -122,6 +122,11 @@ device evidence.
 
 ### Exploring a reachable interaction
 
+Use [checked gameplay exploration](fuzzing.md#checked-gameplay-exploration)
+to vary hover timing, move between answers repeatedly and submit a response.
+For a random walk from a recorded quiz session, run the fuzzer with the
+hover invariant enabled.
+
 ```sh
 uv run --locked director64 breadth --game loewenzahn-4 --minimum 0
 uv run --locked director64 fuzz --game loewenzahn-4 --strict-alerts \
