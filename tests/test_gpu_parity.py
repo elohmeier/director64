@@ -60,3 +60,36 @@ def test_reject_broken_playback_even_when_pixels_match():
     assert sample_kind({"gpu_rendered": True, "skipped_reason": "hold"}) == "skipped:hold"
     assert sample_kind({"gpu_rendered": False}) == "cpu_fallback"
     assert sample_kind({"gpu_rendered": True}) == "gpu"
+
+
+def test_pixel_mismatch_does_not_truncate_replay_command(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from director64.validate import gpu_parity
+
+    game = SimpleNamespace(dist=tmp_path, work=tmp_path, slug="sample")
+    (tmp_path / "web").mkdir()
+    (tmp_path / "web/build.json").touch()
+    step = {"command": "pad 9 25 36 2", "label": "intro", "expected": {"tick": 9}}
+    monkeypatch.setattr(gpu_parity.replay, "verified_build", lambda game: {"game": {}})
+    monkeypatch.setattr(gpu_parity.replay, "resolve", lambda *a, **kw: ([("route", [step])], []))
+    monkeypatch.setattr(gpu_parity, "build_parity_runner", lambda game: None)
+
+    session = Mock(width=100, height=100, last_sample="gpu", last_state={"tick": 0})
+    session.state.return_value = session.last_state
+
+    def advance(command):
+        verb, ticks, x, y, buttons = command.split()
+        assert (verb, x, y, buttons) == ("pad", "25", "36", "2")
+        session.last_state["tick"] += int(ticks)
+
+    session.cmd.side_effect = advance
+    mismatch = Mock()
+    mismatch.to_dict.return_value = {"tick": 1}
+    session.check_parity.side_effect = [mismatch, None, None]
+    monkeypatch.setattr(gpu_parity, "ParitySession", lambda *a, **kw: session)
+    report = gpu_parity.run_gpu_parity(game, sample_frames=3, sample_stride=4, explore=False)
+    assert report["mismatches"] == [{"tick": 1}]
+    assert report["gpu_frames"] == 3
+    assert report["route_failures"] == []

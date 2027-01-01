@@ -399,6 +399,9 @@ def run_gpu_parity(
 
     def _sample_parity(sess: ParitySession, ctx: str, count=sample_frames, advance=None) -> None:
         before = samples["gpu"]
+        # Keep one set of captures per window, but finish the replay command
+        # even if an early sample differs. Its final tick is verified below.
+        capture_dir = mismatch_dir
         st = sess.state()
         visited_movies.add(str(st.get("movie", "")))
         for k in range(count):
@@ -412,14 +415,14 @@ def run_gpu_parity(
                 px=px,
                 py=py,
                 shown=shown,
-                mismatch_dir=mismatch_dir,
+                mismatch_dir=capture_dir,
             )
             samples[sess.last_sample] += 1
             if sess.last_sample == "cpu_fallback":
                 fallback_reasons[sess.last_fallback] += 1
             if m is not None:
                 mismatches.append(m)
-                break
+                capture_dir = None
         if samples["gpu"] == before:
             uncovered.append(ctx)
 
