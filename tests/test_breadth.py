@@ -100,3 +100,24 @@ def test_catalogued_breadth_cases_have_assertions():
         game = breadth.GameSpec.load(path.parent.name)
         for plan in breadth.journeys.plans(game, path.name):
             assert any(s.get("expect") and s.get("label") for s in plan["steps"])
+
+
+def test_authored_controller_session_preserves_shortcut_tag(tmp_path, monkeypatch):
+    folder = tmp_path / "build"
+    folder.mkdir()
+    game = SimpleNamespace(root=tmp_path, directory=tmp_path, source={"sha256": "edition"})
+    plan = {"name": "controller", "covers": ["keyboard-shortcut"]}
+    steps = [
+        {"command": "state", "expected": {"movie": "START.DXR", "frame": 1, "tick": 0}},
+        {"command": "key 59 0 1", "expected": {"movie": "START.DXR", "frame": 1, "tick": 1}},
+    ]
+    monkeypatch.setattr(breadth.journeys, "plans", lambda game: [plan])
+
+    def run(game, plan, output, **kwargs):
+        output.mkdir(parents=True)
+
+    monkeypatch.setattr(breadth.journeys, "run_script", run)
+    monkeypatch.setattr(breadth.routes, "recorded_sessions", lambda plan, folder: [steps])
+    paths, failures = breadth.authored(game, folder, "2027-01-01")
+    assert not failures
+    assert json.loads(paths[0].read_text())["shortcut"] is True

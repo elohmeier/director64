@@ -166,6 +166,8 @@ def resolve(game, output: Path, date: str | None = None, *, extra_plans=()) -> t
             cases = recorded_sessions(plan, folder)
             for i, steps in enumerate(cases, 1):
                 route = name if len(cases) == 1 else f"{name}-{i}"
+                if "keyboard-shortcut" in plan.get("covers", []):
+                    steps[0]["shortcut"] = True
                 routes.append((route, steps))
                 (folder / f"resolved-{i}.json").write_text(
                     json.dumps(

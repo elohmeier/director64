@@ -196,6 +196,7 @@ def authored(game, output, calendar):
         item = {
             "commands": [s["command"] for s in steps if s["command"] != "state"],
             "date": calendar,
+            "shortcut": steps[0].get("shortcut", False),
             "source": game.source["sha256"],
             "expect": {key: final[key] for key in ("movie", "frame", "tick")},
         }
