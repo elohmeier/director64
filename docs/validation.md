@@ -29,8 +29,10 @@ RGBA images and checks every decoded pixel in both profiles. Set
 
 `test-mutations` compiles isolated source copies with deliberately broken stage
 bounds, scene-cache invalidation, popup blend ownership, film clipping, idle
-cadence and hidden inverse-mapping offenders. The
-unmodified control must pass and each faulty copy must fail. The working tree is
+cadence, D8.5 cast numbering, behavior rebinding and cursor reset. It also
+checks that the tests catch hidden inverse-mapping costs, mask fallbacks
+and disabled damage tracking. The unmodified control must pass and each
+faulty copy must fail. The working tree is
 unchanged.
 
 `test-browser` loads a real font in Chromium, captures moving glyph pixels and
@@ -77,6 +79,43 @@ uv run --locked director64 gpu-parity --game loewenzahn-7 --no-explore --strict
 Check the GPU sample count and uncovered checkpoints alongside pixel errors.
 A CPU fallback can still exercise GPU presentation. It leaves GPU scene
 composition untested. Strict mode fails a required window with no GPU scene.
+The report records the local date, sampling interval and fallback reasons.
+A failed render or readback aborts the route. The native Mesa test also
+checks that its synthetic 32-bit images decode and that the trail and
+dialog actually change the expected pixels. It uses a one-level channel
+tolerance. The game route checker defaults to three.
+
+The D5 dialog test opens the same transition twice. Closing a dialog can
+restore the parent movie's transition counter. The compositor must capture
+new images when the first transition's buffers have been freed, even if the
+next transition has the same number. The second opening of the Löwenzahn 1
+settings dialog exercises this sequence.
+
+During prepareFrame the player may hold its last complete display. A parity
+probe cannot reconstruct that display from the partially updated sprites.
+For example, all eight samples at four-tick spacing in the Findus Christmas
+day-four interaction can land in a hold. Use a longer interval to include
+completed scenes within the same input. Hold samples remain visible as
+`skipped:hold_prepare`. This does not verify the held pixels.
+
+```sh
+uv run --locked director64 gpu-parity --game findus-christmas --no-explore --strict --sample-stride 60
+```
+
+The browser reads local calendar fields from one JavaScript Date per query.
+The Node and native parity probes use local noon on the same recorded day.
+To exercise both branches of the Advent startup, run the journey on two
+dates and check the saved installation date as well as the first movie.
+
+```sh
+DIRECTOR64_PROBE_DATE=2026-10-11 uv run --locked director64 journey --game loewenzahn-advent --verify-replay
+DIRECTOR64_PROBE_DATE=2026-12-15 uv run --locked director64 journey --game loewenzahn-advent --verify-replay
+```
+
+The October run reached COUNT and the December run reached BW_VORN.
+Separate replays on 2027-01-01 and 2028-02-29 recorded the correct year
+boundary and leap day. Explicit long-date strings in game profiles remain
+in effect.
 
 Use [local playtest recording](playtesting.md) for intermittent glitches.
 The [fuzzer](fuzzing.md) can start from passing journeys or a marked recording.
@@ -298,6 +337,21 @@ diffs, and lossless audio parity (`--port-audio` or `--browser-capture`:
 activity IoU, RMS ratio, envelope correlation and 8-band spectral cosine
 similarity).
 
+Before estimating offsets, continuous comparisons check for a stalled
+reference. Three or more identical checkpoint hashes spanning ten seconds
+and two inputs trigger a motion check. If at most 1% of the original
+stage blocks change while the port changes movies and over 10% of its
+blocks change, inspect the first named checkpoint. The check uses an
+absolute brightness difference above ten relative to the first sample.
+Returning to a hub after visible activity is allowed.
+
+The Workshop Win16 projector under Wine displayed a memory error loading
+the intro at all three hub checkpoints, including repeat captures with
+the Windows 95 and Windows 3.1 profiles. The original stage stayed still
+from 23.9 to 54.4 seconds. Discard timing offsets from those captures.
+Boot checks with Wine reporting 16, 64 or 256 MiB also showed the same
+error. The port's hub journey can still be tested independently.
+
 ## Automated differential Lingo oracles and assessment scorecard
 
 `director64 oracle` compiles the synthetic `tools/reference/*.lingo` probes
@@ -329,8 +383,7 @@ The Rust runner supplies its own isolated score. Sections marked
   needs visible frame changes and a capture.
 * A released empty puppet kept its assigned point. Geometry stringification
   preserved point and rect types even inside a list.
-* Same-cast case collisions selected the first member until rename. The
-  mixed local/shared cursor lookup in Löwenzahn 7 remains an open question.
+* Same-cast case collisions selected the first member until rename.
   The channel-release probe covers silent channels. Audible loop tails
   require the media and PCM checks.
 * The Löwenzahn 5 D8.0r187 idle-defaults probe matched under Wine's Windows
@@ -339,6 +392,40 @@ The Rust runner supplies its own isolated score. Sections marked
   profile. Its alias probe displayed `[3, 3]` followed by `[2, 2]`. This
   is a manual observation. The bundled 16-bit FileIO XObject cannot log
   automatically for the Win32 projector. Missing logs remain reference errors.
+
+### D8.5 external casts and sprite cursors
+
+These two manual probes use a private intro window in Löwenzahn 8.
+They ran under Wine with the Windows 7 profile. Both loaded DIRAPI and
+IML32 reported 8.5.1r104. The tests in `test_d85_cast_lookup.c` use a
+synthetic score and three cast libraries.
+
+```sh
+uv run --locked director64 reference --game loewenzahn-8 --backend wine --windows-version win7 --experiment cursor-cast-lookup
+uv run --locked director64 reference --game loewenzahn-8 --backend wine --windows-version win7 --experiment video-cast-slot
+```
+
+* The mixed-case name resolved to the first cast's shape in all three
+  spellings. Assigning a shape or empty image to a sprite cursor changed
+  resource 4 to -1, including after updateStage. The valid third-cast pair
+  read back as `[196675, 196676]` with either numeric or member inputs.
+  A one-element list stayed length one. Invalid mask references survived
+  readback as 65542 or 131091. Their visual effect remains unverified.
+  The runtime omits unusable planes when drawing. The Löwenzahn 7 piano
+  replay exercises the shape fallback. Direct original proof is limited
+  to the equivalent collision on the Löwenzahn 8 engine.
+* Member numbers 4, 131098 and 196675 resolved back to their original
+  libraries. Explicit 65540 also selected member 4 in cast 1. Assigning
+  131098 to a cast-3 sprite's memberNum kept it in cast 3 at slot 26.
+  Assigning the same value to castNum switched it to cast 2.
+* Before and after changing the video library, slot 19 was empty, slot
+  26 was DirectMedia and frame 2 exposed an empty scriptInstanceList on
+  channel 0. A missing library or an out-of-range script still produces
+  a diagnostic.
+
+The 16-bit library field on D8.5 differs from the 17-bit shift in
+`engines/director/types.h` at the ScummVM revision below. The change is
+limited to D8.5. The reference was consulted for behavior only.
 
 The local ScummVM checkout at
 `41ac2b31847622d0662d22c03fe6979e3b43cfbc` was consulted for Director
