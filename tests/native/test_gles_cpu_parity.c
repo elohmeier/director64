@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { STAGE_W = 160, STAGE_H = 120 };
+enum { STAGE_W = 160, STAGE_H = 224 };
 
 static uint32_t synthetic_asset(void *ctx, const char *name, uint8_t *out, uint32_t cap) {
   (void)ctx;
@@ -367,14 +367,20 @@ static void run_suite(void) {
   dir.transition_type = 1;
   dir.transition_duration = 30;
   dir.transition_chunk = 1;
-  dir.transition_active = true;
-  dir.sprites[2].value.y = 65;
-  dg_sprite_changed(&dir, 2);
-  assert(wc_render(&cpu_wc, &dir, 0, 0, false, 0));
-  assert(wc_render(&gpu_wc, &dir, 0, 0, false, 0));
-  assert(!wc_gpu_rendered(&gpu_wc));
-  dir.transition_active = false;
-  render_and_check("transition_end", &cpu_wc, &gpu_wc, &dir, gl, 0, 0, false, 1);
+  // D5 restores the parent's transition serial on closing a dialog.
+  // Reopening can therefore reuse the same serial for a fresh transition.
+  for (int pass = 0; pass < 2; ++pass) {
+    dir.transition_active = true;
+    dir.sprites[2].value.y = 65 + pass * 10;
+    dg_sprite_changed(&dir, 2);
+    assert(wc_render(&cpu_wc, &dir, 0, 0, false, 0));
+    assert(wc_render(&gpu_wc, &dir, 0, 0, false, 0));
+    assert(!wc_gpu_rendered(&gpu_wc));
+    assert(cpu_wc.transition_previous && gpu_wc.transition_previous);
+    dir.transition_active = false;
+    render_and_check("transition_end", &cpu_wc, &gpu_wc, &dir, gl, 0, 0, false, 1);
+    assert(!cpu_wc.transition_previous && !gpu_wc.transition_previous);
+  }
 
   // A window extending offstage replaces only the visible intersection.
   static const lv_movie_t child_code = {.name="WINDOW.DXR"};
@@ -511,7 +517,7 @@ static void run_suite(void) {
   // Case 5: GPU cursor overlay (PRESENT_VS/FS + CURSOR_VS/FS including invert pixels).
   render_and_check("cursor_overlay_default", &cpu_wc, &gpu_wc, &dir, gl, 72, 54, true, 1);
   // Move cursor near edge to test partial clipping of cursor quad.
-  render_and_check("cursor_overlay_edge", &cpu_wc, &gpu_wc, &dir, gl, 155, 115, true, 1);
+  render_and_check("cursor_overlay_edge", &cpu_wc, &gpu_wc, &dir, gl, STAGE_W - 5, STAGE_H - 5, true, 1);
 
   // Case 6: YUV420 video shader (opaque + flipped + translucent).
   clear_sprites(&dir);
@@ -530,6 +536,37 @@ static void run_suite(void) {
   for (unsigned i = 1; i <= 3; i++)
     dg_sprite_changed(&dir, i);
   render_and_check("video_yuv420_shader", &cpu_wc, &gpu_wc, &dir, gl, 0, 0, false, 1);
+
+  // D5 native dialogs show the suspended stage outside their inset.
+  // This small stage clips both the right and bottom edges.
+  static dg_runtime_t parent;
+  static lv_runtime_t parent_values;
+  dg_profile_t d5 = dg_profile_make(500, false, false);
+  dg_init_profile(&parent, &parent_values, d5, (dg_platform_t){0}, NULL, NULL, 0, 1);
+  assert(dg_enter(&parent, &movie, 1, NULL, 0));
+  dg_profile_t original = dir.profile;
+  dg_set_profile(&dir, d5);
+  clear_sprites(&dir);
+  dir.native_dialog = true;
+  dir.suspended_stage = &parent;
+  dir.stage_color = 0x333333;
+  parent.stage_color = 0x777777;
+  render_and_check("d5_dialog", &cpu_wc, &gpu_wc, &dir, gl, 0, 0, false, 1);
+  for (int y = 0; y < STAGE_H; ++y)
+    for (int x = 0; x < STAGE_W; ++x)
+      assert(cpu_wc.scene[y * STAGE_W + x] ==
+             ((x >= 112 && y >= 100) ? 0xff333333u : 0xff777777u));
+  strcpy(dir.alert_text, "Alert");
+  dir.alert_until = dir.ticks + 240;
+  render_and_check("d5_alert", &cpu_wc, &gpu_wc, &dir, gl, 0, 0, false, 1);
+  assert(cpu_wc.scene[180 * STAGE_W + 48] == 0xffffffffu);
+  dir.ticks = dir.alert_until;
+  render_and_check("d5_alert_end", &cpu_wc, &gpu_wc, &dir, gl, 0, 0, false, 1);
+  assert(cpu_wc.scene[180 * STAGE_W + 48] == 0xff777777u);
+  dir.suspended_stage = NULL;
+  dir.native_dialog = false;
+  dir.stage_color = movie.stage_color;
+  dg_set_profile(&dir, original);
 
   // Case 7: Texture cache eviction under a tight VRAM budget.
   wc_release(&gpu_wc);
@@ -566,6 +603,6 @@ static void run_suite(void) {
 
 int main(void) {
   run_suite();
-  puts("Mesa GLES3 vs CPU parity: inks, blends, colorize, flips, hybrid, cursor, YUV and VRAM eviction passed");
+  puts("Mesa GLES3 vs CPU parity passed for inks, transforms, trails, windows, dialogs, transitions, cursor, video and eviction");
   return 0;
 }

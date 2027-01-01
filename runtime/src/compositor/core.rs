@@ -6880,6 +6880,62 @@ unsafe fn draw_scene(c: *mut wc_t, d: *mut dg_runtime_t, ox: i32, oy: i32, retai
     (*c).work_channel = work_channel;
 }
 
+unsafe fn draw_full_stage(c: *mut wc_t, d: *mut dg_runtime_t, dialog: bool, window: bool, alert: bool) {
+    if dialog {
+        draw_dialog(c, d);
+    } else {
+        draw_scene(c, d, 0, 0, true);
+    }
+    wc_gpu_flush_cpu(c);
+    if window {
+        draw_window(c, d);
+    }
+    if alert && !(*(*d).values).failed {
+        fill(c, 48, 180, 592, 290, 0xffffffff);
+        if !wc_draw_text(
+            c, (*d).alert_text.as_ptr(), ptr::null(), 0, 255, 64, 201, 574, 281, ptr::null(), 0, 0,
+        ) {
+            lv_fail((*d).values, c"alert text rasterization failed".as_ptr());
+        }
+        wc_gpu_flush_cpu(c);
+    }
+}
+
+// A D5 dialog replaces only the central 416x240 area. The suspended
+// movie remains visible around it, including under the pointer.
+unsafe fn draw_dialog(c: *mut wc_t, d: *mut dg_runtime_t) {
+    draw_scene(c, (*d).suspended_stage as *mut dg_runtime_t, 0, 0, false);
+    if (*c).gpu_scene_open {
+        wc_gpu_flush_cpu(c);
+        (*c).clip_l = 112;
+        (*c).clip_t = 100;
+        (*c).clip_r = 528.min((*c).width as i32);
+        (*c).clip_b = 340.min((*c).height as i32);
+        if (*c).clip_r > 112 && (*c).clip_b > 100 {
+            draw_scene(c, d, 112, 100, false);
+            wc_gpu_flush_cpu(c);
+        }
+        (*c).clip_l = 0;
+        (*c).clip_t = 0;
+        (*c).clip_r = (*c).width as i32;
+        (*c).clip_b = (*c).height as i32;
+    } else {
+        let w = (*c).width as usize;
+        let h = (*c).height as usize;
+        let mut plane = vec![0u32; w * h];
+        let previous = (*c).target;
+        (*c).target = plane.as_mut_ptr();
+        draw_scene(c, d, 112, 100, false);
+        (*c).target = previous;
+        for y in 100..340.min(h) {
+            if w > 112 {
+                let start = y * w + 112;
+                ptr::copy_nonoverlapping(plane.as_ptr().add(start), target(c).add(start), w.min(528) - 112);
+            }
+        }
+    }
+}
+
 // Movie windows own their own stage and interpreter. Compose the child on
 // its plane and replace just the clipped window in the parent's scene.
 unsafe fn draw_window(c: *mut wc_t, d: *mut dg_runtime_t) {
@@ -7003,8 +7059,12 @@ pub unsafe extern "C" fn wc_render(
     let stage_bytes = wc_stage_bytes(c);
     let cursor = dg_cursor_current(d);
     dg_update_stage(d);
+    // Closing a D5 dialog restores the parent's serial. A later dialog
+    // can reuse that number after we have freed its predecessor's planes.
     let transition_new = (*d).transition_active
-        && ((*c).transition_serial != (*d).transition_serial || !ptr::eq((*c).owner, d));
+        && ((*c).transition_previous.is_null()
+            || (*c).transition_serial != (*d).transition_serial
+            || !ptr::eq((*c).owner, d));
     let transition_changed = transition_new
         || (!(*c).transition_previous.is_null()
             && (!(*d).transition_active || (*c).transition_tick != (*d).ticks));
@@ -7112,13 +7172,14 @@ pub unsafe extern "C" fn wc_render(
         (*c).clip_r = (*c).width as i32;
         (*c).clip_b = (*c).height as i32;
         let has_window = d10 && (*d).window_visible && !(*d).window_runtime.is_null();
-        // Trails and movie windows require a full redraw, but the stage
-        // underneath them still supports GPU composition.
-        let full_redraw = (*d).trail_count != 0 || has_window;
+        // Overlays and trails require full redraws. Their underlying
+        // stages can still be composited on the GPU.
+        let dialog = d5 && (*d).native_dialog && !(*d).suspended_stage.is_null();
+        let alert = d5 && (*d).ticks < (*d).alert_until;
+        let full_redraw = (*d).trail_count != 0 || has_window || dialog || alert;
         let can_composite = !(*c).cache_disabled
             && dg_stage_image(d).is_null()
-            && !(d5 && (*d).native_dialog && !(*d).suspended_stage.is_null())
-            && !(d5 && (*d).ticks < (*d).alert_until)
+            && (!dialog || dg_stage_image((*d).suspended_stage as *mut dg_runtime_t).is_null())
             && !(*d).transition_active;
         if can_composite && (!full_redraw || (*c).gpu.begin_scene.is_some()) {
             let mut order: *const u16 = ptr::null();
@@ -7192,11 +7253,7 @@ pub unsafe extern "C" fn wc_render(
                     (*c).work.damage_frames += 1;
                     (*c).work.damage_pixels += area;
                 } else {
-                    draw_scene(c, d, 0, 0, true);
-                    wc_gpu_flush_cpu(c);
-                    if has_window {
-                        draw_window(c, d);
-                    }
+                    draw_full_stage(c, d, dialog, has_window, alert);
                 }
                 if let Some(end_scene) = (*c).gpu.end_scene {
                     end_scene((*c).gpu.ctx);
@@ -7255,10 +7312,7 @@ pub unsafe extern "C" fn wc_render(
                     (*c).work.damage_frames += 1;
                     (*c).work.damage_pixels += area;
                 } else {
-                    draw_scene(c, d, 0, 0, true);
-                    if has_window {
-                        draw_window(c, d);
-                    }
+                    draw_full_stage(c, d, dialog, has_window, alert);
                     ptr::copy_nonoverlapping(
                         target(c) as *const u8,
                         (*c).scene.as_mut_ptr() as *mut u8,
@@ -7289,50 +7343,7 @@ pub unsafe extern "C" fn wc_render(
         } else {
             (*c).damage_valid = false;
             (*c).gpu_has_scene = false;
-            if d5 && (*d).native_dialog && !(*d).suspended_stage.is_null() {
-                let mut stage = vec![0u32; ((*c).width as usize) * ((*c).height as usize)];
-                draw_scene(c, (*d).suspended_stage as *mut dg_runtime_t, 0, 0, false);
-                ptr::copy_nonoverlapping(
-                    target(c) as *const u8,
-                    stage.as_mut_ptr() as *mut u8,
-                    stage_bytes,
-                );
-                draw_scene(c, d, 112, 100, false);
-                let tgt = target(c);
-                let cw = (*c).width as usize;
-                for y in 0..(*c).height {
-                    for x in 0..(*c).width {
-                        if x < 112 || x >= 528 || y < 100 || y >= 340 {
-                            let idx = (y as usize) * cw + (x as usize);
-                            *tgt.add(idx) = stage[idx];
-                        }
-                    }
-                }
-            } else {
-                draw_scene(c, d, 0, 0, true);
-            }
-            if has_window {
-                draw_window(c, d);
-            }
-            if d5 && (*d).ticks < (*d).alert_until && !(*(*d).values).failed {
-                fill(c, 48, 180, 592, 290, 0xffffffff);
-                if !wc_draw_text(
-                    c,
-                    (*d).alert_text.as_ptr(),
-                    ptr::null(),
-                    0,
-                    255,
-                    64,
-                    201,
-                    574,
-                    281,
-                    ptr::null(),
-                    0,
-                    0,
-                ) {
-                    lv_fail((*d).values, c"alert text rasterization failed".as_ptr());
-                }
-            }
+            draw_full_stage(c, d, dialog, has_window, alert);
             ptr::copy_nonoverlapping(
                 target(c) as *const u8,
                 (*c).scene.as_mut_ptr() as *mut u8,
