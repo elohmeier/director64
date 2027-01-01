@@ -1,6 +1,8 @@
 //! Local wall time is independent of the movie tick clock. All Lingo date
 //! getters read one snapshot so a midnight rollover cannot mix two dates.
-use crate::c_abi::{LN_ABBRDATE, LN_DATE, LN_LONGTIME, LN_SHORTDATE, lv_runtime_t, lv_t, lv_text};
+use crate::c_abi::{
+    LN_ABBRDATE, LN_DATE, LN_LONGDATE, LN_LONGTIME, LN_SHORTDATE, lv_runtime_t, lv_t, lv_text,
+};
 use crate::c_helpers::write_c_buf;
 use core::ffi::c_char;
 
@@ -119,18 +121,23 @@ pub(super) fn now() -> LocalTime {
 
 impl LocalTime {
     fn format(self, property: u32) -> String {
-        const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        const DAYS: [&str; 7] = [
+            "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
+        ];
         const MONTHS: [&str; 12] = [
-            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+            "January", "February", "March", "April", "May", "June", "July", "August",
+            "September", "October", "November", "December",
         ];
         match property {
-            LN_ABBRDATE => format!(
-                "{}, {} {}, {}",
-                DAYS[self.weekday as usize],
-                MONTHS[self.month as usize - 1],
-                self.day,
-                self.year
-            ),
+            LN_ABBRDATE | LN_LONGDATE => {
+                let mut day = DAYS[self.weekday as usize];
+                let mut month = MONTHS[self.month as usize - 1];
+                if property == LN_ABBRDATE {
+                    day = &day[..3];
+                    month = &month[..3];
+                }
+                format!("{day}, {month} {}, {}", self.day, self.year)
+            }
             LN_DATE | LN_SHORTDATE => format!("{:02}.{:02}.{:04}", self.day, self.month, self.year),
             LN_LONGTIME => format!("{}:{:02}:{:02}", self.hour, self.minute, self.second),
             _ => format!("{}:{:02}", self.hour, self.minute),
@@ -161,6 +168,7 @@ mod tests {
             second: 1,
         };
         assert_eq!(time.format(LN_ABBRDATE), "Tue, Feb 29, 2028");
+        assert_eq!(time.format(LN_LONGDATE), "Tuesday, February 29, 2028");
         assert_eq!(time.format(LN_SHORTDATE), "29.02.2028");
         assert_eq!(time.format(LN_TIME), "23:05");
         assert_eq!(time.format(LN_LONGTIME), "23:05:01");

@@ -537,6 +537,7 @@ unsafe fn linked_create(
             (*child).platform.sound_busy = None;
             (*child).platform.sound_pause = None;
             (*child).platform.sound_position = None;
+            (*child).platform.stream_duration = None;
             (*child).platform.sound_break_loop = None;
             (*child).platform.play_file = None;
         }

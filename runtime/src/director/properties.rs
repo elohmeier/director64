@@ -76,7 +76,7 @@ use crate::c_abi::{
 use crate::c_helpers::{
     cstr_bytes, cstr_eq, cstr_eq_ci, cstr_eq_ci_ptr, dg_id_cast, dg_id_file, dg_p_cap_keyboard,
     dg_p_cap_text_box, dg_p_d5, dg_p_d6_plain, dg_p_d7, dg_p_d8, dg_p_d10, dg_p_d85, dg_p_extended,
-    dg_p_modern, dg_p_sound_channels, dg_p_sprite_limit, lv_id, lv_make, lv_name_id, lv_type,
+    dg_p_modern, dg_p_sound_channels, dg_p_sprite_limit, lv_float, lv_id, lv_make, lv_name_id, lv_type,
     write_c_buf,
 };
 
@@ -274,8 +274,12 @@ pub unsafe extern "C" fn dg_get_value(
             }
             if ln == LN_LONGDATE {
                 if let Some(long_date) = (*d).platform.long_date {
-                    return lv_text(r, long_date((*d).context), false);
+                    let date = long_date((*d).context);
+                    if !date.is_null() && *date != 0 {
+                        return lv_text(r, date, false);
+                    }
                 }
+                return super::calendar::text(r, ln);
             }
             if modern {
                 if ln == LN_EXITLOCK {
@@ -852,9 +856,22 @@ pub unsafe extern "C" fn dg_get_value(
                 } else {
                     0
                 };
+                // D8.5 stream clocks are floats even at whole milliseconds.
+                // Integer division would freeze progress until the last tick.
+                if d85 && ln == LN_CURRENTTIME && (*d).platform.stream_duration
+                    .is_some_and(|f| f((*d).context, ch as c_uint) != 0)
+                {
+                    return lv_float(f64::from(pos));
+                }
                 return lv_num(f64::from(pos));
             }
             if ln == LN_ENDTIME {
+                if let Some(duration) = (*d).platform.stream_duration {
+                    let ms = duration((*d).context, ch as c_uint);
+                    if ms != 0 {
+                        return if d85 { lv_float(f64::from(ms)) } else { lv_num(f64::from(ms)) };
+                    }
+                }
                 let m = dg_member(d, (*d).sounds[ch]);
                 return lv_num(if !m.is_null() && (*m).rate != 0 {
                     f64::from((*m).samples) * 1000.0 / f64::from((*m).rate)

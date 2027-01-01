@@ -1666,6 +1666,12 @@ pub struct dg_platform_t {
             arg2: core::ffi::c_uint,
         ) -> core::ffi::c_uint,
     >,
+    pub stream_duration: ::core::option::Option<
+        unsafe extern "C" fn(
+            arg1: *mut core::ffi::c_void,
+            arg2: core::ffi::c_uint,
+        ) -> core::ffi::c_uint,
+    >,
     pub text_position: ::core::option::Option<
         unsafe extern "C" fn(
             arg1: *mut core::ffi::c_void,

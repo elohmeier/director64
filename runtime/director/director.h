@@ -466,6 +466,8 @@ typedef struct {
   // rather than a frame count, so a frame that holds for a line of speech
   // ends when the speech does. NULL leaves cue points undelivered.
   unsigned (*sound_position)(void *, unsigned);
+  // Duration in milliseconds of the current playFile stream, zero if none.
+  unsigned (*stream_duration)(void *, unsigned);
   // One-based character position (cell left, bottom row) in field coordinates,
   // using the same line placement/alignment as the host's rendered glyphs.
   bool (*text_position)(void *, uint32_t member, int position, int *x, int *y);

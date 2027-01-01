@@ -52,11 +52,22 @@ static void sound(void *context, unsigned channel, const dg_member_t *member) {
   assert(!member);
   play_file(context,channel,NULL);
 }
+static bool sound_busy(void *context, unsigned channel) {
+  (void)context;
+  return channel == 0 && busy;
+}
+static unsigned sound_position(void *context, unsigned channel) {
+  return sound_busy(context,channel) ? 750 : 0;
+}
+static unsigned stream_duration(void *context, unsigned channel) {
+  return sound_busy(context,channel) ? 3000 : 0;
+}
 static void boot(void) {
   busy = false;
   starts = stops = lookups = 0;
   dg_init(&director,&values,(dg_platform_t){.movie_path=movie_path,
-    .stream_name=stream_name,.play_file=play_file,.sound=sound},NULL,NULL,0,42);
+    .stream_name=stream_name,.play_file=play_file,.stream_duration=stream_duration,
+    .sound=sound,.sound_position=sound_position,.sound_busy=sound_busy},NULL,NULL,0,42);
   assert(dg_enter(&director,&movie,1,NULL,0));
 }
 static void play(int channel, const char *name) {
@@ -72,6 +83,12 @@ int main(void) {
   for (unsigned i=0; i<sizeof(empty_names)/sizeof(*empty_names); i++) {
     boot();
     play(1,"@:Sounds:TITLE.AIF");
+    lv_t position = lv_get(&values,NULL,"currenttime",lv_make(LV_SOUND,1));
+    lv_t duration = lv_get(&values,NULL,"endtime",lv_make(LV_SOUND,1));
+    assert(lv_is_float(position) && lv_numeric(position) == 750);
+    assert(lv_is_float(duration) && lv_numeric(duration) == 3000);
+    assert(lv_numeric(lv_binary(&values,"/",position,duration)) == 0.25);
+    assert(lv_numeric(lv_get(&values,NULL,"endtime",lv_make(LV_SOUND,2))) == 0);
     assert(!values.failed && busy && starts == 1 && lookups == 1);
     director.sound_paused[0] = true;
     director.fade_duration[0] = 60;

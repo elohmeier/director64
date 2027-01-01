@@ -1,0 +1,17 @@
+-- Inspect the numeric types used by the recipe narration progress ratio.
+global out
+out = new(xtra("fileio"))
+out.createFile("C:\stream-clock.txt")
+out.openFile("C:\stream-clock.txt", 2)
+sound playFile 4, "D:\DATA\KOCHBUCH\SOUNDS\K_01_01.MP3"
+repeat with n = 1 to 3
+  delay 30
+  pos = sound(4).currentTime
+  duration = sound(4).endTime
+  out.writeString(string([soundBusy(4), pos, ilk(pos), duration, ilk(duration)]) & RETURN)
+  if duration > 0 then
+    out.writeString(string(pos / duration) & RETURN)
+  end if
+end repeat
+sound stop 4
+out.closeFile()

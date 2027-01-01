@@ -196,7 +196,7 @@ struct WebState {
     sound_paused: [bool; DG_SOUND_CHANNELS as usize],
     sound_loops: [SoundLoop; DG_SOUND_CHANNELS as usize],
     sound_started: [u32; DG_SOUND_CHANNELS as usize],
-    sound_is_stream: [bool; DG_SOUND_CHANNELS as usize],
+    stream_duration_ms: [u32; DG_SOUND_CHANNELS as usize],
 
     // video.inc & flash_audio.inc
     video_entries: Vec<WebVideoEntry>,
@@ -262,7 +262,7 @@ unsafe fn init_state() -> *mut WebState {
             sound_paused: [false; DG_SOUND_CHANNELS as usize],
             sound_loops: [SoundLoop::default(); DG_SOUND_CHANNELS as usize],
             sound_started: [0; DG_SOUND_CHANNELS as usize],
-            sound_is_stream: [false; DG_SOUND_CHANNELS as usize],
+            stream_duration_ms: [0; DG_SOUND_CHANNELS as usize],
             video_entries: vec![WebVideoEntry::default(); DG_SPRITES as usize],
             flash_voices: [0; WEB_FLASH_VOICES],
             found_alias: [0; 40],
@@ -882,7 +882,7 @@ unsafe extern "C" fn sound(_ctx: *mut c_void, channel: c_uint, m: *const dg_memb
             ticks
         };
         (*st).sound_started[ch] = ticks;
-        (*st).sound_is_stream[ch] = false;
+        (*st).stream_duration_ms[ch] = 0;
         (*st).sound_count = (*st).sound_count.wrapping_add(1);
         let Some(f) = (*st).host.sound else {
             return;
@@ -914,7 +914,7 @@ unsafe extern "C" fn sound_busy(_ctx: *mut c_void, channel: c_uint) -> bool {
         if (*st).sound_paused[ch] || ticks < (*st).busy_until[ch] {
             return true;
         }
-        if (*st).sound_is_stream[ch]
+        if (*st).stream_duration_ms[ch] != 0
             || (!(*st).sound_loops[ch].looping && (*st).busy_until[ch] > (*st).sound_started[ch])
         {
             if let Some(pos_fn) = (*st).host.sound_position {
@@ -1012,6 +1012,13 @@ unsafe extern "C" fn sound_break_loop(_ctx: *mut c_void, channel: c_uint) {
     }
 }
 
+unsafe extern "C" fn stream_duration(_ctx: *mut c_void, channel: c_uint) -> c_uint {
+    if channel >= DG_SOUND_CHANNELS {
+        return 0;
+    }
+    unsafe { (*state_ptr()).stream_duration_ms[channel as usize] }
+}
+
 unsafe extern "C" fn sound_position(_ctx: *mut c_void, channel: c_uint) -> c_uint {
     unsafe {
         if channel >= DG_SOUND_CHANNELS {
@@ -1079,7 +1086,7 @@ unsafe extern "C" fn play_file(_ctx: *mut c_void, channel: c_uint, name: *const 
         (*st).busy_until[ch] =
             ticks.wrapping_add((milliseconds.wrapping_mul(60).wrapping_add(999)) / 1000);
         (*st).sound_started[ch] = ticks;
-        (*st).sound_is_stream[ch] = !name.is_null() && milliseconds > 0;
+        (*st).stream_duration_ms[ch] = if name.is_null() { 0 } else { milliseconds };
         (*st).sound_count = (*st).sound_count.wrapping_add(1);
     }
 }
@@ -2478,6 +2485,13 @@ unsafe fn raw_state(st: *mut WebState) {
             }
             let _ = write!(out, "{}", (*dir).sounds[i]);
         }
+        out.push_bytes(b"],\"stream_duration_ms\":[");
+        for (i, ms) in (*st).stream_duration_ms.iter().enumerate() {
+            if i != 0 {
+                out.push_byte(b',');
+            }
+            let _ = write!(out, "{ms}");
+        }
         out.push_bytes(b"],\"channel_busy\":[");
         for i in 0..DG_SOUND_CHANNELS {
             if i != 0 {
@@ -2716,6 +2730,9 @@ unsafe fn raw_state(st: *mut WebState) {
                 let _ = write!(out, "{}", (*s.value.behaviors.add(j)).script);
             }
             out.push_byte(b']');
+            if s.cursor.image == 0 {
+                let _ = write!(out, ",\"cursor_resource\":{}", s.cursor.resource);
+            }
             let m = dg_member(dir, s.value.member);
             if dg_is_video(m) {
                 let _ = write!(
@@ -3240,6 +3257,7 @@ pub unsafe extern "C" fn d64_boot(random_seed: c_uint) -> c_int {
         platform.hit = Some(hit);
         if extended {
             platform.sound_position = Some(sound_position);
+            platform.stream_duration = Some(stream_duration);
             platform.text_position = Some(text_position);
         }
         platform.read_image = Some(read_image);
