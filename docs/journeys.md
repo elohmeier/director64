@@ -31,9 +31,89 @@ The percentage uses distinct game and movie pairs. All converted DXR, DIR and DC
 
 Include additional local player inputs with `--inputs DIR`, organized as `DIR/<game>/*.json`. Use `--inputs-only` to replay just those files. These inputs stay private. Each JSON object contains `date` (ISO calendar date) and `commands` (a list of ordinary probe player commands). Optional fields are `source` (edition SHA-256), `seed` (default 42), `shortcut` (true when using a built-in game shortcut) and `expect` (a final journey assertion). A reboot retains the current session's saves. Each input starts with erased saves. Movie selectors, injected saves and arbitrary probe commands are rejected.
 
-Results go to `build/validation/breadth` by default. Choose a fresh directory under `build/` with `--output` to retain independent runs. The summary distinguishes visits, movies reached on at least one error-free route, movies seen only with declared shortcuts, handler hits and assertion results. A failed route retains credit for visits already observed. The optional `--minimum-clean` threshold (default 0) counts a movie only when at least one full replay that reached it finished without alerts or errors. A later successful replay does not erase the earlier failure. The expectation counts describe session-end assertions, including replay checks of the resolved movie, frame and tick. A runtime failure that prevents a required assertion from running counts as a failed expectation. The command exits unsuccessfully if either threshold is missed, a selected port has no replay, or any plan, assertion or runtime check fails. A successful visit alone establishes neither activity completion nor parity with a retail projector.
+Results go to `build/validation/breadth` by default. Choose a fresh directory under `build/` with `--output` to retain independent runs. The summary distinguishes visits, movies reached on at least one error-free route, movies seen only with declared shortcuts, handler hits and assertion results. A failed route retains credit for visits already observed. The optional `--minimum-clean` threshold (default 0) counts a movie only when at least one full replay that reached it finished without alerts or errors. A later successful replay does not erase the earlier failure. The expectation counts are per session. A passing session must satisfy its intermediate checks, any requested controls and the endpoint, including the resolved movie, frame and tick. A runtime failure that prevents a required assertion from running counts as a failed expectation. The command exits unsuccessfully if either threshold is missed, a selected port has no replay, or any plan, assertion or runtime check fails. A successful visit alone establishes neither activity completion nor parity with a retail projector.
 
-For a rendering checkpoint, add `"frame_sha256": {"change": "changed"}` to a step's `expect` object. The journey compares the rendered frames immediately before and after the action. The temporary captures stay out of the replay command stream. Combine this with movie, frame and tool assertions, as in the Löwenzahn 7 photo editor. A frame change alone cannot identify which pixels changed.
+### Checking the effect of an action
+
+A resolved journey keeps each reached `expect` and `wait` in the private input's
+`checks` array. Each check has a `label`, an `expect` object and two command
+counts. `before` is the state before the action starts and `at` is the state
+at which to check it. Zero means boot. For a click, change comparisons span
+the approach, press, release and settling period. Use `commands` to group
+several player inputs into one action, such as a drag. A failed check reports
+its label and command number. A final `expect` alone retains the older
+last-command semantics.
+
+```json
+{
+  "commands": ["step 15 400 300 1", "step 10 450 330 1", "step 30 460 340 0", "step 60 100 100 0"],
+  "label": "stroke-committed",
+  "region": [410, 300, 439, 336],
+  "expect": {"frame": 166, "changed_pixels": {"gte": 20}},
+  "control": "changed_pixels"
+}
+```
+
+The example checks the stroke interior away from both cursor positions.
+The rectangle excludes the right and bottom edges. A pixel counts when any
+RGBA channel changes by more than 12. Set the plan's `stage` to its actual
+width and height if it differs from 800 by 600. For a whole-frame change,
+use `"frame_sha256": {"change": "changed"}`. Captures are temporary and
+excluded from the input stream.
+
+For a labeled action with one complete pointer press and release, `control`
+names the expected field that must fail when activation is omitted. After
+the normal run passes, `breadth` repeats the prefix from boot with the same
+seed, date, pointer positions and timing. It clears the button only during
+that action. The control must reach the same movie and frame, pass preceding
+checks and satisfy the other expectations on that action. Alerts, missing
+fields, a changed scene or a crash invalidate the control. Control runs
+contribute no coverage. Choose checks where omitting the input leaves the
+scene comparable, such as changing the volume of a playing video.
+
+### Keeping reported defects across builds
+
+```sh
+uv run --locked director64 regressions --game loewenzahn-4 --inputs build/validation/findings
+uv run --locked director64 regressions --game all --jobs 4
+```
+
+Supply one or more `--inputs` roots with the same per-game layout as breadth.
+Use a separate directory for each campaign. The command keeps a private copy
+under `build/validation/regressions/<game>/cases`, keyed by edition, calendar,
+seed and player inputs. Reimport a case with an added `checks` array to give
+it a specific outcome. Conflicting checks are rejected. Each run verifies
+the web build before and after replay, writes a timestamped report and
+updates `latest.json`. With no inputs it replays the stored cases. Here
+`--game all` selects games with cases. Keep this directory when cleaning up
+old campaigns.
+
+| Status | Meaning |
+| --- | --- |
+| `failing` | A runtime failure, script alert, failed check or invalid control occurred. Compare the current failure with the recorded symptom. |
+| `unverified` | The replay ran cleanly but has only navigation or timing checks, or no assertions. |
+| `asserted` | The replay passed with at least one assertion beyond movie, frame, tick, quit and error count. Review whether that assertion covers the reported symptom. |
+| `regressed` | A case that previously reached `asserted` now fails. |
+
+The command exits successfully only for a nonempty suite of asserted cases.
+The history records Node/Wasm results separately from original-projector and
+device evidence.
+
+### Exploring a reachable interaction
+
+```sh
+uv run --locked director64 breadth --game loewenzahn-4 --minimum 0
+uv run --locked director64 fuzz --game loewenzahn-4 --strict-alerts \
+  --prelude build/validation/breadth/loewenzahn-4/breadth-quiz-rollovers.json \
+  --model games/loewenzahn-4/invariants.json --require-model-coverage \
+  --seed 7100 --episodes 8 --actions 35
+```
+
+An `on_hover` invariant checks two consecutive pointer samples with the button
+up in the same movie. Both states must meet `when`. This excludes the first
+release after a press. The quiz checks that the remaining question list stays
+unchanged across rollovers. The coverage requirement fails if the rule never
+runs.
 
 ## Handler execution and outcomes
 

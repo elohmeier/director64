@@ -42,25 +42,32 @@ def plans(game: GameSpec, filename: str = "journeys.json") -> list[dict]:
         if bool(plan.get("legacy")) == bool(plan.get("steps")):
             raise ValueError(f"{path}: journey needs either legacy or steps")
         for action in plan.get("steps", []):
-            if (set(action) - {"label", "command", "idle", "click", "sprite", "settle", "when",
-                               "wait", "ticks", "expect"} or not
-                    (set(action) & {"command", "idle", "click", "sprite", "wait", "expect"})
-                    or len(set(action) & {"command", "idle", "click", "sprite"}) > 1):
+            inputs = {"command", "commands", "idle", "click", "sprite"}
+            allowed = inputs | {"label", "settle", "when", "wait", "ticks", "expect",
+                                "region", "control"}
+            if (set(action) - allowed or not set(action) & (inputs | {"wait", "expect"})
+                    or len(set(action) & inputs) > 1):
                 raise ValueError(f"{path}: unknown or empty journey action {action}")
+            expected = action.get("expect", {})
+            if ("region" in action) != ("changed_pixels" in expected):
+                raise ValueError("changed_pixels requires a region and vice versa")
+            if "control" in action and (not action.get("label")
+                                        or action["control"] not in expected):
+                raise ValueError("control must name a labeled expectation")
     return result
 
 
-def field_value(state, path):
+def field_value(state, path, default=None):
     keys = ([key.replace("~1", "/").replace("~0", "~") for key in path[1:].split("/")]
             if path.startswith("/") else path.split("."))
     for key in keys:
         if isinstance(state, dict):
-            state = state.get(key)
+            state = state.get(key, default)
         elif isinstance(state, list) and key.isascii() and key.isdecimal():
             index = int(key)
-            state = state[index] if index < len(state) else None
+            state = state[index] if index < len(state) else default
         else:
-            return None
+            return default
     return state
 
 
@@ -83,9 +90,16 @@ def scalar_property(text, key):
     return None
 
 
+class ExpectationMismatch(ValueError):
+    """The field exists but the expected effect was absent."""
+
+
 def expect(state: dict, expected: dict, previous=None) -> None:
+    missing = object()
     for path, wanted in expected.items():
-        actual = field_value(state, path)
+        actual = field_value(state, path, missing)
+        if actual is missing:
+            raise ValueError(f"{path}: missing field")
         if isinstance(wanted, dict):
             if set(wanted) == {"gte"}:
                 ok = isinstance(actual, (int, float)) and actual >= wanted["gte"]
@@ -94,10 +108,12 @@ def expect(state: dict, expected: dict, previous=None) -> None:
                 if path == "frame_sha256" and wanted["change"] == "changed":
                     ok = (isinstance(actual, str) and isinstance(before, str)
                           and len(actual) == len(before) == 64 and actual != before)
+                elif wanted["change"] == "unchanged":
+                    ok = (actual is not None and type(actual) is type(before)
+                          and actual == before)
                 else:
-                    ok = (type(actual) in (float, int) and type(before) in (float, int)
-                          and ((wanted["change"] == "increased" and actual > before)
-                               or (wanted["change"] == "unchanged" and actual == before)))
+                    ok = (wanted["change"] == "increased" and type(actual) in (float, int)
+                          and type(before) in (float, int) and actual > before)
             elif set(wanted) == {"property", "equals"}:
                 value = scalar_property(actual, wanted["property"])
                 ok = value is not None and type(value) is type(wanted["equals"]) and (
@@ -111,7 +127,43 @@ def expect(state: dict, expected: dict, previous=None) -> None:
         else:
             ok = actual == wanted
         if not ok:
-            raise ValueError(f"{path}: expected {wanted!r}, got {actual!r}")
+            raise ExpectationMismatch(f"{path}: expected {wanted!r}, got {actual!r}")
+
+
+def needs_pixels(action):
+    return bool({"frame_sha256", "changed_pixels"} & action.get("expect", {}).keys())
+
+
+def capture(probe, folder):
+    with tempfile.NamedTemporaryFile(dir=folder, suffix=".rgba") as file:
+        probe.send(f"capture {Path(file.name).name}")
+        pixels = file.read()
+        if not pixels:
+            raise ValueError("empty stage capture")
+        return pixels
+
+
+def measure(check, previous, current, before, after):
+    """Sample only the two boundaries of an action, including a multi-step drag."""
+    if "frame_sha256" in check["expect"]:
+        previous["frame_sha256"] = hashlib.sha256(before).hexdigest()
+        current["frame_sha256"] = hashlib.sha256(after).hexdigest()
+    if "changed_pixels" in check["expect"]:
+        from .visual import compare_pixels
+
+        region = {"rect": check["region"]}
+        current["changed_pixels"] = compare_pixels(
+            before, after, *check["stage"], [region]
+        )["changed_pixels"]
+
+
+def checkpoint(action, label, start, end, stage):
+    check = dict(before=start, at=end, label=label, expect=action["expect"])
+    if "region" in action:
+        check.update(region=action["region"], stage=stage)
+    if "control" in action:
+        check["control"] = action["control"]
+    return check
 
 
 def run_script(game: GameSpec, plan: dict, output: Path, *, date=None) -> dict:
@@ -119,13 +171,13 @@ def run_script(game: GameSpec, plan: dict, output: Path, *, date=None) -> dict:
 
     output.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
-    if any("frame_sha256" in step.get("expect", {}) for step in plan["steps"]):
+    if any(needs_pixels(step) for step in plan["steps"]):
         env["DIRECTOR64_PROBE_CAPTURE"] = str(output.resolve())
     if date:
         env["DIRECTOR64_PROBE_DATE"] = date
     probe = Probe(probe_path(game), game.data["port"]["entry_movie"],
                   output / "stderr.txt", env, timeout=600)
-    states, checkpoints = [], []
+    states, checkpoints, checks = [], [], []
 
     def read(state):
         states.append(state)
@@ -140,37 +192,30 @@ def run_script(game: GameSpec, plan: dict, output: Path, *, date=None) -> dict:
         ticks = int(command.split()[1]) if command.startswith(("step ", "pad ")) else 0
         return read(probe.send(command, ticks))
 
-    def read_frame():
-        # Sample only both sides of this action. Per-tick tracing of long
-        # journeys is unnecessary for a checkpoint and can stall playback.
-        with tempfile.NamedTemporaryFile(dir=output, suffix=".rgba") as capture:
-            probe.send(f"capture {Path(capture.name).name}")
-            pixels = capture.read()
-            if not pixels:
-                raise ValueError("empty stage capture")
-            return hashlib.sha256(pixels).hexdigest()
-
     failure = None
     try:
         read(probe.receive(60))
         for index, action in enumerate(plan["steps"]):
-            previous = probe.state
+            start = len(states) - 1
+            previous = states[-1]
             if "when" in action:
                 try:
                     expect(probe.state, action["when"])
                 except ValueError:
                     continue
             try:
-                check_frame = "frame_sha256" in action.get("expect", {})
-                if check_frame:
-                    previous["frame_sha256"] = read_frame()
-                if "command" in action:
-                    command = action["command"]
-                    if (not command.strip() or "\n" in command or "\r" in command or
-                            (command != "document cancel" and
-                             command.split()[0] not in {"step", "pad", "text", "key", "reboot"})):
-                        raise ValueError(f"journey cannot inject runtime state: {command}")
-                    send(command)
+                pixels = capture(probe, output) if needs_pixels(action) else None
+                if "command" in action or "commands" in action:
+                    commands = action.get("commands", [action.get("command")])
+                    if not isinstance(commands, list) or not commands:
+                        raise ValueError("commands must be a nonempty array")
+                    for command in commands:
+                        if (not isinstance(command, str) or not command.strip()
+                                or "\n" in command or "\r" in command or
+                                (command != "document cancel" and command.split()[0] not in
+                                 {"step", "pad", "text", "key", "reboot"})):
+                            raise ValueError(f"journey cannot inject runtime state: {command}")
+                        send(command)
                 elif "idle" in action:
                     send(f"step {action['idle']} {center[0]} {center[1]} 0")
                 elif "click" in action or "sprite" in action:
@@ -199,9 +244,17 @@ def run_script(game: GameSpec, plan: dict, output: Path, *, date=None) -> dict:
                             if elapsed + 60 > action.get("ticks", 6000):
                                 raise
                             send(f"step 60 {center[0]} {center[1]} 0")
-                if check_frame:
-                    states[-1]["frame_sha256"] = read_frame()
-                expect(states[-1], action.get("expect", {}), previous)
+                label = action.get("label", f"step {index + 1}")
+                end = len(states) - 1
+                if action.get("wait"):
+                    checks.append(dict(before=start, at=end, label=label + " wait",
+                                       expect=action["wait"]))
+                if action.get("expect"):
+                    check = checkpoint(action, label, start, end, [width, height])
+                    checks.append(check)
+                    if pixels is not None:
+                        measure(check, previous, states[-1], pixels, capture(probe, output))
+                    expect(states[-1], check["expect"], previous)
             except (ValueError, StopIteration, ProbeFailure) as error:
                 label = action.get("label", action)
                 raise ValueError(f"step {index + 1} ({label}): {error}") from error
@@ -215,7 +268,7 @@ def run_script(game: GameSpec, plan: dict, output: Path, *, date=None) -> dict:
         commands = [c for c in probe.commands if not c.startswith("capture ")]
         (output / "replay.json").write_text(json.dumps({
             "commands": commands, "states": states,
-            "checkpoints": checkpoints, "error": failure,
+            "checkpoints": checkpoints, "checks": checks, "error": failure,
         }, indent=2) + "\n")
         if failure is None and outcome.kind != "ok":
             raise ValueError(f"probe {outcome.kind}: {outcome.error}")

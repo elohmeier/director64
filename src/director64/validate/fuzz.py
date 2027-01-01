@@ -149,10 +149,13 @@ class InvariantModel:
         self.checks: Counter = Counter()
         names = set()
         for rule in specification["rules"]:
-            if (not isinstance(rule, dict) or set(rule) - {"id", "after", "when", "expect"} or
+            if (not isinstance(rule, dict) or set(rule) - {
+                    "id", "after", "when", "expect", "on_hover"} or
                     not isinstance(rule.get("id"), str) or not rule["id"] or
                     rule["id"] in names or not rule.get("expect")):
                 raise ValueError("invariant rules need unique ids and nonempty expectations")
+            if type(rule.get("on_hover", False)) is not bool:
+                raise ValueError("on_hover must be a boolean")
             names.add(rule["id"])
             for key in ("after", "when", "expect"):
                 expected = rule.get(key, {})
@@ -161,6 +164,9 @@ class InvariantModel:
                 for path, wanted in expected.items():
                     if not isinstance(path, str) or not path:
                         raise ValueError("invariant expectation paths must be nonempty strings")
+                    if (key == "expect" and rule.get("on_hover")
+                            and wanted == {"change": "unchanged"}):
+                        continue
                     if isinstance(wanted, dict) and set(wanted) not in (
                             {"gte"}, {"contains"}, {"in"}):
                         raise ValueError(f"invariant {rule['id']}: unknown expectation {wanted}")
@@ -170,13 +176,13 @@ class InvariantModel:
                         if "in" in wanted and not isinstance(wanted["in"], list):
                             raise ValueError("invariant in needs a list")
 
-    def observe(self, state: dict) -> None:
+    def observe(self, state: dict, previous=None, commands=()) -> None:
         # Imported lazily: the journey runner itself uses Probe.
         from .journeys import expect
 
-        def matches(expected):
+        def matches(expected, sample=state):
             try:
-                expect(state, expected)
+                expect(sample, expected)
             except (TypeError, ValueError):
                 return False
             return True
@@ -189,9 +195,18 @@ class InvariantModel:
                 self.latched.add(identifier)
             if not matches(rule.get("when", {})):
                 continue
+            # The first button-up sample after a drag is a release.
+            if rule.get("on_hover") and (
+                not previous or previous.get("movie") != state.get("movie")
+                or not matches(rule.get("when", {}), previous)
+                or len(commands) < 2 or not all(
+                    c.startswith("step ") and c.split()[-1] == "0" for c in commands[-2:]
+                )
+            ):
+                continue
             self.checks[identifier] += 1
             try:
-                expect(state, rule["expect"])
+                expect(state, rule["expect"], previous)
             except (TypeError, ValueError) as error:
                 message = f"invariant {self.specification['id']}/{identifier}: {error}"
                 signature = f"invariant:{self.sha256}:{identifier}:{normalize(str(error))}"
@@ -333,7 +348,7 @@ class Probe:
                 for feature in features:
                     self.observations.setdefault(feature, len(self.commands))
                 if self.invariants is not None:
-                    self.invariants.observe(state)
+                    self.invariants.observe(state, previous, self.commands)
                 return state
             self.visited.append(line.strip())
 

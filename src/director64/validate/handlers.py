@@ -311,7 +311,7 @@ def _verified_hits(game, directories, build, inventory, *, require_outcome):
                 or session["seed"] != seed
                 or session["commands"] != len(commands)
                 or session["shortcut"] != item.get("shortcut", False)
-                or (require_outcome and not item.get("expect"))
+                or (require_outcome and not (item.get("expect") or item.get("checks")))
             ):
                 raise ValueError(f"{path}: player session differs from input")
             hits.update(session["handlers"])

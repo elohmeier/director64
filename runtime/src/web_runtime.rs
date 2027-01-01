@@ -2720,8 +2720,8 @@ unsafe fn raw_state(st: *mut WebState) {
             if dg_is_video(m) {
                 let _ = write!(
                     (*st).output,
-                    ",\"video_time\":{:.3},\"video_rate\":{:.3}",
-                    s.video_time, s.video_rate
+                    ",\"video_time\":{:.3},\"video_rate\":{:.3},\"video_volume\":{}",
+                    s.video_time, s.video_rate, s.video_volume
                 );
             }
             if !m.is_null() && (*m).source_xtra == 1 {

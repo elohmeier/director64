@@ -8,6 +8,7 @@ import json
 import math
 import os
 import uuid
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from itertools import repeat
@@ -73,25 +74,102 @@ def replay_input(game, path: Path, raw: bytes):
     seed = item.get("seed", 42)
     if type(seed) is not int or not 0 <= seed <= 0xFFFFFFFF:
         raise ValueError("invalid seed")
+    checks = item.get("checks", [])
+    if not isinstance(checks, list):
+        raise ValueError("checks must be an array")
+    last = 0
+    for check in checks:
+        if (not isinstance(check, dict) or type(check.get("at")) is not int
+                or type(check.get("before")) is not int
+                or not 0 <= check["before"] <= check["at"] <= len(commands)
+                or check["at"] < last or not isinstance(check.get("label"), str)
+                or not check["label"] or not isinstance(check.get("expect"), dict)
+                or not check["expect"]):
+            raise ValueError("invalid or out-of-order checkpoint")
+        last = check["at"]
+        if "changed_pixels" in check["expect"]:
+            for key, n in (("stage", 2), ("region", 4)):
+                values = check.get(key)
+                if (not isinstance(values, list) or len(values) != n
+                        or any(type(v) is not int for v in values)):
+                    raise ValueError(f"invalid checkpoint {key}")
+        if "control" in check:
+            if (not isinstance(check["control"], str)
+                    or check["control"] not in check["expect"]):
+                raise ValueError("control must name a checkpoint expectation")
+            omit_press(commands, check)
     return item, commands, calendar, seed
+
+
+def omit_press(commands, check):
+    """Keep timing and pointer coordinates, removing exactly one click or drag."""
+    start = check["before"]
+    prefix = commands[:check["at"]]
+    held = False
+    presses = 0
+    for i in range(start, len(prefix)):
+        parts = prefix[i].split()
+        if parts[0] != "step" or parts[-1] not in ("0", "1"):
+            raise ValueError("control requires pointer steps")
+        down = parts[-1] == "1"
+        presses += down and not held
+        held = down
+        if down:
+            prefix[i] = " ".join([*parts[:-1], "0"])
+    if presses != 1 or held:
+        raise ValueError("control requires one complete press and release")
+    return prefix
 
 
 def replay(game, path: Path, log: Path):
     raw = path.read_bytes()
     item, commands, calendar, seed = replay_input(game, path, raw)
+    checks = item.get("checks", [])
+    result = run_stream(game, log, commands, calendar, seed, checks, item.get("expect"))
+    result.update(sha256=hashlib.sha256(raw).hexdigest(), shortcut=item.get("shortcut", False),
+                  controls=[])
+    scenes = result.pop("scenes")
+    if result["error"] or result["alerts"]:
+        return result
+    for i, check in enumerate(checks):
+        if "control" not in check:
+            continue
+        control = run_stream(game, log.with_suffix(f".control-{i}.log"),
+                             omit_press(commands, check), calendar, seed, checks[:i+1],
+                             control_scene=scenes[i])
+        error = control["error"] or next(iter(control["alerts"]), None)
+        result["controls"].append(dict(label=check["label"], field=check["control"],
+                                       error=error))
+        if error:
+            result.update(error=f"control {check['label']}: {error}", expectation=False,
+                          failed_command=control["failed_command"])
+            break
+    return result
+
+
+def run_stream(game, log, commands, calendar, seed, checks, endpoint=None, control_scene=None):
+    starts, ends = defaultdict(list), defaultdict(list)
+    for i, check in enumerate(checks):
+        starts[check["before"]].append(i)
+        ends[check["at"]].append(i)
+    baselines, scenes = {}, {}
     env = {k: v for k, v in os.environ.items() if not k.startswith("DIRECTOR64_")}
     env.update(
         DIRECTOR64_PROBE_DIAGNOSTICS="coverage",
         DIRECTOR64_PROBE_DATE=calendar,
         DIRECTOR64_PROBE_SEED=str(seed),
     )
+    if any(map(journeys.needs_pixels, checks)):
+        env["DIRECTOR64_PROBE_CAPTURE"] = str(log.parent.resolve())
     probe = Probe(web.probe_path(game), game.data["port"]["entry_movie"], log, env, timeout=600)
     movies, handlers, alerts, drawn, pictures = set(), set(), set(), set(), set()
     error = None
-    outcome = False if "expect" in item else None
+    outcome = False if endpoint or checks else None
+    failed_command = first_alert = None
     state = None
     try:
         for index, command in enumerate([None, *commands]):
+            failed_command = index
             previous = state
             if command is None:
                 state = probe.receive(120)
@@ -101,16 +179,50 @@ def replay(game, path: Path, log: Path):
             observe(state, movies, handlers, drawn, pictures)
             if state.get("script_errors"):
                 alerts.add(state.get("last_script_error") or "script alert")
+                if first_alert is None:
+                    first_alert = index
             if state.get("quit") and (
-                index != len(commands) or not item.get("expect", {}).get("quit")
+                index != len(commands) or not (endpoint or {}).get("quit")
             ):
                 raise ValueError("unexpected quit")
+            for i in starts[index]:
+                pixels = (journeys.capture(probe, log.parent)
+                          if journeys.needs_pixels(checks[i]) else None)
+                baselines[i] = (state.copy(), pixels)
+            for i in ends[index]:
+                check = checks[i]
+                before, pixels = baselines.pop(i)
+                current = state.copy()
+                expected = check["expect"].copy()
+                try:
+                    if pixels is not None:
+                        journeys.measure(check, before, current, pixels,
+                                         journeys.capture(probe, log.parent))
+                    scene = (state["movie"], state.get("frame"))
+                    if "control" in check:
+                        scenes[i] = scene
+                    if control_scene is not None and i == len(checks) - 1:
+                        field = check["control"]
+                        wanted = expected.pop(field)
+                        if scene != control_scene or journeys.field_value(current, field) is None:
+                            raise ValueError("inconclusive control, scene changed or field missing")
+                        try:
+                            journeys.expect(current, {field: wanted}, before)
+                        except journeys.ExpectationMismatch:
+                            pass
+                        else:
+                            raise ValueError(f"{field} still passed without activation")
+                    journeys.expect(current, expected, before)
+                except ValueError as exc:
+                    raise ValueError(f"command {index} ({check['label']}): {exc}") from exc
         result = probe.close()
         if result.kind != "ok":
             raise ProbeFailure(result)
-        if item.get("expect"):
-            journeys.expect(state, item["expect"], previous)
+        if endpoint:
+            journeys.expect(state, endpoint, previous)
+        if endpoint or checks:
             outcome = True
+        failed_command = None
     except ProbeFailure as failure:
         error = failure.outcome.error or failure.outcome.kind
     except ValueError as exc:
@@ -119,13 +231,15 @@ def replay(game, path: Path, log: Path):
         if not probe.stderr_file.closed:
             probe.kill()
     alerts.update(script_alerts(log))
+    if alerts and outcome is not None:
+        outcome = False
     return dict(
         game=game.slug,
         source=game.source["sha256"],
         date=calendar,
         seed=seed,
-        shortcut=item.get("shortcut", False),
-        sha256=hashlib.sha256(raw).hexdigest(),
+        failed_command=first_alert if first_alert is not None else failed_command,
+        scenes=scenes,
         commands=len(commands),
         movies=sorted(movies),
         drawn=sorted(drawn),
@@ -221,6 +335,9 @@ def authored(game, output, calendar):
             "source": game.source["sha256"],
             "expect": {key: final[key] for key in ("movie", "frame", "tick")},
         }
+        checks = [check for step in steps for check in step.get("checks", [])]
+        if checks:
+            item["checks"] = checks
         candidate = output / (name.replace(":", "-") + ".json")
         candidate.write_text(json.dumps(item) + "\n")
         inputs.append(candidate)

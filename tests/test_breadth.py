@@ -135,3 +135,75 @@ def test_script_alerts_preserve_multiple_errors_between_observations(tmp_path):
         b"NATIVE_TRACE SCRIPT_ERROR second\n"
     )
     assert list(breadth.script_alerts(log)) == ["first", "second"]
+
+
+def test_action_replay_retains_boundaries_and_discriminates_controls(tmp_path, monkeypatch):
+    from director64.validate import routes
+
+    game = SimpleNamespace(slug="test", directory=tmp_path, source={"sha256": "edition"},
+                           data={"port": {"entry_movie": "ROOM"}})
+    monkeypatch.setattr(breadth.web, "probe_path", lambda game: "fake")
+    mode = "normal"
+
+    class FakeProbe:
+        def __init__(self, path, movie, log, env, timeout):
+            self.stderr_file = log.open("w")
+            self.score = 0
+
+        def receive(self, timeout):
+            return dict(movie="ROOM", frame=1, score=self.score, tick=0,
+                        diagnostics=dict(incomplete=False, features=[]))
+
+        def send(self, command, ticks):
+            if command.endswith(" 1") or mode == "weak":
+                self.score = 1
+            state = self.receive(0)
+            if self.score == 0 and ticks == 1:
+                if mode == "diverge":
+                    state["frame"] = 2
+                if mode == "missing":
+                    del state["score"]
+                if mode == "alert":
+                    state["script_errors"] = 1
+            return state
+
+        def close(self):
+            self.stderr_file.close()
+            return SimpleNamespace(kind="ok")
+
+        kill = close
+
+    monkeypatch.setattr(breadth, "Probe", FakeProbe)
+    commands = ["step 2 3 4 0", "step 3 3 4 1", "step 2 5 6 1", "step 1 5 6 0"]
+    check = dict(before=0, at=4, expect={"score": {"change": "increased"}},
+                 label="drag", control="score")
+    assert breadth.omit_press(commands, check) == [
+        "step 2 3 4 0", "step 3 3 4 0", "step 2 5 6 0", "step 1 5 6 0"
+    ]
+    record = dict(commands=commands, states=[dict(movie="ROOM", frame=1, tick=0)] * 5,
+                  checkpoints=[dict(label="drag", state=4)], checks=[check])
+    steps = routes.from_journey(record)
+    monkeypatch.setattr(routes, "resolve", lambda *a, **kw: ([("drag", steps)], []))
+    paths, _ = breadth.authored(game, tmp_path, "2027-01-01")
+    assert json.loads(paths[0].read_text())["checks"] == [check]
+    for mode in ("normal", "weak", "diverge", "missing", "alert"):
+        result = breadth.replay(game, paths[0], tmp_path / "test.log")
+        assert result["expectation"] is (mode == "normal")
+        assert bool(result["controls"][0]["error"]) == (mode != "normal")
+    mode = "normal"
+    item = json.loads(paths[0].read_text())
+    item["checks"].insert(0, dict(before=0, at=1, label="early", expect={"score": 1}))
+    paths[0].write_text(json.dumps(item))
+    result = breadth.replay(game, paths[0], tmp_path / "test.log")
+    assert result["failed_command"] == 1 and "early" in result["error"]
+    assert not result["controls"]
+
+
+@pytest.mark.parametrize("change", [{"at": 3}, {"at": False}, {"before": -1},
+                                    {"before": 1}, {"control": "missing"}, {"expect": {}}])
+def test_bad_action_checks_are_rejected_before_launch(tmp_path, change):
+    check = dict(before=0, at=2, label="test", control="score", expect={"score": 1})
+    raw = json.dumps(dict(date="2027-01-01", checks=[check | change],
+                          commands=["step 1 2 3 1", "step 1 2 3 0"]))
+    with pytest.raises(ValueError):
+        breadth.replay_input(SimpleNamespace(source={"sha256": "edition"}), tmp_path, raw)

@@ -148,6 +148,7 @@ def main(argv=None):
         "--output DIR",
         "handler-coverage": "Options: --output DIR --jobs N --minimum PERCENT "
         "--metric executed|returned|player|reachable --player-report DIR --witness-report DIR",
+        "regressions": "Options: --inputs DIR (repeatable) --output DIR --jobs N",
         "breadth": "Options: --inputs DIR --inputs-only --output DIR --jobs N "
         "--minimum PERCENT --minimum-clean PERCENT --date DATE",
         "scan": "Options: --window-ticks N --no-explore --max-rooms N --strict --output DIR "
@@ -191,6 +192,7 @@ def main(argv=None):
         "android-validate",
         "compare",
         "breadth",
+        "regressions",
         "handler-coverage",
         "scan",
         "gpu-parity",
@@ -245,6 +247,12 @@ def main(argv=None):
             if args.source:
                 raise ValueError("handler coverage uses each game's default edition")
             return handler_coverage(args.game, remaining)
+        if args.command == "regressions":
+            from .validate.regressions import main as regressions
+
+            if args.source:
+                raise ValueError("regressions uses the default edition of each selected game")
+            return regressions(args.game, remaining)
         if args.command == "breadth":
             from .validate.breadth import main as breadth
 

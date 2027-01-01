@@ -2,6 +2,20 @@
   "schema_version": 1,
   "journeys": [
     {
+      "name": "dalli-input",
+      "description": "Open Dalli and check that its hidden answer field starts inactive.",
+      "covers": ["keyboard-focus", "quiz"],
+      "steps": [
+        {"idle": 3660},
+        {"click": [150, 160], "settle": 600},
+        {"click": [720, 34], "settle": 3600},
+        {"idle": 3600},
+        {"click": [400, 300], "settle": 3600},
+        {"commands": ["step 4 105 375 0", "step 4 105 375 1", "step 4 132 337 0", "step 4 132 337 1", "step 4 318 295 0", "step 4 318 295 1", "step 180 318 295 0"]},
+        {"click": [574, 178], "settle": 60, "label": "answer-hidden", "expect": {"movie": "DALLI__DALLI.DXR", "globals.gwaitinput": "0", "script_errors": 0}}
+      ]
+    },
+    {
       "name": "assemble-the-robot",
       "description": "Assemble the robot from fourteen parts and use its funnel to open an invention project.",
       "covers": ["robot-assembly", "robot-completion", "invention-selection"],

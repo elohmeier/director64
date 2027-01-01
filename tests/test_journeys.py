@@ -291,3 +291,22 @@ def test_journey_can_dismiss_a_print_dialog(tmp_path, monkeypatch):
     journeys.run_script(game, {"steps": [{"command": "document cancel"}]}, output)
     replay = json.loads((output / "replay.json").read_text())
     assert replay["commands"] == ["document cancel"]
+
+
+def test_region_excludes_pointer_and_keeps_drag_as_one_check(tmp_path, monkeypatch):
+    game = synthetic_probe(tmp_path, monkeypatch)
+    output = tmp_path / "out"
+    action = dict(commands=["step 1 0 0 1", "step 1 1 0 0"], label="draw",
+                  expect={"changed_pixels": 1}, region=[0, 0, 1, 1], control="changed_pixels")
+    plan = {"stage": [2, 1], "steps": [action]}
+    captures = iter([bytes(8), bytes([255] * 8), bytes(8), bytes(4) + bytes([255] * 4)])
+    monkeypatch.setattr(journeys, "capture", lambda *args: next(captures))
+    journeys.run_script(game, plan, output)
+    replay = json.loads((output / "replay.json").read_text())
+    assert replay["checks"] == [dict(before=0, at=2, label="draw", stage=[2, 1],
+                                      region=action["region"], control="changed_pixels",
+                                      expect=action["expect"])]
+    with pytest.raises(ValueError, match="changed_pixels"):
+        journeys.run_script(game, plan, output)
+    with pytest.raises(ValueError, match="missing"):
+        journeys.expect({}, {"user_request": None})

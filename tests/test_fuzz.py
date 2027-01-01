@@ -619,3 +619,21 @@ def test_guidance_prefers_execution_and_resolved_seeds():
         {"command": "state"}, {"command": "step 5 1 1 0", "label": "intro"},
         {"command": "reboot", "label": "again"}])]) == [
             ["step 5 1 1 0"], ["step 5 1 1 0", "reboot"]]
+
+
+def test_quiz_hover_compares_the_previous_queue_and_excludes_releases():
+    from director64.project import repository
+
+    model = InvariantModel(json.loads(
+        (repository() / "games/loewenzahn-4/invariants.json").read_text()
+    ))
+    previous = {"movie": "STERNE__QUIZ.DXR", "frame": 570, "globals": {"gergebnisl": "[1, 2]"}}
+    current = previous | {"frame": 459, "globals": {"gergebnisl": "[2]"}}
+    hover = ["step 5 79 249 0", "step 5 182 317 0"]
+    model.observe(current, previous, ["step 5 79 249 1", hover[-1]])
+    model.observe(current, previous | {"frame": 1}, hover)
+    assert not model.checks
+    model.observe(previous | {"frame": 459}, previous, hover)
+    assert sum(model.checks.values()) == 1
+    with pytest.raises(ProbeFailure, match="rollover-preserves-questions"):
+        model.observe(current, previous, hover)

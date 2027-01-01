@@ -2,6 +2,29 @@
   "schema_version": 1,
   "journeys": [
     {
+      "name": "quiz-rollovers",
+      "description": "Open the stars quiz and sweep over three answers without selecting one. Check the queue before and after submitting one answer.",
+      "covers": ["quiz", "rollover", "sprite-lifetime"],
+      "steps": [
+        {"idle": 9060},
+        {"click": [132, 220]},
+        {"commands": ["step 12 719 34 0", "step 4 719 34 1", "step 4 401 20 0", "step 4 401 20 1", "step 180 401 20 0"]},
+        {"click": [10, 300], "settle": 180},
+        {"click": [242, 548], "settle": 180},
+        {"click": [536, 547], "settle": 60},
+        {"click": [110, 551], "settle": 60, "label": "quiz-open", "expect": {"movie": "STERNE__QUIZ.DXR", "frame": 661, "globals.gergebnisl": "[3, 17]"}},
+        {"commands": ["step 1 437 548 0", "step 1 437 548 1", "step 17 437 548 0"]},
+        {"command": "step 5 79 249 0", "expect": {"frame": 570, "globals.gergebnisl": "[3, 17]"}},
+        {"command": "step 5 182 317 0", "expect": {"frame": 459, "globals.gergebnisl": "[3, 17]"}},
+        {"command": "step 5 217 143 0", "label": "queue-intact", "expect": {"frame": 509, "globals.gergebnisl": "[3, 17]", "globals.gendcount": "[]"}},
+        {"command": "step 80 168 225 0", "expect": {"frame": 474}},
+        {"command": "step 2 168 225 1", "expect": {"globals.gendcount": "[\"Fisch\"]"}},
+        {"command": "step 225 168 225 0", "expect": {"frame": 857}},
+        {"command": "step 300 168 225 0", "label": "next-question", "expect": {"globals.gergebnisl": "[17]", "globals.gtruename": "Cassio", "script_errors": 0}},
+        {"command": "step 300 168 225 0", "expect": {"globals.gergebnisl": {"change": "unchanged"}}}
+      ]
+    },
+    {
       "name": "wagon-exit",
       "description": "Open the exterior controls, request exit and confirm to reach the credits.",
       "covers": ["exit-confirmation", "credits"],

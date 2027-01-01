@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "stars-quiz-hover-v1",
+  "description": "Check the question queue when the pointer moves between answer rollovers in the stars quiz. Exclude the initial release after a click.",
+  "rules": [
+    {
+      "id": "rollover-preserves-questions",
+      "on_hover": true,
+      "when": {"movie": "STERNE__QUIZ.DXR", "frame": {"in": [459, 509, 570, 661]}},
+      "expect": {"globals.gergebnisl": {"change": "unchanged"}}
+    }
+  ]
+}

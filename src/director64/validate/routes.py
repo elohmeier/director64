@@ -71,6 +71,8 @@ def from_journey(record: dict) -> list[dict]:
         if labels[index]:
             step["label"] = "+".join(labels[index])
         steps.append(step)
+    for check in record.get("checks", []):
+        steps[check["at"]].setdefault("checks", []).append(check)
     return steps
 
 
