@@ -63,6 +63,7 @@ pub static COMPILED_GAME_PROFILE: GameProfile = GameProfile {
     movie_folders: &[],
     stream_root: None,
     movie_paths: &[],
+    movie_sizes: &[],
     stream_names: &[],
     long_date: None,
     movie_path: None,

@@ -5683,6 +5683,19 @@ unsafe fn invoke(
         }
     }
 
+    if dg_p_d10(&(*r).profile) {
+        if let Some(resolve) = (*r).services.resolve {
+            let mut scope = ptr::null();
+            let handler = resolve(r, lv_make(LV_WINDOW, 0), name, &mut scope);
+            if !handler.is_null() {
+                if push(r, scope, handler, argc, args) {
+                    (*r).frames[((*r).depth - 1) as usize].expression = expression;
+                }
+                return LV_CALL;
+            }
+        }
+    }
+
     let self_void = lv_type((*f).self_) == LV_VOID;
     let mut cache: *mut lv_call_cache_t = ptr::null_mut();
     let mut handler: *const lv_handler_t = ptr::null();

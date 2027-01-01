@@ -87,6 +87,7 @@ struct LinkedState {
     the_result: lv_t,
     yielded: bool,
     aborted: bool,
+    window_modal: bool,
 }
 
 #[repr(C)]
@@ -954,6 +955,30 @@ pub unsafe extern "C" fn window_target(d: *mut dg_runtime_t) -> *mut dg_runtime_
     }
 }
 
+/// Resolve an unqualified script call against the active tell receiver's
+/// current movie and shared casts without replacing the caller's execution stack.
+pub(super) unsafe fn window_told_handler(
+    base: *mut dg_runtime_t,
+    name: *const c_char,
+) -> Option<(*const lv_movie_t, *const crate::c_abi::lv_handler_t)> {
+    unsafe {
+        let target = window_target(base);
+        if target == base || (*target).linked_state.is_null() {
+            return None;
+        }
+        let state = &*((*target).linked_state.cast::<LinkedState>());
+        for movie in core::iter::once(state.current)
+            .chain(state.shared[..state.shared_count as usize].iter().copied())
+        {
+            let handler = crate::c_abi::lv_find((*base).values, movie, name, 0);
+            if !handler.is_null() {
+                return Some((movie, handler));
+            }
+        }
+        None
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn window_access_target(
     d: *mut dg_runtime_t,
@@ -1312,6 +1337,7 @@ pub unsafe extern "C" fn window_dispose(d: *mut dg_runtime_t) {
             linked_restore(active);
         }
         (*d).window_runtime = ptr::null_mut();
+        window_set_modal(d, false);
         dg_linked_dispose(child);
         dg_films_dispose(child);
         dg_images_dispose(child);
@@ -1332,6 +1358,20 @@ pub unsafe extern "C" fn window_dispose(d: *mut dg_runtime_t) {
     }
 }
 
+pub(super) unsafe fn window_is_modal(d: *const dg_runtime_t) -> bool {
+    unsafe {
+        !(*d).linked_state.is_null() && (*((*d).linked_state.cast::<LinkedState>())).window_modal
+    }
+}
+
+pub(super) unsafe fn window_set_modal(d: *mut dg_runtime_t, modal: bool) {
+    unsafe {
+        if linked_state_new(d) {
+            (*((*d).linked_state.cast::<LinkedState>())).window_modal = modal;
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn window_pointer(
     d: *mut dg_runtime_t,
@@ -1348,9 +1388,10 @@ pub unsafe extern "C" fn window_pointer(
             && *x < (*d).window_rect[2]
             && *y >= (*d).window_rect[1]
             && *y < (*d).window_rect[3];
+        let modal = (*d).window_visible && window_is_modal(d);
         let pressed = *down && !(*d).window_pointer_down;
         if pressed {
-            (*d).window_focus = inside;
+            (*d).window_focus = inside || modal;
             (*d).window_pointer = inside;
         }
         (*d).window_pointer_x = if inside || (*d).window_pointer {
@@ -1364,7 +1405,7 @@ pub unsafe extern "C" fn window_pointer(
             -32768
         };
         (*d).window_pointer_down = *down;
-        if (*d).window_pointer || (inside && !(*d).mouse_down) {
+        if modal || (*d).window_pointer || (inside && !(*d).mouse_down) {
             *x = -32768;
             *y = -32768;
             *down = false;
@@ -1385,7 +1426,9 @@ pub unsafe extern "C" fn window_key(
             return false;
         }
         let held = ((*child).keys_down[(code >> 5) as usize] & (1u32 << (code & 31))) != 0;
-        if (!down && held) || (down && (*d).window_visible && (*d).window_focus) {
+        if (!down && held)
+            || (down && (*d).window_visible && ((*d).window_focus || window_is_modal(d)))
+        {
             dg_key(child, code, character, down);
             return true;
         }

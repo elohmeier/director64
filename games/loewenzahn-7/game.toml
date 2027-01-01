@@ -87,3 +87,14 @@ if goodCommentSpoken = 0 then
   end if
 end if
 '''
+
+# The retail score copies the disc's ambience into its preferences directory.
+# Play the same bundled clip directly from the movie directory.
+[[convert.patch]]
+id = "moor-bundled-ambience"
+movie = "MOOR__MOOR.DXR"
+cast = "Internal"
+member = 4
+handler = "exitframe"
+source_sha256 = "927e3091b1a23205428c281986865c127f0fe026ce4b5608d4340bf1b6392cd5"
+prepend = 'set gSndPath to the moviePath'

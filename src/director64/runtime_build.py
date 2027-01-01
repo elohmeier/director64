@@ -185,6 +185,14 @@ def profile_rust(game: GameSpec, *, image_budget: int = DEFAULT_WEB_IMAGE_BUDGET
                     f"({rust_cbytes(record['name'])}, {rust_cbytes(path)}, "
                     f"{rust_cbytes(path + filename)})"
                 )
+    movie_sizes = []
+    inventory = game.work / "conversion/analysis/inventory.json"
+    if port.get("director_version") == 600 and port.get("full_engine") and inventory.is_file():
+        for record in json.loads(inventory.read_text())["files"]:
+            stage = record.get("stage") or {}
+            width, height = stage.get("width"), stage.get("height")
+            if width and height:
+                movie_sizes.append(f"({rust_cbytes(record['name'])}, {width}, {height})")
     stream_names: list[str] = []
     stream_index = game.work / "converted/streams.json"
     if stream_index.is_file() and (names := json.loads(stream_index.read_text())):
@@ -227,6 +235,7 @@ def profile_rust(game: GameSpec, *, image_budget: int = DEFAULT_WEB_IMAGE_BUDGET
         f"    movie_folders: &[{', '.join(movie_folders)}],",
         f"    stream_root: {opt_bytes(stream_root)},",
         f"    movie_paths: &[{', '.join(movie_paths)}],",
+        f"    movie_sizes: &[{', '.join(movie_sizes)}],",
         f"    stream_names: &[{', '.join(stream_names)}],",
         f"    long_date: {opt_bytes(table.get('long_date'))},",
         f"    movie_path: {opt_bytes(table.get('movie_path'))},",

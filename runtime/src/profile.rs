@@ -38,6 +38,7 @@ pub struct GameProfile {
     pub movie_folders: &'static [(&'static [u8], &'static [u8])],
     pub stream_root: Option<&'static [u8]>,
     pub movie_paths: &'static [(&'static [u8], &'static [u8], &'static [u8])],
+    pub movie_sizes: &'static [(&'static [u8], u16, u16)],
     pub stream_names: &'static [&'static [u8]],
     pub long_date: Option<&'static [u8]>,
     pub movie_path: Option<&'static [u8]>,
@@ -91,6 +92,12 @@ impl GameProfile {
         });
         let name = matches.next()?;
         matches.next().is_none().then_some(name)
+    }
+
+    pub fn movie_size(&self, movie: &[u8]) -> Option<(i32, i32)> {
+        self.movie_sizes.iter().find_map(|(name, width, height)| {
+            (name.strip_suffix(&[0]) == Some(movie)).then_some((i32::from(*width), i32::from(*height)))
+        })
     }
 
     pub fn source_filename(&self, registry_name: &[u8]) -> Option<&'static [u8]> {

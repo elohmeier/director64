@@ -79,6 +79,12 @@ use crate::c_helpers::{
     dg_p_sprite_limit, lv_id, lv_make, lv_name_id, lv_numeric, lv_type, write_c_buf,
 };
 
+use super::linked_windows::{window_is_modal, window_set_modal};
+
+fn named_windows(profile: &crate::c_abi::dg_profile_t) -> bool {
+    profile.version == 600 || dg_p_d85(profile)
+}
+
 #[inline]
 fn is_c_space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
@@ -767,10 +773,35 @@ pub unsafe extern "C" fn d10_window_only(d: *const dg_runtime_t, m: *const dg_mo
     }
 }
 
-unsafe fn d10_window_request(mut d: *mut dg_runtime_t, path: *const c_char) {
+fn window_stem(path: &[u8]) -> [c_char; 40] {
+    let base = path
+        .iter()
+        .rposition(|b| matches!(b, b':' | b'/' | b'\\' | b'@'))
+        .map_or(path, |i| &path[i + 1..]);
+    let stem = base.iter().rposition(|&b| b == b'.').map_or(base, |i| &base[..i]);
+    let mut name = [0; 40];
+    write_c_buf(&mut name, stem);
+    name
+}
+
+unsafe fn window_find(d: *const dg_runtime_t, stem: &[c_char; 40]) -> *const dg_movie_t {
+    unsafe {
+        (*d).platform.find_movie
+            .map(|find| find((*d).context, stem.as_ptr(), 0))
+            .unwrap_or(core::ptr::null())
+    }
+}
+
+unsafe fn d10_window_request(mut d: *mut dg_runtime_t, path: *const c_char) -> bool {
     unsafe {
         while !(*d).window_parent.is_null() {
             d = (*d).window_parent;
+        }
+        let stem = window_stem(cstr_bytes(path));
+        let movie = window_find(d, &stem);
+        if movie.is_null() {
+            dg_error(d, c"window movie unavailable".as_ptr(), path);
+            return false;
         }
         if (*d).window_forget && !(*d).window_runtime.is_null() {
             let active = (*(*d).values).context as *mut dg_runtime_t;
@@ -780,42 +811,25 @@ unsafe fn d10_window_request(mut d: *mut dg_runtime_t, path: *const c_char) {
                     c"window reload".as_ptr(),
                     c"active forget must finish first".as_ptr(),
                 );
-                return;
+                return false;
             }
             window_dispose(d);
         }
-        let path_bytes = cstr_bytes(path);
-        let mut base = 0usize;
-        for (i, &b) in path_bytes.iter().enumerate() {
-            if matches!(b, b':' | b'/' | b'\\' | b'@') {
-                base = i + 1;
-            }
+        if (*d).profile.version == 600 && (*d).window_rect == [0; 4] {
+            let profile = crate::profile::active_profile();
+            let name = cstr_bytes((*(*movie).code).name);
+            let (width, height) = profile.movie_size(name).unwrap_or((
+                i32::from((*d).profile.stage_width),
+                i32::from((*d).profile.stage_height),
+            ));
+            let left = (i32::from((*d).profile.stage_width) - width) / 2;
+            let top = (i32::from((*d).profile.stage_height) - height) / 2;
+            (*d).window_rect = [left, top, left + width, top + height];
         }
-        let mut stem = [0 as c_char; 40];
-        write_c_buf(&mut stem, &path_bytes[base..]);
-        let slen = cstr_bytes(stem.as_ptr()).len();
-        if let Some(dot) = (0..slen).rev().find(|&i| stem[i] as u8 == b'.') {
-            stem[dot] = 0;
-        }
-        let stem_bytes = cstr_bytes(stem.as_ptr());
-        if !(*d).window_movie.is_null()
-            && d10_stem_matches(stem_bytes, cstr_bytes((*(*(*d).window_movie).code).name))
-        {
-            return;
-        }
-        write_c_buf(&mut (*d).window_movie_name, stem_bytes);
-        let movie = (*d)
-            .platform
-            .find_movie
-            .map(|f| f((*d).context, stem.as_ptr(), 0))
-            .unwrap_or(core::ptr::null());
-        if movie.is_null() {
-            dg_error(d, c"window movie unavailable".as_ptr(), path);
-            return;
-        }
-        window_load(d, movie);
+        window_load(d, movie)
     }
 }
+
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn dg_window_attach(d: *mut dg_runtime_t, movie: *const dg_movie_t) {
@@ -2521,6 +2535,9 @@ pub unsafe extern "C" fn d10_get(
                     match ln {
                         LN_STAGERIGHT => *out = lv_num(f64::from(sw as i32)),
                         LN_STAGEBOTTOM => *out = lv_num(f64::from(sh as i32)),
+                        LN_STAGE if (*d).profile.version == 600 => {
+                            *out = lv_make(LV_WINDOW, 0);
+                        }
                         LN_STAGE => {
                             let rect = lv_rect(r, 0.0, 0.0, f64::from(sw as i32), f64::from(sh as i32));
                             let pairs = [
@@ -2799,13 +2816,36 @@ pub unsafe extern "C" fn d10_get(
         while !(*d).window_parent.is_null() {
             d = (*d).window_parent;
         }
+        if lv_id(owner) == 0 && (*d).profile.version == 600 {
+            return match ln {
+                LN_RECT | LN_DRAWRECT | LN_SOURCERECT => {
+                    *out = lv_rect(
+                        r, 0.0, 0.0, f64::from((*d).profile.stage_width),
+                        f64::from((*d).profile.stage_height),
+                    );
+                    true
+                }
+                LN_MOVETOFRONT => {
+                    (*d).window_focus = false;
+                    *out = 0;
+                    true
+                }
+                _ => false,
+            };
+        }
         match ln {
             LN_VISIBLE => {
                 *out = lv_num(if (*d).window_visible { 1.0 } else { 0.0 });
                 true
             }
             LN_FILENAME | LN_NAME => {
-                *out = lv_text(r, (*d).window_movie_name.as_ptr(), false);
+                let name = if (*d).window_movie_queue[0] != 0
+                    && (ln == LN_NAME || (*d).window_movie_name[0] == 0) {
+                    (*d).window_movie_queue.as_ptr()
+                } else {
+                    (*d).window_movie_name.as_ptr()
+                };
+                *out = lv_text(r, name, false);
                 true
             }
             LN_RECT | LN_DRAWRECT | LN_SOURCERECT => {
@@ -2818,7 +2858,11 @@ pub unsafe extern "C" fn d10_get(
                 );
                 true
             }
-            LN_MODAL | LN_TITLEVISIBLE | LN_WINDOWTYPE => {
+            LN_MODAL => {
+                *out = lv_num(f64::from(u8::from(window_is_modal(d))));
+                true
+            }
+            LN_TITLEVISIBLE | LN_WINDOWTYPE => {
                 *out = lv_num(0.0);
                 true
             }
@@ -2842,6 +2886,7 @@ pub unsafe extern "C" fn d10_get(
                 (*d).window_visible = false;
                 (*d).window_forget = true;
                 (*d).window_movie_name[0] = 0;
+                (*d).window_movie_queue[0] = 0;
                 (*d).visual_revision = (*d).visual_revision.wrapping_add(1);
                 let active = (*(*d).values).context as *mut dg_runtime_t;
                 if active != (*d).window_runtime && !active.is_null() && !(*active).window_native {
@@ -2851,6 +2896,13 @@ pub unsafe extern "C" fn d10_get(
                 true
             }
             LN_OPEN | LN_MOVETOFRONT => {
+                if (*d).window_runtime.is_null() {
+                    let name = (*d).window_movie_queue;
+                    if name[0] != 0 && !d10_window_request(d, name.as_ptr()) {
+                        *out = 0;
+                        return true;
+                    }
+                }
                 (*d).window_open = true;
                 if ln == LN_OPEN {
                     (*d).window_visible = true;
@@ -3280,7 +3332,11 @@ pub unsafe extern "C" fn d10_set(
                 (*d).visual_revision = (*d).visual_revision.wrapping_add(1);
                 true
             }
-            LN_TITLE | LN_TITLEVISIBLE | LN_WINDOWTYPE | LN_MODAL | LN_NAME => true,
+            LN_MODAL => {
+                window_set_modal(d, lv_integer(r, value) != 0);
+                true
+            }
+            LN_TITLE | LN_TITLEVISIBLE | LN_WINDOWTYPE | LN_NAME => true,
             _ => false,
         }
     }
@@ -3421,9 +3477,35 @@ pub unsafe extern "C" fn d10_call(
             }
         }
 
+        if named_windows(&(*d).profile)
+            && matches!(ln, LN_OPEN | LN_CLOSE | LN_FORGET | LN_MOVETOFRONT)
+            && argc == 1
+            && lv_type(args[0]) == LV_WINDOW
+        {
+            return d10_get(d, name, args[0], out);
+        }
         if ln == LN_WINDOW && argc == 1 {
             let wname = lv_cstr(r, args[0]);
-            if !d10_stem_matches(b"CONTROL", cstr_bytes(wname)) {
+            if named_windows(&(*d).profile) && !d10_stem_matches(b"CONTROL", cstr_bytes(wname)) {
+                while !(*d).window_parent.is_null() {
+                    d = (*d).window_parent;
+                }
+                let name = window_stem(cstr_bytes(wname));
+                let requested = cstr_bytes(name.as_ptr());
+                let current = cstr_bytes((*d).window_movie_queue.as_ptr());
+                if !current.is_empty() && !current.eq_ignore_ascii_case(requested) {
+                    dg_script_error(d, c"another movie window is active".as_ptr(), wname);
+                    return true;
+                }
+                if requested.is_empty() || window_find(d, &name).is_null() {
+                    dg_script_error(d, c"window movie unavailable".as_ptr(), wname);
+                    return true;
+                }
+                if current.is_empty() {
+                    (*d).window_rect = [0; 4];
+                    (*d).window_movie_queue = name;
+                }
+            } else if !d10_stem_matches(b"CONTROL", cstr_bytes(wname)) {
                 dg_script_error(d, c"unsupported movie window".as_ptr(), wname);
                 return true;
             }
@@ -3735,8 +3817,14 @@ pub unsafe extern "C" fn d10_call(
             while !(*d).window_parent.is_null() {
                 d = (*d).window_parent;
             }
-            let present = (*d).window_movie_name[0] != 0
-                && d10_stem_matches(b"CONTROL", cstr_bytes(lv_cstr(r, args[0])));
+            let name = lv_cstr(r, args[0]);
+            let stem = window_stem(cstr_bytes(name));
+            let registered = cstr_bytes((*d).window_movie_queue.as_ptr());
+            let present = if !registered.is_empty() {
+                registered.eq_ignore_ascii_case(cstr_bytes(stem.as_ptr()))
+            } else {
+                (*d).window_movie_name[0] != 0 && d10_stem_matches(b"CONTROL", cstr_bytes(name))
+            };
             *out = lv_num(if present { 1.0 } else { 0.0 });
             return true;
         }

@@ -40,6 +40,20 @@ static lv_flow_t launch(lv_runtime_t *r, lv_frame_t *f) {
   assert(!strcmp(lv_cstr(r,lv_at(r,r->globals[0],1)),"shared"));
   return LV_RETURN;
 }
+static unsigned stage_bridges;
+static lv_flow_t stage_bridge(lv_runtime_t *r, lv_frame_t *f) {
+  (void)f;
+  assert(!strcmp(lv_cstr(r, lv_get(r, NULL, "moviename", (lv_t){0})), "STAGE.DXR"));
+  stage_bridges++;
+  return LV_RETURN;
+}
+static lv_flow_t panel_click(lv_runtime_t *r, lv_frame_t *f) {
+  lv_call(r, f, "tell_stage", 0, NULL);
+  lv_call(r, f, "stageBridge", 0, NULL);
+  lv_call(r, f, "tell_end", 0, NULL);
+  assert(!strcmp(lv_cstr(r, lv_get(r, NULL, "moviename", (lv_t){0})), "PANEL.DXR"));
+  return LV_RETURN;
+}
 static const lv_handler_t control_handlers[] = {
   {.name="preparemovie",.kind="MovieScript",.step=prepare},
   {.name="startmovie",.kind="MovieScript",.step=start},
@@ -50,8 +64,9 @@ static const lv_handler_t control_handlers[] = {
 static const lv_handler_t stage_handlers[] = {
   {.name="startmovie",.kind="MovieScript",.locals=1,.step=launch},
   {.name="mouseup",.kind="MovieScript",.step=click},
+  {.name="stageBridge",.kind="MovieScript",.step=stage_bridge},
 };
-static const lv_movie_t stage_code={.name="STAGE.DXR",.handlers=stage_handlers,.count=2};
+static const lv_movie_t stage_code={.name="STAGE.DXR",.handlers=stage_handlers,.count=3};
 static const lv_movie_t control_code={.name="CONTROL.DXR",.handlers=control_handlers,.count=5};
 static const dg_cast_t stage_cast={.name="Internal",.file=1,.cast=1};
 static const dg_cast_t control_cast={.name="Internal",.file=2,.cast=1};
@@ -63,9 +78,17 @@ static const dg_movie_t control={.id=2,.code=&control_code,.casts=&control_cast,
   .stage_color=0x112233,.tempo=10};
 static const dg_movie_t movie={.id=1,.code=&stage_code,.casts=&stage_cast,.cast_count=1,
   .frames=frames,.frame_count=3,.deltas=deltas,.stage_color=0x010203,.tempo=60};
+static const lv_handler_t panel_handler = {
+  .name="mouseup",.kind="MovieScript",.step=panel_click};
+static const lv_movie_t panel_code = {
+  .name="PANEL.DXR",.handlers=&panel_handler,.count=1};
+static const dg_movie_t panel = {
+  .id=3,.code=&panel_code,.frames=frames,.frame_count=3,.deltas=deltas,
+  .stage_color=0x345678,.tempo=30};
 static const dg_movie_t *find(void *context,const char *name,unsigned file) {
   (void)context;
   if (file==2 || (name && (!strcmp(name,"control") || !strcmp(name,"CONTROL")))) return &control;
+  if (file==3 || (name && !strcmp(name,"panel"))) return &panel;
   return file==1 ? &movie : NULL;
 }
 static bool absent(void *context,const char *name) {(void)context;(void)name;return false;}
@@ -82,6 +105,33 @@ static void render(void) {
   wc_render(&cached,&stage,0,0,false,0);
   wc_render(&uncached,&stage,0,0,false,0);
   assert(!values.failed && !memcmp(cached.pixels,uncached.pixels,sizeof(cached.pixels)));
+}
+static void verify_named_windows(unsigned version, bool d85) {
+  dg_profile_t profile = stage.profile;
+  profile.version = version;
+  profile.d85 = d85;
+  profile.full_engine = true;
+  dg_set_profile(&stage, profile);
+  unsigned before = stage_clicks, bridges = stage_bridges;
+  lv_t name = lv_text(&values, "panel.dir", false);
+  lv_t win = call("window", 1, &name);
+  assert(lv_type(win) == LV_WINDOW && !stage.window_runtime);
+  assert(lv_truth(&values, call("windowpresent", 1, &name)));
+  lv_set(&values, NULL, "rect", win, lv_rect(&values, 4, 3, 10, 8));
+  lv_set(&values, NULL, "modal", win, lv_num(1));
+  assert(lv_truth(&values, lv_get(&values, NULL, "modal", win)));
+  call("open", 1, &win);
+  assert(stage.window_runtime && stage.window_runtime->movie == &panel && stage.window_visible);
+  tick(30,30,true);tick(30,30,false);tick(30,30,false);
+  assert(stage_clicks == before && stage_bridges == bridges);
+  tick(5,4,true);tick(5,4,false);tick(5,4,false);
+  assert(stage_clicks == before && stage_bridges == bridges + 1);
+  call("close", 1, &win);
+  assert(!stage.window_visible && stage.window_runtime);
+  tick(30,30,true);tick(30,30,false);tick(30,30,false);
+  assert(stage_clicks == before + 1);
+  call("forget", 1, &win);
+  assert(!stage.window_runtime && !lv_truth(&values, call("windowpresent", 1, &name)));
 }
 int main(void) {
   dg_init(&stage,&values,(dg_platform_t){.find_movie=find,.file_exists=absent},NULL,NULL,0,1);
@@ -187,6 +237,8 @@ int main(void) {
   tick(-1,-1,false);
   assert(!stage.window_runtime && !stage.window_movie && stopped==1);
   assert(lv_integer(&values,call("getpixel",3,(lv_t[]){values.globals[2],lv_num(0),lv_num(0)}))==0x123456);
+  verify_named_windows(600, false);
+  verify_named_windows(850, true);
   dg_linked_dispose(&stage);dg_images_dispose(&stage);dg_films_dispose(&stage);
   wc_release(&cached);wc_release(&uncached);
   puts("MIAW independent score, shared globals/member roots, tells, input and rendering passed");

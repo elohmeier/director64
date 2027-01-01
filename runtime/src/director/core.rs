@@ -1309,6 +1309,13 @@ pub unsafe extern "C" fn dg_resolve_script(
 ) -> *const lv_handler_t {
     unsafe {
         let d = (*r).context as *mut dg_runtime_t;
+        if lv_type(script) == crate::c_abi::LV_WINDOW && !name.is_null() && dg_p_d10(&(*d).profile) {
+            if let Some((movie, handler)) = super::linked_windows::window_told_handler(d, name) {
+                *owner = movie;
+                return handler;
+            }
+            return core::ptr::null();
+        }
         let sid = lv_id(script) as u32;
         let movie = dg_loaded(d, dg_id_file(sid));
         let cast = dg_id_cast(sid);
