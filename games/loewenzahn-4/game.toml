@@ -55,3 +55,28 @@ handler = "readprefs"
 source_sha256 = "ad93f38d230d2b701c6e51f46429e0dfd348012b6f6e3187c344349c526af351"
 retarget_append = ["fileiowasopen", "path"]
 count = 2
+
+# ProjectorRays misreads the tellcall collection loop at byte offsets
+# 653..850. It duplicates the remainder of the handler inside that loop.
+# Restore its blocks from the original jump targets, retaining the expressions.
+[[convert.patch]]
+id = "camera-collection-loop"
+movie = "WELTALL__3D.DXR"
+cast = "Internal"
+member = 1
+handler = "makephoto"
+source_sha256 = "e1bbd320a86f83df0acfb6c77b0f292c3722a5bf1673d0247f7058c11041dc08"
+
+[convert.patch.restore_blocks]
+first = 2272
+last = 2339
+foreach = 2274
+# Inclusive statement lines, innermost first. Third value starts an else arm.
+ranges = [
+  [2274, 2285], [2272, 2286], # endrepeat 847, endtell 856
+  [2296, 2297], [2298, 2299], [2300, 2302], # targets 943, 955, 990
+  [2313, 2314], [2317, 2318], [2319, 2320], [2315, 2320, 2317], # 1128..1255
+  [2323, 2324], [2321, 2324], [2311, 2324], [2307, 2324], [2305, 2324], # 1303
+  [2294, 2325], [2329, 2330], [2328, 2330], # 1319, 1385
+  [2333, 2336], [2337, 2339], # 1456, 1480
+]

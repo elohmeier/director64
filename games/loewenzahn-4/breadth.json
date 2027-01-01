@@ -40,7 +40,7 @@
     },
     {
       "name": "cockpit-camera",
-      "description": "Enter the cockpit from the pond, finish its introduction and use the spacebar to take a photo.",
+      "description": "Enter the cockpit from the pond, finish its introduction and hold the spacebar to take three photos.",
       "covers": ["rocket-cockpit", "hidden-window-picture"],
       "steps": [
         {"idle": 9060},
@@ -59,11 +59,15 @@
         {"command": "key 49 32 1"},
         {"idle": 120},
         {"command": "key 49 32 0"},
-        {"idle": 5000},
+        {"idle": 5000, "expect": {"globals.gphotonum": "1", "globals.gphotodate": "[]"}},
         {"command": "key 49 32 1"},
         {"idle": 120},
         {"command": "key 49 32 0"},
-        {"label": "photo", "expect": {"window": "WELTALL__KAMERA.DXR", "window_visible": false, "window_frame": 1, "script_errors": 0}}
+        {"label": "saved photos", "expect": {
+          "movie": "WELTALL__3D.DXR", "window": "", "window_visible": false, "window_frame": 0,
+          "globals.gphotonum": "4", "globals.gphotolist": {"contains": "#pmem:"},
+          "globals.gphotodate": {"contains": ", 12:00:00"}, "script_errors": 0
+        }}
       ]
     },
     {

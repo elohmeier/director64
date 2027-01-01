@@ -146,6 +146,12 @@ pub fn patch_program(program: &Value, patches: &Value) -> R<Value> {
             {
                 return Err(format!("{} {name} no longer calls {call}", handler["movie"]));
             }
+            if let Some(repair) = patch.get("restore_blocks") {
+                if !patch["source_sha256"].is_string() {
+                    return Err("block recovery requires an exact handler digest".into());
+                }
+                restore_blocks(handler, repair)?;
+            }
             if let Some(parameters) = patch.get("parameters") {
                 handler["parameters"] = parameters.clone();
             }
@@ -192,6 +198,81 @@ pub fn patch_program(program: &Value, patches: &Value) -> R<Value> {
             .insert("compatibility_fixes".into(), Value::Array(fixes));
     }
     Ok(result)
+}
+
+/// A decompiler can nest a repeated tail under a collection loop in a tell.
+/// Retain the recovered expressions, but reassemble the affected statements
+/// using the block ranges reviewed against the original branch targets.
+/// All endpoints are inclusive source lines. An optional third entry gives
+/// the first line of the else arm.
+fn restore_blocks(handler: &mut Value, repair: &Value) -> R<()> {
+    fn flatten(nodes: &mut [Value], last: u64, out: &mut BTreeMap<u64, Value>) -> R<()> {
+        for node in nodes {
+            let line = node["line"].as_u64().ok_or("missing statement line")?;
+            if line > last {
+                break;
+            }
+            for key in ["yes", "no", "body"] {
+                if let Some(children) = node.get_mut(key).and_then(Value::as_array_mut) {
+                    flatten(children, last, out)?;
+                    children.clear();
+                }
+            }
+            if out.insert(line, node.take()).is_some() {
+                return Err(format!("ambiguous statement at {line}"));
+            }
+        }
+        Ok(())
+    }
+
+    let first = repair["first"].as_u64().ok_or("missing first repair line")?;
+    let last = repair["last"].as_u64().ok_or("missing last repair line")?;
+    let body = handler["body"].as_array_mut().ok_or("missing handler body")?;
+    let start = body.iter().position(|v| v["line"] == first).ok_or("missing repair start")?;
+    let mut nodes = BTreeMap::new();
+    flatten(&mut body[start..], last, &mut nodes)?;
+    if !nodes.contains_key(&last) {
+        return Err("missing last repair statement".into());
+    }
+    // A tellcall count/getAt pair was decoded as a while with ERROR operands.
+    let line = repair["foreach"].as_u64().ok_or("missing foreach line")?;
+    let init = nodes.remove(&(line + 1)).ok_or("missing foreach assignment")?;
+    let head = nodes.get_mut(&line).ok_or("missing foreach header")?;
+    let count = &head["condition"][2];
+    if head["op"] != "while" || count[1] != "count" || init["op"] != "set"
+        || init["target"][0] != "variable" || init["value"][1] != "getat"
+        || count[2][0].is_null()
+    {
+        return Err("unexpected collection loop".into());
+    }
+    *head = json!({"op":"foreach", "line":line, "variable":init["target"][1],
+                   "sequence":count[2][0], "body":[]});
+
+    // Assemble innermost blocks first, keeping the order of siblings.
+    for entry in list(&repair["ranges"]) {
+        let start = entry[0].as_u64().ok_or("missing block start")?;
+        let end = entry[1].as_u64().ok_or("missing block end")?;
+        if end <= start || end > last {
+            return Err(format!("invalid block range {start}..{end}"));
+        }
+        let mut children = nodes.split_off(&(start + 1));
+        nodes.append(&mut children.split_off(&(end + 1)));
+        let head = nodes.get_mut(&start).ok_or("missing block header")?;
+        let field = if head["op"] == "if" { "yes" } else { "body" };
+        if !head[field].is_array() || children.is_empty() {
+            return Err(format!("invalid block at {start}"));
+        }
+        if let Some(otherwise) = entry[2].as_u64() {
+            if field != "yes" || !children.contains_key(&otherwise) {
+                return Err(format!("invalid else at {otherwise}"));
+            }
+            head["no"] = Value::Array(children.split_off(&otherwise).into_values().collect());
+        }
+        head[field] = Value::Array(children.into_values().collect());
+    }
+    body.truncate(start);
+    body.extend(nodes.into_values());
+    Ok(())
 }
 
 fn rename_calls(node: &mut Value, from: &str, to: &str) -> usize {
@@ -902,6 +983,31 @@ mod tests {
                                                      "body": "return 1"}]))
         .unwrap();
         assert_eq!(all["compatibility_fixes"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn restores_collection_loop_and_closes_tell_before_the_tail() {
+        let mut h = json!({"body":[{"line":1, "op":"tell", "body":[
+            {"line":2, "op":"while", "condition":["binary","<=",["call","count",[
+                ["variable","items"]]],["number",1]], "body":[
+                {"line":3,"op":"set","target":["variable","item"],"value":["call","getat",[]]},
+                {"line":4,"op":"call"}, {"line":5,"op":"call"}]},
+            {"line":6,"op":"if","yes":[{"line":7,"op":"call"},{"line":8,"op":"call"},
+                {"line":9,"op":"call"},{"line":10,"op":"call"}],"no":[]}
+        ]}]});
+        let repair = json!({"first":1,"last":9,"foreach":2,
+                            "ranges":[[2,4],[1,5],[6,8,8]]});
+        restore_blocks(&mut h, &repair).unwrap();
+        assert_eq!(h["body"].as_array().unwrap().len(), 3);
+        let tell = &h["body"][0]["body"];
+        assert_eq!(tell[0]["op"], "foreach");
+        assert_eq!(tell[0]["variable"], "item");
+        assert_eq!(tell[0]["sequence"], json!(["variable","items"]));
+        assert_eq!(tell[0]["body"][0]["line"], 4);
+        assert_eq!(tell[1]["line"], 5);
+        assert_eq!(h["body"][1]["no"][0]["line"], 8);
+        assert_eq!(h["body"][2]["line"], 9);
+        assert!(restore_blocks(&mut h, &repair).is_err());
     }
 
     #[test]

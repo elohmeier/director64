@@ -1148,12 +1148,47 @@ on D8 and D8.5. Numeric contracts check both coordinates, source independence
 and rectangle identity under ASan/UBSan across all seven runtime profiles.
 These are source/reference and runtime checks, not original-projector parity.
 
+## Space camera recovery
+
+The camera repair in `loewenzahn-4` uses the recovered D7 branch targets.
+The collection loop ends at offset 847 and the tell ends at 856. The
+picture copy, window disposal, scoring and photo numbering follow the
+tell. The cockpit journey holds the shutter for 120 ticks and checks that
+the camera window is gone and the next slot is four. This is a converted
+game replay. No original-projector comparison was made for this journey.
+
 ## Gameplay regressions observed under Wine
 
 These synthetic inputs live in `tools/reference`. Use the local retail
 edition and run `uv run --locked director64 reference --game GAME --windows-version win7 --experiment NAME`
 with the experiment's file stem. The observations below are from Wine 8.0.
 Native Windows and Android TV still need separate checks.
+
+For the following four experiments, add `--unmodified` to that command.
+
+* In `loewenzahn-5`, LWENZAHN.EXE loaded DIRAPI and IML32 8.0r187.
+  `marker-positions` sorts a property list with keys 1, 40 and 80.
+  Queries at 1, 23, 40 and 100 give `findPos` results 1, VOID, 2 and VOID
+  and `findPosNear` results 1, 2, 2 and 4. A list prints VOID as `<Void>`.
+  The missing key between two markers is the case that matters when
+  advancing an encyclopedia page. ScummVM's property-list lookup also
+  returns VOID on a miss (`engines/director/lingo/lingo-builtins.cpp`,
+  clean revision `41ac2b31847622d0662d22c03fe6979e3b43cfbc`).
+* In the same D8 player, `cursor-pair` opens the FZ movie and sets the
+  sprite cursor to 4 before each assignment. A missing first member
+  paired with a bitmap mask reads back as -1, as do two absent members.
+* In `loewenzahn-8`, `cursor-void` opens a movie window and reads back
+  4 before assigning VOID and integer 0 afterwards. LOEWE_8.EXE advertises
+  8.5.1r102. Both this player and `loewenzahn-7` (LOEWE_7.EXE 8.0Gr187)
+  loaded DIRAPI and IML32 8.5.1r104. The experiment ran in the former.
+* In `loewenzahn-7`, `stream-clock` plays the first recipe narration on
+  channel four. All three samples during startup showed a busy channel
+  with float currentTime 0.0000 and float endTime 86935.5078. The startup
+  experiment establishes the types only. The port uses the host's whole
+  milliseconds and preserves both as floats, so dividing the two can
+  produce fractional progress. The native test checks 750 / 3000 = 0.25.
+
+The following probes use the standard command above.
 
 * For `findus-garden`, `mixed-relations-dsix` ran in START32.EXE 6.0.2r32.
   Numeric strings compare numerically with a number. For example, "12" is
