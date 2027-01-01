@@ -253,11 +253,10 @@ public final class GameActivity extends Activity implements InputManager.InputDe
     exporting = false;
     try {
       if (result == null) throw new java.io.IOException("no worker response");
-      JSONObject report = new JSONObject().put("schema_version", 1).put("platform", "android")
+      JSONObject report = new JSONObject(result).put("schema_version", 1).put("platform", "android")
           .put("game", recordingSlug).put("source_sha256", recordingSource)
           .put("date", recordingDate).put("build_id", validationBuild).put("expected", expected)
-          .put("ms", android.os.SystemClock.uptimeMillis()).put("recent", new org.json.JSONArray(recent))
-          .put("recording", new JSONObject(result)).put("state", new JSONObject(Native.validationState()));
+          .put("ms", android.os.SystemClock.uptimeMillis()).put("recent", new org.json.JSONArray(recent));
       writeObservation(token, report);
     } catch (Exception error) {
       android.util.Log.e("director64", "recording export failed", error);

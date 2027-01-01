@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import time
+from collections import deque
 from itertools import zip_longest
 from pathlib import Path
 
@@ -102,8 +103,42 @@ def first_difference(left, right, observed=True):
     return None
 
 
-def replay(game, env, folder, commands, *, timeout=600, copies=3):
-    """Compare two instrumented runs and an independent normal run in lockstep."""
+def trace_parts(command):
+    """Drain the trace ring regularly, keeping held input and total ticks intact."""
+    if not command or not command.startswith(("step ", "pad ")):
+        yield command
+        return
+    verb, count, args = command.split(" ", 2)
+    ticks = int(count)
+    while ticks > 30:
+        yield f"{verb} 30 {args}"
+        ticks -= 30
+    yield f"{verb} {ticks} {args}"
+
+
+def simulation_events(events):
+    # Hosts paint at different rates. Coverage-only draw and span records
+    # are absent from the continuous recorder.
+    for event in events:
+        kind = event.partition(" ")[2]
+        if not kind.startswith(("scene ", "draw/", "span/")):
+            yield event
+
+
+def recorded_difference(data, observed):
+    expected = list(simulation_events(data["events"]))
+    if not expected:
+        return None
+    if data["dropped"]:
+        observed = observed[-len(expected):]
+    for i, (x, y) in enumerate(zip_longest(expected, observed)):
+        if x != y:
+            return {"index_in_retained_events": i, "recorded": x, "replayed": y}
+    return None
+
+
+def replay(game, env, folder, commands, *, timeout=600, copies=3, recent=None):
+    """Compare two instrumented runs and an unsplit ordinary run at input boundaries."""
     probes = []
     features = set()
     first = None
@@ -124,17 +159,26 @@ def replay(game, env, folder, commands, *, timeout=600, copies=3):
                 )
             )
         for index, command in enumerate([None, *commands]):
-            states = [p.send(command, 100000) if command else p.receive(120) for p in probes]
-            state = states[0]
-            trace = state["diagnostics"]
-            features.update(trace["features"])
-            dropped += trace["dropped"]
-            for i, other in enumerate(states[1:], 1):
-                diff = first_difference(state, other, i == 1)
-                if first is None and diff:
-                    first = {"command_index": index, "command": command, "probe": i, **diff}
-            if state.get("quit") and index != len(commands):
-                raise ValueError("replay exited before the mark")
+            for part_index, part in enumerate(trace_parts(command)):
+                states = [p.send(part, 30) if part else p.receive(120) for p in probes[:2]]
+                state = states[0]
+                trace = state["diagnostics"]
+                features.update(trace["features"])
+                dropped += trace["dropped"]
+                if recent is not None:
+                    if trace["dropped"]:
+                        recent.clear()
+                    recent.extend(simulation_events(trace["events"]))
+                if (first is None and len(states) == 2
+                        and (diff := first_difference(state, states[1]))):
+                    first = {"command_index": index, "command": command, "probe": 1,
+                             "part_index": part_index, **diff}
+                if state.get("quit") and index != len(commands):
+                    raise ValueError("replay exited before the mark")
+            if len(probes) == 3:
+                normal = probes[2].send(command, 100000) if command else probes[2].receive(120)
+                if first is None and (diff := first_difference(state, normal, False)):
+                    first = {"command_index": index, "command": command, "probe": 2, **diff}
         for probe in probes:
             outcome = probe.close()
             if outcome.kind != "ok":
@@ -180,7 +224,12 @@ def main(game, argv):
         DIRECTOR64_PROBE_DATE=report["date"],
         DIRECTOR64_PROBE_FLASH=str(flash_path),
     )
-    state, first, features, dropped = replay(game, env, folder, commands)
+    recent = deque(maxlen=len(data["events"]) + 1)
+    try:
+        state, first, features, dropped = replay(game, env, folder, commands, recent=recent)
+    except fuzz.ProbeFailure as exc:
+        raise ValueError(f"playtest replay failed: {exc}") from exc
+    recorded = recorded_difference(data, list(recent))
     mark = {k: report["state"][k] for k in STATE if k in report["state"]}
     changed = [k for k in mark if not matches(state.get(k), mark[k])]
     reproduced = bool(symptom and not first and matches(state, symptom)
@@ -207,7 +256,9 @@ def main(game, argv):
 
         candidate = fuzz.minimize_commands(commands, reproduces, deadline)
         if candidate != commands and reproduces(candidate):
-            best = candidate
+            final, delta, _, _ = replay(game, env, scratch, candidate)
+            if not delta and matches(final, symptom):
+                best = candidate
     if best != commands:
         reduced = {
             **report,
@@ -237,6 +288,9 @@ def main(game, argv):
         "symptom": symptom,
         "first_difference": first,
         "changed_at_mark": changed,
+        "recorded_difference": recorded,
+        "recording_discarded_events": data["dropped"],
+        "complete_replay_trace": not dropped,
         "reproduced": reproduced,
         "regression_evidence": str(args.regression or ""),
         "caught": caught,
@@ -262,4 +316,4 @@ def main(game, argv):
             }
         )
     )
-    return int(bool(first or (symptom and not reproduced) or (not symptom and changed)))
+    return int(bool(first or (not reproduced if symptom else changed or recorded)))

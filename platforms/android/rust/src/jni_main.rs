@@ -1714,6 +1714,17 @@ static RECORD_MODE: AtomicU32 = AtomicU32::new(0);
 #[cfg(feature = "android-validation")]
 static RECORD_RESULT: std::sync::Mutex<Option<CString>> = std::sync::Mutex::new(None);
 
+// Production still satisfies the Java ABI, without a recorder or export state.
+#[cfg(not(feature = "android-validation"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_org_director64_tv_Native_validationRecord(
+    _env: *mut JNIEnv,
+    _cls: jclass,
+    _action: c_int,
+) -> jstring {
+    ptr::null_mut()
+}
+
 // Keep the runtime and recorder on their owning thread. The UI only requests
 // an export and polls for the completed copy.
 #[cfg(feature = "android-validation")]
@@ -1730,6 +1741,7 @@ pub unsafe extern "C" fn Java_org_director64_tv_Native_validationRecord(
             RECORD_MODE.store(action as u32, Ordering::Release);
         }
         2 => {
+            *result = None;
             let _ = RECORD_MODE.compare_exchange(1, 2, Ordering::AcqRel, Ordering::Acquire);
         }
         3 => {
@@ -1744,14 +1756,7 @@ pub unsafe extern "C" fn Java_org_director64_tv_Native_validationRecord(
 
 #[cfg(feature = "android-validation")]
 unsafe fn validation_publish() {
-    if RECORD_MODE.load(Ordering::Acquire) == 2 {
-        let p = unsafe { services::d64_rpc(c"diagnostics".as_ptr()) };
-        if !p.is_null() {
-            let mut result = RECORD_RESULT.lock().unwrap();
-            *result = Some(unsafe { CStr::from_ptr(p) }.to_owned());
-            RECORD_MODE.store(1, Ordering::Release);
-        }
-    }
+    let export = RECORD_MODE.load(Ordering::Acquire) == 2;
     let snapshot = unsafe { services::d64_rpc(c"state".as_ptr()) };
     if snapshot.is_null() {
         return;
@@ -1789,6 +1794,19 @@ unsafe fn validation_publish() {
     } else {
         String::from_utf8_lossy(raw_bytes).into_owned()
     };
+    // Pair the inputs and state on this worker tick. A Java-side poll can
+    // arrive several ticks later, when the live validation state has moved on.
+    if export {
+        let p = unsafe { services::d64_rpc(c"diagnostics".as_ptr()) };
+        if !p.is_null() {
+            let recording = unsafe { CStr::from_ptr(p) }.to_string_lossy();
+            let pair = format!(r#"{{"recording":{},"state":{out}}}"#, recording.trim());
+            let mut result = RECORD_RESULT.lock().unwrap();
+            if RECORD_MODE.compare_exchange(2, 1, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                *result = CString::new(pair).ok();
+            }
+        }
+    }
     let cstr = CString::new(out.replace('\0', " ")).ok();
     let mut st = lock_state();
     st.validation_snapshot = cstr;
@@ -5163,7 +5181,10 @@ mod tests {
             st.cursor_drawn = true;
             st.physical_pointer = false;
         }
-        unsafe fn fake_rpc(_cmd: *const c_char) -> *const c_char {
+        unsafe fn fake_rpc(cmd: *const c_char) -> *const c_char {
+            if unsafe { CStr::from_ptr(cmd) } == c"diagnostics" {
+                return c"{\"seed\":42}\n".as_ptr();
+            }
             c"{\"movie\":\"intro\",\"frame\":5}\n".as_ptr()
         }
         {
@@ -5173,6 +5194,7 @@ mod tests {
             m.d64_user_request_kind = Some(|| 2);
             m.d64_user_size = Some(|| 1024);
         }
+        RECORD_MODE.store(2, Ordering::Release);
         unsafe { validation_publish() };
         let snap = lock_state()
             .validation_snapshot
@@ -5181,6 +5203,12 @@ mod tests {
             .to_str()
             .unwrap()
             .to_string();
+        assert_eq!(RECORD_MODE.swap(0, Ordering::AcqRel), 1);
+        let pair = RECORD_RESULT.lock().unwrap().take().unwrap();
+        assert_eq!(
+            pair.to_str().unwrap(),
+            format!(r#"{{"recording":{{"seed":42}},"state":{snap}}}"#)
+        );
         assert_eq!(
             snap,
             "{\"movie\":\"intro\",\"frame\":5,\"user_request\":{\"id\":12,\"kind\":2,\"size\":1024},\"pointer_presentation\":{\"requested\":-1,\"acknowledged\":-1,\"software\":true,\"physical\":false}}"
