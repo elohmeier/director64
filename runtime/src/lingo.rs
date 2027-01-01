@@ -5947,6 +5947,13 @@ unsafe fn invoke_method(
     expression: bool,
     contiguous: *const lv_t,
 ) -> lv_flow_t {
+    crate::diagnostics::feature(|| {
+        format!(
+            "method/{}/{}",
+            crate::diagnostics::handler_id(f),
+            crate::diagnostics::name(name)
+        )
+    });
     if (*r).aborted {
         return LV_CONTINUE;
     }

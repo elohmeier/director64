@@ -1858,7 +1858,7 @@ unsafe fn update_videos(st: *mut WebState) {
                 .any(|r| entry.id == r.id && entry.member == (*r.member).id);
             if !found {
                 (*st).video_entries.as_mut_slice()[i] = WebVideoEntry::default();
-                crate::diagnostics::event(|| format!("video-stop {}", entry.id));
+                crate::diagnostics::feature(|| format!("video-stop {}", entry.id));
                 video_fn(ctx, entry.id, ptr::null(), c"".as_ptr(), 0.0, 0.0, 0, 0.0);
             }
         }
@@ -1879,7 +1879,7 @@ unsafe fn update_videos(st: *mut WebState) {
                     );
                     return;
                 };
-                crate::diagnostics::event(|| format!("video-start {} {}", req.id, (*m).id));
+                crate::diagnostics::feature(|| format!("video-start {} {}", req.id, (*m).id));
                 (*st).video_entries.as_mut_slice()[idx] = WebVideoEntry {
                     id: req.id,
                     member: (*m).id,
@@ -2167,6 +2167,9 @@ unsafe fn step(st: *mut WebState, x: c_int, y: c_int, buttons: u32) -> bool {
         for i in 0..(*dir).field_count as usize {
             let _ = lv_cstr(vals, (*vals).roots[DG_FIELD_TEXT_ROOT as usize + i]);
         }
+        crate::diagnostics::coverage(|| {
+            format!("span/{}/{}", crate::diagnostics::name(d64_movie()), d64_frame() / 16)
+        });
         crate::diagnostics::event(|| {
             format!(
                 "state {} {} {} {} {}",

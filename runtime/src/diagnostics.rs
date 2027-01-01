@@ -134,6 +134,13 @@ pub unsafe fn handler_id(f: *const lv_frame) -> String {
     }
 }
 #[inline]
+pub fn coverage(f: impl FnOnce() -> String) {
+    if matches!(MODE.get(), 1 | 2) {
+        feature(f);
+    }
+}
+
+#[inline]
 pub fn feature(f: impl FnOnce() -> String) {
     let mode = MODE.get();
     if mode == 0 {

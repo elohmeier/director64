@@ -5492,6 +5492,16 @@ unsafe fn draw_sprite(
     let d85 = dg_p_d85(&(*d).profile);
     let d5 = dg_p_d5(&(*d).profile);
     let mut m = dg_member(d, (*s).value.member);
+    if !m.is_null() && !(*d).movie.is_null() && !(*(*d).movie).code.is_null() {
+        crate::diagnostics::coverage(|| {
+            format!(
+                "draw/{}/{}/{}",
+                crate::diagnostics::name((*(*(*d).movie).code).name),
+                (*m).cast,
+                (*m).number
+            )
+        });
+    }
     let mut direct_stage: dg_sprite_t;
     if d10 && !m.is_null() && (*m).flash_direct_to_stage != 0 {
         direct_stage = *s;

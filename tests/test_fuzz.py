@@ -598,3 +598,24 @@ def test_controller_prefixes_keep_single_player_shape():
     for player in range(4):
         with pytest.raises(ValueError, match="player indices are unsupported"):
             player_commands([f"pad {player} 60 80 0 1"])
+
+
+def test_guidance_prefers_execution_and_resolved_seeds():
+    from director64.validate.fuzz import (
+        approximation_index,
+        journey_seeds,
+        score_features,
+        semantic_features,
+    )
+
+    actual = semantic_features({"movie": "M", "diagnostics": {
+        "features": ["handler/M/test", "branch/M/test/10/22", "draw/M/2/5"]}})
+    assert score_features(actual) > score_features({"frame:M:4", "sprites:M:a"})
+    assert "branch/M/test/10/22" in actual
+    index = approximation_index({"approximations": [
+        {"movie": "M", "cast": 2, "member": 5, "kind": "placeholder"}]})
+    assert index["draw/M/2/5"] == {"approx/placeholder/M/2/5"}
+    assert journey_seeds([("test", [
+        {"command": "state"}, {"command": "step 5 1 1 0", "label": "intro"},
+        {"command": "reboot", "label": "again"}])]) == [
+            ["step 5 1 1 0"], ["step 5 1 1 0", "reboot"]]

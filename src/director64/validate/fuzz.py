@@ -59,9 +59,10 @@ def game_features(game) -> dict:
 
 
 def semantic_features(state: dict, previous_movie: str | None = None) -> set[str]:
-    """Sampled state coverage; these are not executed-handler or branch counts."""
+    """Keep actual executed features separate from sampled state."""
     movie = state.get("movie", "?")
     result = {f"frame:{movie}:{state.get('frame', '?')}"}
+    result.update(state.get("diagnostics", {}).get("features", []))
     if previous_movie and previous_movie != movie:
         result.add(f"transition:{previous_movie}->{movie}")
     if state.get("handler"):
@@ -75,6 +76,40 @@ def semantic_features(state: dict, previous_movie: str | None = None) -> set[str
     if state.get("text_pending"):
         result.add(f"text-entry:{movie}")
     return result
+
+def score_features(features):
+    """Prioritize new interaction paths over additional poses of a familiar room."""
+    weights = {"revisit": 14, "reload": 16, "save": 12, "transition": 12, "interrupt": 16,
+               "handler/": 10, "branch/": 8, "method/": 8, "call/": 7, "span/": 3,
+               "approx/": 14, "draw/": 2, "cursor-error/": 16, "video-start": 10, "video-stop": 10}
+    return max((weight for prefix, weight in weights.items()
+                if any(f.startswith(prefix) for f in features)), default=1)
+
+
+def approximation_index(model):
+    index = {}
+    for item in model.get("approximations", []):
+        if all(k in item for k in ("movie", "cast", "member", "kind")):
+            key = f"draw/{item['movie']}/{item['cast']}/{item['member']}"
+            index.setdefault(key, set()).add("approx/" + item["kind"] + "/" + key[5:])
+    return index
+
+
+def journey_seeds(routes):
+    """Seed each reached interaction boundary with an ordinary player input prefix."""
+    unique = {}
+    for _, steps in routes:
+        commands = []
+        for step in steps:
+            if step["command"] != "state":
+                commands.append(step["command"])
+            if "label" in step and commands:
+                prefix = player_commands(commands)
+                unique[tuple(prefix)] = prefix
+    if not unique:
+        raise ValueError("journeys supplied no playable seeds")
+    return list(unique.values())
+
 
 SANITIZER_MARKS = (
     "ERROR: AddressSanitizer",
@@ -220,6 +255,7 @@ class Probe:
         self.state: dict = {}
         self.observations: dict[str, int] = {}
         self.input_counts: Counter = Counter()
+        self.approximations = {}
         self.reader = threading.Thread(target=self._pump, daemon=True)
         self.reader.start()
 
@@ -259,7 +295,8 @@ class Probe:
                     raise ProbeFailure(
                         Outcome("protocol", f"unparseable state: {line[:200]}")
                     ) from None
-                previous_movie = self.state.get("movie")
+                previous = self.state
+                previous_movie = previous.get("movie")
                 self.state = state
                 movie = state.get("movie")
                 if movie and (not self.movie_trail or self.movie_trail[-1] != movie):
@@ -275,7 +312,24 @@ class Probe:
                         "script-error", state["error"], normalize(state["error"])
                     )
                     raise ProbeFailure(outcome)
-                for feature in semantic_features(state, previous_movie):
+                features = semantic_features(state, previous_movie)
+                if previous_movie != movie and movie in self.movie_trail[:-1]:
+                    features.add(f"revisit:{movie}")
+                if self.commands and self.commands[-1] == "reboot":
+                    for name, value in previous.get("saves", {}).items():
+                        if state.get("saves", {}).get(name) == value:
+                            features.add(f"reload:{name}")
+                if (self.commands and self.commands[-1].startswith(("step ", "pad "))
+                        and int(self.commands[-1].split()[-1])
+                        and any(sp.get("video_rate") for sp in previous.get("sprites", []))):
+                    if previous_movie != movie or not any(
+                            sp.get("video_rate") for sp in state.get("sprites", [])):
+                        features.add(f"interrupt:{previous_movie}")
+                    else:
+                        features.add(f"media-input:{previous_movie}")
+                for key in list(features):
+                    features.update(self.approximations.get(key, ()))
+                for feature in features:
                     self.observations.setdefault(feature, len(self.commands))
                 if self.invariants is not None:
                     self.invariants.observe(state)
@@ -552,6 +606,7 @@ class Runner:
     corpus_dir: Path | None = None
     corpus_identity: dict = field(default_factory=dict)
     corpus_limit: int = 128
+    approximations: dict = field(default_factory=dict)
     prefix_limit: int = 2048
     episode_timeout: float = 600
     minimization_deadline: float | None = None
@@ -593,7 +648,8 @@ class Runner:
             entries = [v for _, v in sorted(self.corpus.items()) if v["movie"] == movie]
             if self.guided and entries and rng.random() < 0.7:
                 self.corpus_replays += 1
-                return list(rng.choice(entries)["commands"])
+                weights = [score_features(item["features"]) for item in entries]
+                return list(rng.choices(entries, weights=weights, k=1)[0]["commands"])
         return list(rng.choice(self.preludes)) if self.preludes else []
 
     def retain(self, movie: str, seed: int, probe: Probe) -> None:
@@ -606,7 +662,8 @@ class Runner:
                 index = probe.observations[feature]
                 if 0 < index <= self.prefix_limit:
                     prefixes.setdefault(index, []).append(feature)
-            for index, features in sorted(prefixes.items()):
+            for index, features in sorted(prefixes.items(), key=lambda pair: (
+                    -score_features(pair[1]), pair[0])):
                 commands = probe.commands[:index]
                 try:
                     player_commands(commands)
@@ -614,7 +671,20 @@ class Runner:
                     continue
                 digest = hashlib.sha256(json.dumps([movie, commands]).encode()).hexdigest()[:24]
                 if digest not in self.corpus and len(self.corpus) >= self.corpus_limit:
-                    continue
+                    if not self.corpus:
+                        continue
+                    managed = [k for k in self.corpus if re.fullmatch("[0-9a-f]{24}", k)]
+                    if not managed:
+                        continue
+                    weakest = min(managed, key=lambda k: (score_features(
+                        self.corpus[k]["features"]), k))
+                    if score_features(features) <= score_features(self.corpus[weakest]["features"]):
+                        continue
+                    del self.corpus[weakest]
+                    if self.corpus_dir:
+                        (self.corpus_dir / f"{weakest}.json").unlink(missing_ok=True)
+                    self.corpus_features = {f for item in self.corpus.values()
+                                            for f in item["features"]}
                 existing = self.corpus.get(digest, {})
                 item = {"schema_version": 1, "identity": self.corpus_identity,
                         "movie": movie, "seed": seed, "commands": commands,
@@ -632,6 +702,7 @@ class Runner:
         stderr_path = self.output / f"episode-{seed}.stderr"
         probe = Probe(self.executable, movie, stderr_path, self.env, self.invariant_spec,
                       timeout=self.episode_timeout)
+        probe.approximations = self.approximations
         outcome = None
         try:
             probe.receive(timeout=120.0)
@@ -656,7 +727,9 @@ class Runner:
                 self.input_counts.update(probe.input_counts)
                 if probe.invariants is not None:
                     self.invariant_checks.update(probe.invariants.checks)
-        self.retain(movie, seed, probe)
+        if (outcome and outcome.kind == "ok" and not probe.soft_events
+                and not probe.state.get("quit")):
+            self.retain(movie, seed, probe)
         for message, index, state in probe.soft_events:
             self.record_soft(seed, movie, probe, message, index, state)
         if outcome and outcome.kind != "ok":
@@ -858,7 +931,13 @@ def main(game, argv: list[str]) -> int:
         action="append",
         help="input commands or a journey replay.json (repeatable: one per episode)",
     )
+    parser.add_argument("--journeys", action="store_true", help="seed from passing live routes")
+    parser.add_argument("--playtest", type=Path, help="seed from a private boot recording")
     args = parser.parse_args(argv)
+    if args.playtest and (args.journeys or args.prelude or args.date or args.probe):
+        parser.error("--playtest supplies its own boot, inputs and date")
+    if args.journeys and args.probe:
+        parser.error("--journeys requires the local web player")
     if (not math.isfinite(args.duration) or args.duration <= 0 or
             not math.isfinite(args.episode_timeout) or args.episode_timeout <= 0 or
             args.actions <= 0 or args.jobs <= 0 or
@@ -886,6 +965,8 @@ def main(game, argv: list[str]) -> int:
     output.mkdir(parents=True, exist_ok=True)
     identity = {"game": game.slug, "source_sha256": game.source["sha256"],
                 **game.image_identity}
+    if args.playtest:
+        identity["playtest"] = hashlib.sha256(args.playtest.read_bytes()).hexdigest()
     case_report = (json.loads((args.replay / "report.json").read_text())
                    if args.replay and args.replay.is_dir() else None)
     if case_report is not None:
@@ -913,6 +994,31 @@ def main(game, argv: list[str]) -> int:
             with path.open("rb") as stream:
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
                 provenance["files_sha256"][str(path)] = digest
+    preludes = [read_prelude(path) for path in args.prelude or []]
+    approximations = {}
+    if args.probe is None:
+        from . import routes
+        verified = routes.verified_build(game)
+        if not args.unguided:
+            env["DIRECTOR64_PROBE_DIAGNOSTICS"] = "coverage"
+            approximations = approximation_index(json.loads((game.work / "model.json").read_text()))
+        if args.journeys:
+            live, failed = routes.resolve(game, output, args.date)
+            if failed:
+                raise ValueError(f"unreached journey seeds: {failed}")
+            preludes.extend(journey_seeds(live))
+        if args.playtest:
+            from . import playtest
+            if not output.resolve().is_relative_to((game.root / "build").resolve()):
+                raise ValueError("private recording evidence must stay under build/")
+            report = json.loads(args.playtest.read_text())
+            initial, commands = playtest.restore(report, verified, game)
+            path = output / "initial.bin"
+            path.write_bytes(initial)
+            env.update(DIRECTOR64_PROBE_SEED=str(report["recording"]["seed"]),
+                       DIRECTOR64_PROBE_DATE=report["date"], DIRECTOR64_PROBE_FLASH=str(path))
+            provenance["playtest"] = str(args.playtest)
+            preludes.append(commands)
     runner = Runner(
         executable=executable,
         output=output,
@@ -921,7 +1027,8 @@ def main(game, argv: list[str]) -> int:
         movies=args.movie or [game.data["port"].get("entry_movie", "START")],
         actions=args.actions,
         minimize=not args.no_minimize,
-        preludes=[read_prelude(path) for path in args.prelude or []],
+        preludes=preludes,
+        approximations=approximations,
         guided=not args.unguided,
         corpus_dir=args.corpus or output / "corpus",
         corpus_identity=identity,
@@ -1000,7 +1107,11 @@ def main(game, argv: list[str]) -> int:
         "internal_errors": internal_errors,
         "coverage": dict(sorted(runner.coverage.items(), key=lambda kv: -kv[1])),
         "observed_coverage": dict(sorted(runner.observed_coverage.items())),
-        "coverage_kind": "sampled frames, transitions, handlers, sprite sets and save names",
+        "coverage_kind": "sampled states and per-command executed features",
+        "execution_counts": {kind: sum(f.startswith(kind + "/") for f in runner.observed_coverage)
+                             for kind in ("handler", "branch", "method", "call",
+                                          "approx", "span", "draw")},
+        "seed_prefixes": len(preludes),
         "input_counts": dict(sorted(runner.input_counts.items())),
         "corpus": {"entries": len(runner.corpus), "replays": runner.corpus_replays,
                    "directory": str(runner.corpus_dir), "guided": runner.guided},
