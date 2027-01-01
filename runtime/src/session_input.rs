@@ -79,6 +79,16 @@ pub unsafe extern "C" fn dg_session_pad_arrows(
         for code in 0..128usize {
             let bit = 1u32 << (code & 31);
             if ((owned_slice[code >> 5] | wanted[code >> 5]) & bit) != 0 {
+                if crate::diagnostics::recording() {
+                    crate::diagnostics::input(
+                        format!(
+                            "key {code} {} {}",
+                            chars[code],
+                            u8::from(wanted[code >> 5] & bit != 0)
+                        ),
+                        false,
+                    );
+                }
                 dg_key(
                     d,
                     code as u32,

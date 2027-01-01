@@ -2102,6 +2102,9 @@ pub unsafe extern "C" fn dg_update_stage(d: *mut dg_runtime_t) {
                 continue;
             }
             (*d).visual_revision = (*d).visual_revision.wrapping_add(1);
+            crate::diagnostics::event(|| {
+                format!("stage {i} {} {}", (*s).value.member, (*d).visual_revision)
+            });
             if (*old).trails
                 && (*old).visible
                 && (*old).value.type_ != 0
@@ -2554,6 +2557,22 @@ pub unsafe extern "C" fn dg_cursor_set(
                         return;
                     }
                     if (*m).type_ != 1 || (*m).width == 0 || (*m).height == 0 {
+                        crate::diagnostics::feature(|| {
+                            let caller = if (*r).depth > 0 {
+                                crate::diagnostics::handler_id(
+                                    &(*r).frames[(*r).depth as usize - 1],
+                                )
+                            } else {
+                                String::new()
+                            };
+                            format!(
+                                "cursor-error/{caller}/{}/{}/{}/{}",
+                                (*m).cast,
+                                (*m).number,
+                                (*m).type_,
+                                crate::diagnostics::name((*m).name)
+                            )
+                        });
                         if let Some(trace) = (*d).platform.trace {
                             trace((*d).context, c"CURSOR_MEMBER_NOT_BITMAP".as_ptr());
                         }
@@ -3183,6 +3202,7 @@ unsafe fn attach_behaviors(
                 break;
             }
             let behavior = &*behaviors.add(n);
+            crate::diagnostics::event(|| format!("attach-attempt {channel} {}", behavior.script));
             if dg_p_d10_family(&(*d).profile) && dg_member(d, behavior.script).is_null() {
                 if let Some(trace) = (*d).platform.trace {
                     let mut text = [0 as c_char; 64];
@@ -3263,6 +3283,7 @@ unsafe fn seek_now(d: *mut dg_runtime_t, mut frame: u32) -> bool {
             frame = if frame != 0 { last } else { 1 };
         }
         let rewind = frame <= (*d).frame;
+        crate::diagnostics::event(|| format!("seek {} {frame}", (*d).frame));
         if frame == (*d).frame {
             if modern {
                 if (*d).score[1].tempo != 0 || (*d).score[1].delay != 0 {
@@ -3686,6 +3707,13 @@ pub unsafe extern "C" fn dg_sprite_event(
         if channel == 0 || channel >= dg_p_sprite_limit(&(*d).profile) {
             return false;
         }
+        crate::diagnostics::event(|| {
+            format!(
+                "dispatch {} {channel} {}",
+                crate::diagnostics::name(event),
+                (*d).sprites[channel as usize].value.member
+            )
+        });
         let list = (*(*d).values).roots[(DG_BEHAVIOR_ROOT + channel) as usize];
         if lv_type(list) == LV_VOID {
             let member = sprite_member_script(d, channel);
@@ -3747,13 +3775,9 @@ unsafe fn dispatch_phase(
     }
 }
 
-unsafe fn frame_event(
-    d: *mut dg_runtime_t,
-    event: *const c_char,
-    member: u32,
-    mask: u32,
-) -> bool {
+unsafe fn frame_event(d: *mut dg_runtime_t, event: *const c_char, member: u32, mask: u32) -> bool {
     unsafe {
+        crate::diagnostics::event(|| format!("phase {} {member}", crate::diagnostics::name(event)));
         if dg_p_d10(&(*d).profile) && !(*d).linked_parent.is_null() {
             return false;
         }

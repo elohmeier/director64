@@ -233,11 +233,14 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * menu, dialog or the on-screen keyboard reads the pads instead of the game.
  * Returns the running session (see the end of this function).
  */
-export async function play({profile, runtime, game, pads, settings, capturesPads}) {
+export async function play({profile, build, runtime, game, pads, settings, capturesPads}) {
   // Opt-in diagnostics use the real browser hosts with an explicitly owned
   // service clock. A fresh browser context and a separate namespace keep the
   // player's saves out of regression runs.
   const controlled = new URLSearchParams(location.search).get("validation") === "1";
+  const recording = new URLSearchParams(location.search).get("record") === "1";
+  const recent = [];
+  let lastCapture = -Infinity;
   const canvas = $("screen");
   const presenter = new Presenter(canvas, settings.get("scaling"));
   const wake = new WakeLock();
@@ -618,6 +621,12 @@ export async function play({profile, runtime, game, pads, settings, capturesPads
     }
     presenter.present(module.HEAPU8.subarray(pointer, pointer + WIDTH * HEIGHT * 4), dirty);
     renders++;
+    // Read the displayed canvas immediately, before WebGL discards its buffer.
+    if (recording && performance.now() - lastCapture >= 200) {
+      lastCapture = performance.now();
+      recent.push({ms: lastCapture, tick: module._d64_ticks(), image: canvas.toDataURL("image/jpeg", 0.8)});
+      if (recent.length > 25) recent.shift();
+    }
   }
   function stop(status, error = module.UTF8ToString(module._d64_error())) {
     running = false;
@@ -724,6 +733,29 @@ export async function play({profile, runtime, game, pads, settings, capturesPads
 
   const seed = controlled ? Number(new URLSearchParams(location.search).get("seed") ?? 42) >>> 0
     : crypto.getRandomValues(new Uint32Array(1))[0];
+  if (recording) {
+    const rpc = cmd => module.ccall("d64_rpc", "string", ["string"], [cmd]);
+    if (rpc("diagnostics record") !== "{}") throw new Error("recorder unavailable");
+    const start = new Date();
+    const date = new Date(+start - start.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    window.addEventListener("keydown", event => {
+      if (event.code !== "F8") return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.repeat) return;
+      const report = {schema_version: 1, platform: "web", game: profile.slug, source: profile.source,
+        package: build.package.sha256, runtime: build.runtime, date, started: start.toISOString(),
+        ms: performance.now(), recording: JSON.parse(rpc("diagnostics")), recent,
+        state: JSON.parse(rpc("state"))};
+      const expected = window.prompt("Expected result? Save locally with inputs, entered text, saves and recent frames.");
+      if (expected === null) return;
+      const link = document.createElement("a");
+      link.download = profile.slug + "-" + Date.now() + ".playtest.json";
+      link.href = URL.createObjectURL(new Blob([JSON.stringify({...report, expected})], {type: "application/json"}));
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+    }, true);
+  }
   const status = module._d64_boot(seed);
   const error = module.UTF8ToString(module._d64_error());
   if (error) {

@@ -10,6 +10,7 @@ pub mod c_abi;
 pub mod c_alloc;
 pub mod c_helpers;
 pub mod compositor;
+mod diagnostics;
 pub mod director;
 pub mod flash;
 pub mod interaction;

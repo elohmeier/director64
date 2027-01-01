@@ -69,7 +69,9 @@ public final class GameActivity extends Activity implements InputManager.InputDe
   private AlertDialog dialog, keyEntry;
   private int mouseButtons;
   private String title;
-  private boolean validation;
+  private boolean validation, recording, exporting;
+  private String recordingSlug, recordingSource, recordingDate;
+  private final java.util.ArrayDeque<JSONObject> recent = new java.util.ArrayDeque<>();
   private String validationBuild;
   private int validationStatus = -1;
   private String validationError = "";
@@ -117,6 +119,11 @@ public final class GameActivity extends Activity implements InputManager.InputDe
         && (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
     validationBuild = profile.optString("validation_build");
     if (validation) {
+      recording = getIntent().getBooleanExtra("record", false);
+      recordingSlug = profile.optString("slug");
+      recordingSource = profile.optString("source_sha256");
+      recordingDate = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT)
+          .format(new java.util.Date());
       validationObserver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) { observeIntent(intent); }
       };
@@ -179,10 +186,12 @@ public final class GameActivity extends Activity implements InputManager.InputDe
       if (destroyed) return;
       text = new Text(getAssets(), new File(getCacheDir(), "fonts"));
       if (destroyed) return;
+      if (validation) Native.validationRecord(recording ? 1 : 0);
       Native.start(this, getAssets(), savePath, level);
       handler.post(() -> {
         if (destroyed) return;
         started = true;
+        if (recording) captureRecent();
         Native.surface(currentSurface);
         Native.hold(Native.HOLD_PAUSED, paused);
         observeIntent(getIntent());
@@ -196,7 +205,63 @@ public final class GameActivity extends Activity implements InputManager.InputDe
         || !(getPackageName() + ".OBSERVE").equals(intent.getAction())) return;
     String token = intent.getStringExtra("token");
     if (token == null || !token.matches("[a-zA-Z0-9_-]{1,80}")) return;
-    observe(token, 0);
+    if (recording && intent.hasExtra("expected")) {
+      if (!exporting && started) {
+        exporting = true;
+        Native.validationRecord(2);
+        exportRecording(token, intent.getStringExtra("expected"), 0);
+      }
+    } else observe(token, 0);
+  }
+
+  private void captureRecent() {
+    if (destroyed || stopped || android.os.Build.VERSION.SDK_INT < 24) return;
+    if (currentSurface == null || !currentSurface.isValid() || paused) {
+      handler.postDelayed(this::captureRecent, 250);
+      return;
+    }
+    android.graphics.Bitmap image = android.graphics.Bitmap.createBitmap(
+        320, 240, android.graphics.Bitmap.Config.ARGB_8888);
+    try {
+      android.view.PixelCopy.request(stage, image, result -> {
+        if (result == android.view.PixelCopy.SUCCESS && !destroyed) {
+          java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+          image.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, bytes);
+          try {
+            recent.add(new JSONObject().put("ms", android.os.SystemClock.uptimeMillis())
+                .put("image", "data:image/jpeg;base64," +
+                    android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP)));
+            if (recent.size() > 20) recent.removeFirst();
+          } catch (org.json.JSONException ignored) { }
+        }
+        image.recycle();
+        handler.postDelayed(this::captureRecent, 250);
+      }, handler);
+    } catch (IllegalArgumentException unavailable) {
+      image.recycle();
+      handler.postDelayed(this::captureRecent, 250);
+    }
+  }
+
+  private void exportRecording(String token, String expected, int attempt) {
+    if (destroyed) return;
+    String result = Native.validationRecord(3);
+    if (result == null && attempt < 200) {
+      handler.postDelayed(() -> exportRecording(token, expected, attempt + 1), 50);
+      return;
+    }
+    exporting = false;
+    try {
+      if (result == null) throw new java.io.IOException("no worker response");
+      JSONObject report = new JSONObject().put("schema_version", 1).put("platform", "android")
+          .put("game", recordingSlug).put("source_sha256", recordingSource)
+          .put("date", recordingDate).put("build_id", validationBuild).put("expected", expected)
+          .put("ms", android.os.SystemClock.uptimeMillis()).put("recent", new org.json.JSONArray(recent))
+          .put("recording", new JSONObject(result)).put("state", new JSONObject(Native.validationState()));
+      writeObservation(token, report);
+    } catch (Exception error) {
+      android.util.Log.e("director64", "recording export failed", error);
+    }
   }
 
   private void observe(String token, int attempt) {
@@ -229,6 +294,13 @@ public final class GameActivity extends Activity implements InputManager.InputDe
       stage.getLocationOnScreen(location);
       observation.put("surface", new org.json.JSONArray(new int[] {
           location[0], location[1], stage.getWidth(), stage.getHeight()}));
+      writeObservation(token, observation);
+    } catch (Exception error) {
+      android.util.Log.e("director64", "validation observation failed", error);
+    }
+  }
+
+  private void writeObservation(String token, JSONObject observation) throws java.io.IOException {
       File directory = new File(getFilesDir(), "validation");
       if (!directory.isDirectory() && !directory.mkdirs())
         throw new java.io.IOException("cannot create validation directory");
@@ -238,9 +310,6 @@ public final class GameActivity extends Activity implements InputManager.InputDe
       }
       if (!temporary.renameTo(new File(directory, token + ".json")))
         throw new java.io.IOException("cannot publish validation observation");
-    } catch (Exception error) {
-      android.util.Log.e("director64", "validation observation failed", error);
-    }
   }
 
   private void immersive() {

@@ -1710,7 +1710,48 @@ unsafe fn get_method_id(env: *mut JNIEnv, cls: jclass, name: &CStr, sig: &CStr) 
 // ============================================================================
 
 #[cfg(feature = "android-validation")]
+static RECORD_MODE: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "android-validation")]
+static RECORD_RESULT: std::sync::Mutex<Option<CString>> = std::sync::Mutex::new(None);
+
+// Keep the runtime and recorder on their owning thread. The UI only requests
+// an export and polls for the completed copy.
+#[cfg(feature = "android-validation")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_org_director64_tv_Native_validationRecord(
+    env: *mut JNIEnv,
+    _cls: jclass,
+    action: c_int,
+) -> jstring {
+    let mut result = RECORD_RESULT.lock().unwrap();
+    match action {
+        0 | 1 => {
+            *result = None;
+            RECORD_MODE.store(action as u32, Ordering::Release);
+        }
+        2 => {
+            let _ = RECORD_MODE.compare_exchange(1, 2, Ordering::AcqRel, Ordering::Acquire);
+        }
+        3 => {
+            if let Some(text) = result.take() {
+                return unsafe { jni_new_string_utf(env, text.as_ptr()) };
+            }
+        }
+        _ => {}
+    }
+    ptr::null_mut()
+}
+
+#[cfg(feature = "android-validation")]
 unsafe fn validation_publish() {
+    if RECORD_MODE.load(Ordering::Acquire) == 2 {
+        let p = unsafe { services::d64_rpc(c"diagnostics".as_ptr()) };
+        if !p.is_null() {
+            let mut result = RECORD_RESULT.lock().unwrap();
+            *result = Some(unsafe { CStr::from_ptr(p) }.to_owned());
+            RECORD_MODE.store(1, Ordering::Release);
+        }
+    }
     let snapshot = unsafe { services::d64_rpc(c"state".as_ptr()) };
     if snapshot.is_null() {
         return;
@@ -2893,6 +2934,10 @@ unsafe fn game_loop(env: *mut JNIEnv) {
         ((now() * 1e6) as u64 as c_uint) ^ (unsafe { libc::getpid() } as c_uint).wrapping_mul(2654435761);
 
     unsafe {
+        #[cfg(feature = "android-validation")]
+        if RECORD_MODE.load(Ordering::Acquire) != 0 {
+            services::d64_rpc(c"diagnostics record".as_ptr());
+        }
         services::d64_boot(seed);
         let failure = services::d64_error();
         if !failure.is_null() && *failure != 0 {

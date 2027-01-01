@@ -214,7 +214,7 @@ async function main() {
   $("start").onclick = async () => {
     try {
       overlay({heading: profile.title, text: t("starting")});
-      session = await play({profile, runtime: new URL("director64.mjs", location.href).href, game,
+      session = await play({profile, build, runtime: new URL("director64.mjs", location.href).href, game,
         pads, settings, capturesPads});
     } catch (error) {
       fail(error);

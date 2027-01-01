@@ -54,6 +54,7 @@ final class Native {
 
   /** A worker-published observation in the isolated validation build; null in production. */
   static native String validationState();
+  static native String validationRecord(int action);
 
   /** Signal counters from the AAudio callback; null in production. */
   static native String validationAudio();

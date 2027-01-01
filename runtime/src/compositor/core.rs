@@ -7002,6 +7002,12 @@ pub unsafe extern "C" fn wc_render(
             && (*c).revision == (*d).visual_revision
             && (*c).background == background
             && (*c).externals == externals);
+    crate::diagnostics::event(|| {
+        format!(
+            "scene {} {same_scene} {hold_prepare} {transition_changed}",
+            (*d).visual_revision
+        )
+    });
     if !transition_changed
         && same_scene
         && dg_cursor_equal((*c).cursor, cursor)

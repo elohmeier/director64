@@ -832,6 +832,9 @@ unsafe extern "C" fn sound(_ctx: *mut c_void, channel: c_uint, m: *const dg_memb
         let ch = channel as usize;
         let ticks = (*(*st).director).ticks;
         (*st).sound_paused[ch] = false;
+        crate::diagnostics::event(|| {
+            format!("sound {channel} {}", if m.is_null() { 0 } else { (*m).id })
+        });
         let sl = &mut (*st).sound_loops[ch];
         sl.started = ticks;
         sl.position = 0;
@@ -1855,6 +1858,7 @@ unsafe fn update_videos(st: *mut WebState) {
                 .any(|r| entry.id == r.id && entry.member == (*r.member).id);
             if !found {
                 (*st).video_entries.as_mut_slice()[i] = WebVideoEntry::default();
+                crate::diagnostics::event(|| format!("video-stop {}", entry.id));
                 video_fn(ctx, entry.id, ptr::null(), c"".as_ptr(), 0.0, 0.0, 0, 0.0);
             }
         }
@@ -1875,6 +1879,7 @@ unsafe fn update_videos(st: *mut WebState) {
                     );
                     return;
                 };
+                crate::diagnostics::event(|| format!("video-start {} {}", req.id, (*m).id));
                 (*st).video_entries.as_mut_slice()[idx] = WebVideoEntry {
                     id: req.id,
                     member: (*m).id,
@@ -2106,6 +2111,8 @@ unsafe fn step(st: *mut WebState, x: c_int, y: c_int, buttons: u32) -> bool {
             pointer_x: 0,
             pointer_y: 0,
         };
+        crate::diagnostics::tick((*(*st).director).ticks);
+        crate::diagnostics::event(|| format!("input {x} {y} {buttons}"));
         if game_print_input(&sample) {
             return true;
         }
@@ -2160,6 +2167,16 @@ unsafe fn step(st: *mut WebState, x: c_int, y: c_int, buttons: u32) -> bool {
         for i in 0..(*dir).field_count as usize {
             let _ = lv_cstr(vals, (*vals).roots[DG_FIELD_TEXT_ROOT as usize + i]);
         }
+        crate::diagnostics::event(|| {
+            format!(
+                "state {} {} {} {} {}",
+                d64_ticks(),
+                crate::diagnostics::name(d64_movie()),
+                d64_frame(),
+                (*dir).visual_revision,
+                d64_save_generation()
+            )
+        });
         ok && !(*vals).failed
     }
 }
@@ -3127,6 +3144,7 @@ pub unsafe extern "C" fn d64_boot(random_seed: c_uint) -> c_int {
             lv_fail((*st).values, c"no game package loaded".as_ptr());
             return -1;
         }
+        crate::diagnostics::boot(random_seed, &(*st).flash);
         release_runtime(st);
         (*st).booted = true;
         (*st).seed = random_seed;
@@ -3269,6 +3287,9 @@ pub unsafe extern "C" fn d64_step(x: c_int, y: c_int, buttons: c_int) -> c_int {
         }
         if (*(*st).director).quit {
             return 2;
+        }
+        if crate::diagnostics::recording() {
+            crate::diagnostics::input(format!("{x} {y} {buttons}"), true);
         }
         let _ = step(st, x, y, buttons as u32);
         sync_host_media(st);
@@ -3527,12 +3548,19 @@ pub unsafe extern "C" fn d64_edit_text(sprite: c_uint, text: *const c_char) -> c
     unsafe {
         let st = state_ptr();
         let dir = (*st).director;
-        c_int::from(
-            dg_p_extended(&(*dir).profile)
-                && (*st).booted
-                && !(*(*st).values).failed
-                && dg_edit_text(dir, sprite, text),
-        )
+        let accepted = dg_p_extended(&(*dir).profile)
+            && (*st).booted
+            && !(*(*st).values).failed
+            && dg_edit_text(dir, sprite, text);
+        if accepted && crate::diagnostics::recording() {
+            let bytes = cstr_bytes(text);
+            let mut cmd = format!("edit {sprite} ");
+            for b in bytes {
+                let _ = write!(cmd, "{b:02x}");
+            }
+            crate::diagnostics::input(cmd, false);
+        }
+        c_int::from(accepted)
     }
 }
 
@@ -3587,6 +3615,9 @@ pub unsafe extern "C" fn d64_key(code: c_uint, character: c_uint, down: c_int) {
             && character <= 255
             && (*dir).key_count < 32
         {
+            if crate::diagnostics::recording() {
+                crate::diagnostics::input(format!("key {code} {character} {down}"), false);
+            }
             dg_key(dir, code, character, down != 0);
         }
     }
@@ -3708,16 +3739,19 @@ pub unsafe extern "C" fn d64_user_reply(
     width: c_uint,
     height: c_uint,
 ) -> c_int {
+    crate::diagnostics::incomplete(); // Host file dialogs require external input.
     unsafe { c_int::from(dg_user_reply(id, name, data, size, pixels, width, height)) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn d64_user_cancel(id: c_uint) -> c_int {
+    crate::diagnostics::incomplete(); // Host file dialogs require external input.
     unsafe { c_int::from(dg_user_cancel(id)) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn d64_user_complete(id: c_uint, success: c_int) -> c_int {
+    crate::diagnostics::incomplete(); // Host file dialogs require external input.
     unsafe { c_int::from(dg_user_complete(id, success != 0)) }
 }
 
@@ -3891,6 +3925,19 @@ pub unsafe extern "C" fn d64_rpc(command: *const c_char) -> *const c_char {
         let dir = (*st).director;
         let vals = (*st).values;
 
+        if cmd == b"diagnostics" {
+            return crate::diagnostics::export();
+        }
+        if let Some(mode) = cmd.strip_prefix(b"diagnostics ") {
+            crate::diagnostics::configure(match mode {
+                b"off" => 0,
+                b"coverage" => 1,
+                b"trace" => 2,
+                b"record" => 3,
+                _ => return ptr::null(),
+            });
+            return c"{}".as_ptr();
+        }
         if cmd == b"reboot" {
             let _ = d64_boot((*st).seed);
         } else if let Some(rest) = cmd.strip_prefix(b"inspect ") {
@@ -4061,6 +4108,28 @@ pub unsafe extern "C" fn d64_rpc(command: *const c_char) -> *const c_char {
             && let Some((sprite, entered)) = parse_text_cmd(cmd)
         {
             if !dg_edit_text(dir, sprite, entered.as_ptr() as *const c_char) {
+                lv_fail(vals, c"invalid text entry".as_ptr());
+            }
+        } else if let Some(rest) = cmd.strip_prefix(b"edit ") {
+            let Some((sprite, hex)) = scan_u32(rest) else {
+                return ptr::null();
+            };
+            let hex = skip_ws(hex);
+            if hex.len() % 2 != 0 || !hex.is_ascii() {
+                return ptr::null();
+            }
+            let mut text = Vec::new();
+            for pair in hex.chunks_exact(2) {
+                let Ok(b) = u8::from_str_radix(core::str::from_utf8(pair).unwrap(), 16) else {
+                    return ptr::null();
+                };
+                if b == 0 {
+                    return ptr::null();
+                }
+                text.push(b);
+            }
+            text.push(0);
+            if d64_edit_text(sprite, text.as_ptr().cast()) == 0 {
                 lv_fail(vals, c"invalid text entry".as_ptr());
             }
         } else if cmd != b"state" {

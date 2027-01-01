@@ -3670,6 +3670,7 @@ unsafe fn push_with(
     (*frame).argc = total.min(255) as u8;
     (*frame).movie = movie;
     (*frame).handler = handler;
+    crate::diagnostics::feature(|| format!("handler/{}", crate::diagnostics::handler_id(frame)));
     (*frame).pc = (*handler).entry;
     if (*handler).property_count != 0 {
         (*frame).self_ = script_identity(r, movie, handler);
@@ -5511,6 +5512,13 @@ unsafe fn invoke(
     expression: bool,
     pooled: bool,
 ) -> lv_flow_t {
+    crate::diagnostics::feature(|| {
+        format!(
+            "call/{}/{}",
+            crate::diagnostics::handler_id(f),
+            crate::diagnostics::name(name)
+        )
+    });
     let ln = local_name_id(r, name);
     if (*r).aborted {
         return LV_CONTINUE;
@@ -7014,7 +7022,17 @@ pub unsafe extern "C" fn lx_set_index(r: *mut lv_runtime_t) {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lx_branch(r: *mut lv_runtime_t, yes: c_uint, no: c_uint) -> lv_flow_t {
-    op_branch(r, lx_frame(r), yes, no)
+    let f = lx_frame(r);
+    let at = (*f).pc;
+    let flow = op_branch(r, f, yes, no);
+    crate::diagnostics::feature(|| {
+        format!(
+            "branch/{}/{at}/{}",
+            crate::diagnostics::handler_id(f),
+            (*f).pc
+        )
+    });
+    flow
 }
 
 #[unsafe(no_mangle)]
@@ -7467,6 +7485,14 @@ unsafe fn lv_vm_run_frame(
                 let yes = read_u16(code, &mut pc);
                 let no = read_u16(code, &mut pc);
                 op_branch(r, f, yes, no);
+                crate::diagnostics::feature(|| {
+                    format!(
+                        "branch/{}/{}/{}",
+                        crate::diagnostics::handler_id(f),
+                        pc - 5,
+                        (*f).pc
+                    )
+                });
                 pc = (*f).pc;
                 let keep_going = match budget.as_mut() {
                     Some(b)

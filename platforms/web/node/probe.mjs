@@ -46,6 +46,9 @@ if (!site || mode !== "rpc" || options.some(option => option !== "--state-only")
 // The opt-out is explicit for investigations of script-state parity alone.
 const render = !options.includes("--state-only");
 const observations = process.env.DIRECTOR64_PROBE_OBSERVATIONS === "1";
+const diagnostics = process.env.DIRECTOR64_PROBE_DIAGNOSTICS;
+if (diagnostics && !["coverage", "trace"].includes(diagnostics))
+  throw new Error("invalid probe diagnostics mode");
 const cacheOff = process.env.DIRECTOR64_PROBE_CACHE === "off";
 const clipOff = process.env.DIRECTOR64_PROBE_CLIP === "off";
 const imageBudget = Number(process.env.DIRECTOR64_PROBE_IMAGE_BUDGET ?? 0);
@@ -196,7 +199,15 @@ if (build.package) {
   }
 }
 // A session starts from an erased save image, as a fresh install does.
-module.HEAPU8.fill(255, module._d64_flash(), module._d64_flash() + module._d64_flash_bytes());
+const initialFlash = process.env.DIRECTOR64_PROBE_FLASH;
+if (initialFlash) {
+  const data = readFileSync(initialFlash);
+  if (data.length !== module._d64_flash_bytes()) throw new Error("initial flash size differs");
+  module.HEAPU8.set(data, module._d64_flash());
+} else module.HEAPU8.fill(255, module._d64_flash(), module._d64_flash() + module._d64_flash_bytes());
+const diagnosticRpc = cmd => module.ccall("d64_rpc", "string", ["string"], [cmd]);
+if (diagnostics && diagnosticRpc("diagnostics " + diagnostics) !== "{}")
+  throw new Error("rebuild the runtime for diagnostics");
 const out = (text) => new Promise((resolve) => process.stdout.write(text, resolve));
 if (render && typeof module._d64_probe_render !== "function") {
   process.stderr.write("runtime lacks rendered RPC support; rebuild the browser runtime\n");
@@ -245,6 +256,12 @@ function observed(reply) {
   }
   reply = reply.split("\n").map(line => line.startsWith("{")
     ? JSON.stringify({...JSON.parse(line), user_request: userRequest}) : line).join("\n");
+  if (diagnostics) {
+    const trace = JSON.parse(diagnosticRpc("diagnostics"));
+    if (trace.incomplete) throw new Error("incomplete diagnostic capture");
+    reply = reply.split("\n").map(line => line.startsWith("{")
+      ? JSON.stringify({...JSON.parse(line), diagnostics: trace}) : line).join("\n");
+  }
   if (!observations) return reply;
   const width = module._d64_stage_width(), height = module._d64_stage_height();
   const pixels = module.HEAPU8.subarray(module._d64_pixels(),
@@ -264,7 +281,9 @@ function observed(reply) {
 }
 if(process.env.DIRECTOR64_PROBE_METRICS) module._d64_render_work_reset?.();
 if(clipOff) module._d64_render_clip?.(0);
-const boot = module.ccall("d64_boot_rpc", "string", ["number"], [42]);
+const seed = Number(process.env.DIRECTOR64_PROBE_SEED ?? 42);
+if ((seed >>> 0) !== seed) throw new Error("invalid replay seed");
+const boot = module.ccall("d64_boot_rpc", "string", ["number"], [seed]);
 const bootOK = checkpoint("boot");
 metrics.end(startup, "boot", module);
 if (!bootOK) process.exit(1);
