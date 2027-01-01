@@ -26,7 +26,7 @@ use crate::c_abi::{
     dg_flash_layer_view_t, dg_flash_object,
     dg_flash_path_t, dg_flash_plane_t, dg_flash_point_t, dg_flash_root, dg_flash_view,
     dg_flash_view_t, dg_flash_vm, dg_image_matte, dg_linked_begin, dg_linked_end, dg_member,
-    dg_member_image, dg_member_pattern, dg_member_t, dg_quad_uv, dg_runtime_t, dg_shape_texture,
+    dg_member_image, dg_member_pattern, dg_member_t, dg_pixel_image_t, dg_quad_uv, dg_runtime_t, dg_shape_texture,
     dg_sprite_bounds, dg_sprite_quad, dg_sprite_t, dg_stage_image, dg_text_box_settings,
     dg_text_box_settings_t, dg_text_style_t, dg_update_stage, dg_window_begin, dg_window_end,
     lv_cstr, lv_fail, lv_get, lv_integer, lv_t, lv_truth, wc_apply_mask,
@@ -7018,6 +7018,50 @@ pub unsafe extern "C" fn wc_capture_stage(c: *mut wc_t, member: u32) {
         *(*c).stage_snapshot.pixels.add(i) |= 0xff00_0000;
     }
     (*c).snapshot_member = member;
+}
+
+/// Render a movie window's own framebuffer, even when it is hidden. Use
+/// a separate compositor so the active stage and GPU scene remain intact.
+pub(super) unsafe fn wc_read_window(
+    parent: *mut wc_t,
+    child: *mut dg_runtime_t,
+    out: *mut dg_pixel_image_t,
+) -> bool {
+    unsafe {
+        let root = (*child).window_parent;
+        let [left, top, right, bottom] = (*root).window_rect;
+        let width = right.saturating_sub(left) as u32;
+        let height = bottom.saturating_sub(top) as u32;
+        if width == 0 || height == 0 || width > WC_MAX_WIDTH || height > WC_MAX_HEIGHT {
+            return false;
+        }
+        let comp = crate::c_alloc::c_calloc(1, core::mem::size_of::<wc_t>()).cast::<wc_t>();
+        if comp.is_null() {
+            return false;
+        }
+        wc_init_stage(comp, (*parent).host, (*parent).image_budget, width, height);
+        wc_render(comp, child, -1, -1, false, (*parent).externals);
+        let count = width as usize * height as usize;
+        let pixels = if (*(*child).values).failed {
+            ptr::null_mut()
+        } else {
+            c_malloc(count * core::mem::size_of::<u32>()).cast::<u32>()
+        };
+        if !pixels.is_null() {
+            ptr::copy_nonoverlapping((*comp).scene.as_ptr(), pixels, count);
+            *out = dg_pixel_image_t {
+                pixels, width, height, depth: 32, reg_x: 0, reg_y: 0,
+                use_alpha: false, grayscale: false,
+            };
+            crate::diagnostics::feature(|| {
+                let name = crate::diagnostics::name((*(*(*child).movie).code).name);
+                format!("window-picture/{name}")
+            });
+        }
+        wc_release(comp);
+        c_free(comp.cast::<u8>());
+        !pixels.is_null()
+    }
 }
 
 unsafe fn restore_cursor_rect(c: *mut wc_t) {

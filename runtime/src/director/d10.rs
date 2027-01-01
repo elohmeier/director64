@@ -82,7 +82,7 @@ use crate::c_helpers::{
 use super::linked_windows::{window_is_modal, window_set_modal};
 
 fn named_windows(profile: &crate::c_abi::dg_profile_t) -> bool {
-    profile.version == 600 || dg_p_d85(profile)
+    matches!(profile.version, 600 | 700) || dg_p_d85(profile)
 }
 
 #[inline]
@@ -786,9 +786,20 @@ fn window_stem(path: &[u8]) -> [c_char; 40] {
 
 unsafe fn window_find(d: *const dg_runtime_t, stem: &[c_char; 40]) -> *const dg_movie_t {
     unsafe {
-        (*d).platform.find_movie
-            .map(|find| find((*d).context, stem.as_ptr(), 0))
-            .unwrap_or(core::ptr::null())
+        let Some(find) = (*d).platform.find_movie else {
+            return core::ptr::null();
+        };
+        let direct = find((*d).context, stem.as_ptr(), 0);
+        if !direct.is_null() || (*d).movie.is_null() {
+            return direct;
+        }
+        let current = cstr_bytes((*(*(*d).movie).code).name);
+        let Some(folder) = current.windows(2).rposition(|pair| pair == b"__") else {
+            return core::ptr::null();
+        };
+        let mut relative = [0; 80];
+        write_c_parts(&mut relative, &[&current[..folder + 2], cstr_bytes(stem.as_ptr())]);
+        find((*d).context, relative.as_ptr(), 0)
     }
 }
 
@@ -815,7 +826,7 @@ unsafe fn d10_window_request(mut d: *mut dg_runtime_t, path: *const c_char) -> b
             }
             window_dispose(d);
         }
-        if (*d).profile.version == 600 && (*d).window_rect == [0; 4] {
+        if (*d).window_movie_queue[0] != 0 && (*d).window_rect == [0; 4] {
             let profile = crate::profile::active_profile();
             let name = cstr_bytes((*(*movie).code).name);
             let (width, height) = profile.movie_size(name).unwrap_or((
@@ -2871,6 +2882,20 @@ pub unsafe extern "C" fn d10_get(
                 true
             }
             LN_PICTURE | LN_IMAGE => {
+                if (*d).profile.version == 700 && (*d).window_movie_queue[0] != 0 {
+                    let name = (*d).window_movie_queue;
+                    if (*d).window_runtime.is_null() && !d10_window_request(d, name.as_ptr()) {
+                        *out = 0;
+                        return true;
+                    }
+                    let child = crate::c_abi::dg_window_begin(d);
+                    if !child.is_null() {
+                        let image = crate::c_abi::dg_imaging_read(child, 0);
+                        *out = if image.is_null() { 0 } else { lv_make(LV_IMAGE, (*image).id as i32) };
+                        crate::c_abi::dg_window_end(d);
+                        return true;
+                    }
+                }
                 *out = lv_make(LV_IMAGE, 0);
                 true
             }

@@ -1390,7 +1390,8 @@ unsafe extern "C" fn read_image(
 ) -> bool {
     unsafe {
         let st = state_ptr();
-        let ctx_rt = dg_member_context((*(*st).values).context as *mut dg_runtime_t, member);
+        let active = (*(*st).values).context as *mut dg_runtime_t;
+        let ctx_rt = if member == 0 { active } else { dg_member_context(active, member) };
         wc_read_image((*st).compositor, ctx_rt, member, out)
     }
 }

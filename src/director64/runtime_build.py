@@ -187,7 +187,7 @@ def profile_rust(game: GameSpec, *, image_budget: int = DEFAULT_WEB_IMAGE_BUDGET
                 )
     movie_sizes = []
     inventory = game.work / "conversion/analysis/inventory.json"
-    if port.get("director_version") == 600 and port.get("full_engine") and inventory.is_file():
+    if port.get("director_version") in (600, 700) and port.get("full_engine") and inventory.is_file():
         for record in json.loads(inventory.read_text())["files"]:
             stage = record.get("stage") or {}
             width, height = stage.get("width"), stage.get("height")

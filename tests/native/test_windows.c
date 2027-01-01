@@ -106,6 +106,30 @@ static void render(void) {
   wc_render(&uncached,&stage,0,0,false,0);
   assert(!values.failed && !memcmp(cached.pixels,uncached.pixels,sizeof(cached.pixels)));
 }
+static bool read_picture(void *context, unsigned member, dg_pixel_image_t *image) {
+  (void)context;
+  return wc_read_image(&cached, values.context, member, image);
+}
+static void verify_hidden_window_picture(void) {
+  dg_profile_t profile = stage.profile;
+  profile.version = 700;
+  profile.d85 = false;
+  dg_set_profile(&stage, profile);
+  stage.platform.read_image = read_picture;
+  lv_t name = lv_text(&values, "panel", false);
+  lv_t win = call("window", 1, &name);
+  lv_set(&values, NULL, "rect", win, lv_rect(&values, 4, 3, 10, 8));
+  assert(!stage.window_runtime && !stage.window_visible);
+  lv_t photo = lv_get(&values, NULL, "picture", win);
+  assert(!values.failed && lv_type(photo) == LV_IMAGE && lv_id(photo) != 0);
+  assert(stage.window_runtime && stage.window_runtime->movie == &panel && !stage.window_visible);
+  assert(lv_integer(&values, lv_get(&values, NULL, "width", photo)) == 6);
+  assert(lv_integer(&values, lv_get(&values, NULL, "height", photo)) == 5);
+  lv_t args[] = {photo, lv_num(3), lv_num(2)};
+  assert(lv_integer(&values, call("getpixel", 3, args)) == 0x345678);
+  call("forget", 1, &win);
+  assert(!stage.window_runtime && !stage.window_visible);
+}
 static void verify_named_windows(unsigned version, bool d85) {
   dg_profile_t profile = stage.profile;
   profile.version = version;
@@ -239,6 +263,7 @@ int main(void) {
   assert(lv_integer(&values,call("getpixel",3,(lv_t[]){values.globals[2],lv_num(0),lv_num(0)}))==0x123456);
   verify_named_windows(600, false);
   verify_named_windows(850, true);
+  verify_hidden_window_picture();
   dg_linked_dispose(&stage);dg_images_dispose(&stage);dg_films_dispose(&stage);
   wc_release(&cached);wc_release(&uncached);
   puts("MIAW independent score, shared globals/member roots, tells, input and rendering passed");

@@ -2315,6 +2315,9 @@ pub unsafe extern "C" fn wc_read_image(
 ) -> bool {
     unsafe {
         ptr::write_bytes(out, 0, 1);
+        if member == 0 && !(*d).window_parent.is_null() {
+            return super::core::wc_read_window(c, d, out);
+        }
         let m = if member != 0 {
             dg_member(d, member)
         } else {
