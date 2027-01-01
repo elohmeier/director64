@@ -1589,7 +1589,7 @@ mod tests {
         };
         unsafe {
             assert_eq!(game_save_load(null_backend), SAVE_BLANK);
-            assert_eq!(game_long_date(core::ptr::null_mut()), c"".as_ptr());
+            assert_eq!(CStr::from_ptr(game_long_date(core::ptr::null_mut())), c"");
 
             // Same-size import supports in-place (overlapping) copy.
             let mut buf = vec![0x5au8; 2 * 65_536];
