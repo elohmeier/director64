@@ -77,7 +77,7 @@
           "settle": 600,
           "expect": {
             "globals.gtamagotchi": {
-              "contains": "#name:\"REX\""
+              "contains": "#name: \"REX\""
             }
           },
           "label": "dog-registered"
@@ -86,7 +86,7 @@
           "idle": 3600,
           "expect": {
             "globals.gtamagotchi": {
-              "contains": "#name:\"REX\""
+              "contains": "#name: \"REX\""
             },
             "movie": "VORNE.DXR",
             "save_generation": {
@@ -138,7 +138,7 @@
           "expect": {
             "movie": "TS2HUNDE.DXR",
             "globals.gtamagotchi": {
-              "contains": "#name:\"REX\""
+              "contains": "#name: \"REX\""
             }
           },
           "label": "pet-name-restored"
@@ -230,7 +230,7 @@
           "expect": {
             "movie": "VORNE.DXR",
             "globals.gtamagotchi": {
-              "contains": "#name:\"REX\""
+              "contains": "#name: \"REX\""
             }
           },
           "label": "dog-topic-return"
@@ -315,7 +315,7 @@
           "expect": {
             "movie": "VORNE.DXR",
             "globals.gtamagotchi": {
-              "contains": "#name:\"REX\""
+              "contains": "#name: \"REX\""
             },
             "/saves/lz8.usr": {
               "contains": "REX"

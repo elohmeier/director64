@@ -70,7 +70,7 @@
       "settle": 600,
       "expect": {
         "globals.gtamagotchi": {
-          "contains": "#name:\"REX\""
+          "contains": "#name: \"REX\""
         }
       },
       "label": "dog-registered"
@@ -79,7 +79,7 @@
       "idle": 3600,
       "expect": {
         "globals.gtamagotchi": {
-          "contains": "#name:\"REX\""
+          "contains": "#name: \"REX\""
         },
         "movie": "VORNE.DXR",
         "save_generation": {
@@ -131,7 +131,7 @@
       "expect": {
         "movie": "TS2HUNDE.DXR",
         "globals.gtamagotchi": {
-          "contains": "#name:\"REX\""
+          "contains": "#name: \"REX\""
         }
       },
       "label": "pet-name-restored",
@@ -150,7 +150,7 @@
   ],
   "based_on": {
     "journey_file": "journeys.json",
-    "sha256": "d074266fa47cdde4081358bac89966def68fdfa05fa8221297a3cf944163e065"
+    "sha256": "fac7c9cc631da69f342e488731f954d789bf47dae698a6653fa17cf748cb31cf"
   },
   "scope_note": "Input-only regression of this registered route; original fidelity and unvisited activities are not inferred.",
   "observations": {

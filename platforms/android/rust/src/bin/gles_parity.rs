@@ -1,7 +1,7 @@
 //! Native headless Mesa OpenGL ES 3.0 vs CPU parity runner for any built game.
 //!
 //! Port of `tools/director/gles_parity.c`. Loads a built web site directory
-//! (`game.d64p` + `assets/{images,streams,audio}`) directly with the real
+//! (`game.d64p` + `assets/{images,streams,data}`) directly with the real
 //! Android GLES3 compositor (`director64_android::gl_renderer`) running on
 //! headless Mesa EGL and compares rendered frames pixel-for-pixel against a
 //! pure-CPU reference compositor driven by the exact same live engine state.
@@ -51,7 +51,7 @@ mod runner {
         name: Vec<u8>,
         offset: u32,
         length: u32,
-        _extra: u32,
+        extra: u32,
     }
 
     #[derive(Default)]
@@ -91,6 +91,12 @@ mod runner {
                 if !doc.string_bytes(i, &mut name) {
                     return None;
                 }
+                if kind == "streams" {
+                    name.make_ascii_lowercase();
+                    if val_tok.size != 3 {
+                        return None;
+                    }
+                }
                 let offset = doc.uint32(doc.item(val, 0)?)?;
                 let length = doc.uint32(doc.item(val, 1)?)?;
                 let extra = if val_tok.size == 2 {
@@ -102,7 +108,7 @@ mod runner {
                     name,
                     offset,
                     length,
-                    _extra: extra,
+                    extra,
                 });
                 i = doc.next(val);
             }
@@ -125,10 +131,9 @@ mod runner {
     }
 
     struct ParityHost {
-        site_dir: PathBuf,
         images: HostPack,
         streams: HostPack,
-        audio: HostPack,
+        data: HostPack,
     }
 
     unsafe extern "C" fn parity_asset_view(
@@ -213,11 +218,7 @@ mod runner {
         unsafe {
             let h = &*(ctx as *const ParityHost);
             let name_bytes = CStr::from_ptr(name).to_bytes();
-            if h.streams.find(name_bytes).is_none() && h.audio.find(name_bytes).is_none() {
-                return 0;
-            }
-            // Match probe.mjs's nominal 1-second stream length so authored journeys replay identically.
-            1000
+            h.streams.find(&name_bytes.to_ascii_lowercase()).map_or(0, |e| e.extra)
         }
     }
 
@@ -457,15 +458,62 @@ mod runner {
         }
         unsafe {
             let h = &*(ctx as *const ParityHost);
-            let name_os = OsStr::from_bytes(CStr::from_ptr(name).to_bytes());
-            let path = h.site_dir.join("assets").join("data").join(name_os);
-            let Ok(raw) = fs::read(path) else {
+            let Some(entry) = h.data.find(CStr::from_ptr(name).to_bytes()) else {
                 return -1;
             };
-            if !out.is_null() && (cap as usize) >= raw.len() {
-                ptr::copy_nonoverlapping(raw.as_ptr(), out, raw.len());
+            let Some(bytes) = h.data.blob.get(entry.offset as usize..)
+                .and_then(|tail| tail.get(..entry.length as usize)) else {
+                return -1;
+            };
+            let compressed = bytes.starts_with(b"D64Z") && bytes.len() >= 8;
+            let size = if compressed {
+                u32::from_be_bytes(bytes[4..8].try_into().unwrap())
+            } else {
+                entry.length
+            };
+            if size > i32::MAX as u32 {
+                return -1;
             }
-            raw.len() as i32
+            if !out.is_null() && cap >= size {
+                if compressed {
+                    if d64_unpack_asset(bytes.as_ptr(), entry.length, out, cap) != size {
+                        return -1;
+                    }
+                } else {
+                    ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len());
+                }
+            }
+            size as i32
+        }
+    }
+
+    #[test]
+    fn host_reads_packed_data_and_stream_durations() {
+        let xml = b"<settings/>";
+        let mut blob = b"D64Z".to_vec();
+        blob.extend_from_slice(&(xml.len() as u32).to_be_bytes());
+        blob.extend(miniz_oxide::deflate::compress_to_vec(xml, 6));
+        let folder = std::env::temp_dir().join(format!("d64-parity-{}", std::process::id()));
+        let assets = folder.join("assets");
+        fs::create_dir_all(&assets).unwrap();
+        fs::write(assets.join("data.json"), format!(r#"{{"file.xml":[1,{}]}}"#, blob.len())).unwrap();
+        blob.insert(0, 0);
+        fs::write(assets.join("data.bin"), blob).unwrap();
+        fs::write(assets.join("streams.json"), br#"{"Speech":[0,32,2718]}"#).unwrap();
+        let mut host = ParityHost {
+            images: HostPack::default(),
+            data: HostPack::open(&folder, "data", true).unwrap(),
+            streams: HostPack::open(&folder, "streams", false).unwrap(),
+        };
+        fs::remove_dir_all(folder).unwrap();
+        let ctx = ptr::from_mut(&mut host).cast();
+        let mut out = [0; 32];
+        unsafe {
+            assert_eq!(parity_data(ctx, c"missing".as_ptr(), ptr::null_mut(), 0), -1);
+            assert_eq!(parity_data(ctx, c"file.xml".as_ptr(), ptr::null_mut(), 0), xml.len() as i32);
+            assert_eq!(parity_data(ctx, c"file.xml".as_ptr(), out.as_mut_ptr(), 32), xml.len() as i32);
+            assert_eq!(&out[..xml.len()], xml);
+            assert_eq!(parity_stream(ctx, 0, c"SPEECH".as_ptr()), 2718);
         }
     }
 
@@ -665,14 +713,18 @@ mod runner {
             );
             return ExitCode::from(1);
         };
-        let streams = HostPack::open(&site_dir, "streams", false).unwrap_or_default();
-        let audio = HostPack::open(&site_dir, "audio", false).unwrap_or_default();
-        let mut ph = Box::new(ParityHost {
-            site_dir: site_dir.clone(),
-            images,
-            streams,
-            audio,
-        });
+        let optional_pack = |kind: &str, load| {
+            if site_dir.join("assets").join(format!("{kind}.json")).is_file() {
+                HostPack::open(&site_dir, kind, load)
+            } else {
+                Some(HostPack::default())
+            }
+        };
+        let (Some(streams), Some(data)) = (optional_pack("streams", false), optional_pack("data", true)) else {
+            eprintln!("invalid data or streams pack");
+            return ExitCode::from(1);
+        };
+        let mut ph = Box::new(ParityHost { images, streams, data });
 
         let pkg_path = site_dir.join("game.d64p");
         let Ok(pkg_data) = fs::read(&pkg_path) else {

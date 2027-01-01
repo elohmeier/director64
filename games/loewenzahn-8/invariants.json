@@ -8,20 +8,20 @@
       "after": {
         "movie": "VORNE.DXR",
         "save_generation": {"gte": 8},
-        "/saves/lz8.usr": {"contains": "#name:\"REX\""}
+        "/saves/lz8.usr": {"contains": "#name: \"REX\""}
       },
       "when": {"movie": "LOGIN.DXR", "frame": 13},
-      "expect": {"/saves/lz8.usr": {"contains": "#name:\"REX\""}}
+      "expect": {"/saves/lz8.usr": {"contains": "#name: \"REX\""}}
     },
     {
       "id": "registered-dog-name-restored",
       "after": {
         "movie": "VORNE.DXR",
         "save_generation": {"gte": 8},
-        "/saves/lz8.usr": {"contains": "#name:\"REX\""}
+        "/saves/lz8.usr": {"contains": "#name: \"REX\""}
       },
       "when": {"movie": "TS2HUNDE.DXR"},
-      "expect": {"globals.gtamagotchi": {"contains": "#name:\"REX\""}}
+      "expect": {"globals.gtamagotchi": {"contains": "#name: \"REX\""}}
     }
   ]
 }

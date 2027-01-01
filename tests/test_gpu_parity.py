@@ -47,3 +47,16 @@ def test_parity_mismatch_serializes_cleanly() -> None:
     assert d["movie"] == "HUEGEL.DXR"
     assert d["scene_mismatched"] == 26
     assert d["sprites"] == ["ch15:grosserMuck"]
+
+
+def test_reject_broken_playback_even_when_pixels_match():
+    import pytest
+
+    from director64.validate.gpu_parity import require_playback, sample_kind
+
+    state = {"movie": "LOADER", "frame": 40, "script_errors": 7, "last_script_error": "XML"}
+    with pytest.raises(RuntimeError, match="LOADER frame 40.*XML"):
+        require_playback(state, "step")
+    assert sample_kind({"gpu_rendered": True, "skipped_reason": "hold"}) == "skipped:hold"
+    assert sample_kind({"gpu_rendered": False}) == "cpu_fallback"
+    assert sample_kind({"gpu_rendered": True}) == "gpu"

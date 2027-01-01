@@ -16,6 +16,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -131,6 +132,20 @@ def _state_line(stdout) -> str:
             return s
 
 
+def require_playback(state: dict, command: str) -> None:
+    if state.get("script_errors") or state.get("error") or state.get("quit"):
+        detail = state.get("error") or state.get("last_script_error") or "unexpected exit"
+        raise RuntimeError(
+            f"{state.get('movie')} frame {state.get('frame')} after {command}: {detail}"
+        )
+
+
+def sample_kind(result: dict) -> str:
+    if result.get("skipped_reason"):
+        return "skipped:" + result["skipped_reason"]
+    return "gpu" if result["gpu_rendered"] else "cpu_fallback"
+
+
 class ParitySession:
     """RPC client for the native headless Mesa GLES3 parity binary."""
 
@@ -145,7 +160,7 @@ class ParitySession:
             mode="w+t", encoding="utf-8", errors="replace"
         )
         self.proc = subprocess.Popen(
-            [str(binary), str(site_dir), "1"],
+            [str(binary), str(site_dir), "42"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=self._stderr,
@@ -158,6 +173,11 @@ class ParitySession:
             err = self._read_stderr()
             raise RuntimeError(f"gles-parity failed to boot:\n{err[-800:]}")
         self.last_state: dict = json.loads(boot)
+        try:
+            require_playback(self.last_state, "boot")
+        except RuntimeError:
+            self.close()
+            raise
         stage = self.last_state.get("stage")
         if isinstance(stage, list) and len(stage) == 2:
             self.width = int(stage[0])
@@ -179,6 +199,7 @@ class ParitySession:
         data = json.loads(resp)
         if "movie" in data and "frame" in data and "gpu_rendered" not in data:
             self.last_state = data
+            require_playback(data, line.split()[0])
         return data
 
     def state(self) -> dict:
@@ -223,6 +244,9 @@ class ParitySession:
         if prefix:
             cmd += f" {prefix}"
         res = self.cmd(cmd)
+        self.last_sample = sample_kind(res)
+        if res.get("skipped_reason"):
+            return None
         if res["scene_mismatched"] == 0 and res["present_mismatched"] == 0:
             return None
         rect = list(res["scene_rect"])
@@ -410,11 +434,11 @@ def run_gpu_parity(
 
     visited_movies: set[str] = set()
     mismatches: list[ParityMismatch] = []
-    checks_run = 0
-    gpu_frames = 0
+    samples = Counter()
+    uncovered = []
 
     def _sample_parity(sess: ParitySession, ctx: str, *, include_cursor: bool = True) -> None:
-        nonlocal checks_run, gpu_frames
+        before = samples["gpu"]
         st = sess.state()
         visited_movies.add(str(st.get("movie", "")))
         for k in range(sample_frames):
@@ -430,13 +454,12 @@ def run_gpu_parity(
                 shown=shown,
                 mismatch_dir=mismatch_dir,
             )
-            checks_run += 1
+            samples[sess.last_sample] += 1
             if m is not None:
-                if m.gpu_rendered:
-                    gpu_frames += 1
                 mismatches.append(m)
-                break  # Record first divergence per window to avoid flooding disk.
-            gpu_frames += 1
+                break
+        if samples["gpu"] == before:
+            uncovered.append(ctx)
 
     # 1. Replay all authored journeys & visual routes, recording shortest step
     # prefixes to every distinct movie reached so BFS explores intermediate hubs.
@@ -550,7 +573,10 @@ def run_gpu_parity(
         "game": game.slug,
         "tolerance": tol,
         "visited_movies": sorted(m for m in visited_movies if m),
-        "checks_run": checks_run,
+        "checks_run": samples["gpu"] + samples["cpu_fallback"],
+        "gpu_frames": samples["gpu"],
+        "sample_counts": dict(samples),
+        "uncovered_windows": uncovered,
         "mismatch_count": len(mismatches),
         "mismatches": [m.to_dict() for m in mismatches],
     }
@@ -594,7 +620,11 @@ def main(game: GameSpec, argv: list[str] | None = None) -> int:
         )
     out = (args.output or (game.work / "gpu-parity")) / "gpu-parity-report.json"
     print(f"report: {out}")
-    if args.strict and report["mismatch_count"] > 0:
+    print(f"sample counts: {report['sample_counts']}")
+    for ctx in report["uncovered_windows"]:
+        print(f"  [NO GPU SCENE] {ctx}")
+    if args.strict and (report["mismatch_count"] or not report["gpu_frames"]
+                        or report["uncovered_windows"]):
         return 1
     return 0
 
