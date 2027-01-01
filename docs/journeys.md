@@ -33,6 +33,29 @@ Include additional local player inputs with `--inputs DIR`, organized as `DIR/<g
 
 Results go to `build/validation/breadth` by default. Choose a fresh directory under `build/` with `--output` to retain independent runs. The summary distinguishes visits, movies reached on at least one error-free route, movies seen only with declared shortcuts, handler hits and assertion results. A failed route retains credit for visits already observed. The optional `--minimum-clean` threshold (default 0) counts a movie only when at least one full replay that reached it finished without alerts or errors. A later successful replay does not erase the earlier failure. The expectation counts describe session-end assertions, including replay checks of the resolved movie, frame and tick. A runtime failure that prevents a required assertion from running counts as a failed expectation. The command exits unsuccessfully if either threshold is missed, a selected port has no replay, or any plan, assertion or runtime check fails. A successful visit alone establishes neither activity completion nor parity with a retail projector.
 
+For a rendering checkpoint, add `"frame_sha256": {"change": "changed"}` to a step's `expect` object. The journey compares the rendered frames immediately before and after the action. The temporary captures stay out of the replay command stream. Combine this with movie, frame and tool assertions, as in the Löwenzahn 7 photo editor. A frame change alone cannot identify which pixels changed.
+
+## Handler execution and outcomes
+
+After conversion, run the native unit probes on a POSIX host with Rust and a C17 compiler. Optionally supply one or more `--player-report DIR` arguments pointing to breadth results from current web builds.
+
+```sh
+uv run --locked director64 handler-coverage --game all --jobs 6 --minimum 95 \
+    --player-report build/validation/breadth --output build/validation/handlers
+```
+
+The denominator includes every packaged handler in the selected ports, including external casts and authoring callbacks. The tool verifies the conversion receipt and matches the full identities in the program against the package loaded by the production runtime. Across 44,417 handlers, 95% requires 42,197 distinct targets. Only a verified target on the VM stack that executes at least one instruction earns unit execution credit. Discovery, attempted dispatch, setup failures, crashes and duplicate calls earn no extra credit.
+
+Each call runs in a forked process with seed 42, the replay clock set to noon on 2027-01-01, no host services and a 50,000-step budget. The driver tries an authored behavior placement where available, with up to three argument vectors inferred from calls, parameter uses and defaults. It can retry on frame one or after a startup tick. Isolated calls can bypass movie initialization and receive synthetic instances. Missing globals, windows and game progress can all cause errors. Investigate these with player replays before treating them as engine bugs.
+
+- `executed` counts handlers that ran, including those that later failed. `returned` counts those with a normal return in at least one attempt. Among the rest, `yielded_only` counts those that suspended at least once and `other_executed` covers errors, aborts and exhausted budgets.
+- `checked` counts distinct handlers compared against expectations from the converted program. Empty handlers and constant scalar returns must complete with the expected type and value. For explicit list and property list returns the check covers type and length when they complete.
+- `player` counts separate hits from clean, verified breadth replays. With no reports it is zero. `player_or_returned` is the union of those hits and normal unit returns. Neither unit results nor inferred arguments enter the movie visit score.
+
+By default, the minimum percentage applies to unit execution. Use `--metric returned` for normal unit returns or `--metric player` for gameplay hits alone. The command fails if the selected percentage falls below the threshold, a child exits on a signal, a required scalar result is missing or a check mismatches. The summary and private per-game case reports under `build/` retain separate outcome counts and diagnostics. Inspect these even on a passing run. This gate establishes neither player reachability nor original-projector parity.
+
+For comparison, we consulted the Director event dispatch and Lingo `value` implementation in the clean ScummVM checkout at `41ac2b31847622d0662d22c03fe6979e3b43cfbc`. The photo editor regression tests the recovered behavior parameters and a rendered stroke in this engine.
+
 ## Coverage
 
 These are representative regression paths, not complete-game walkthroughs.

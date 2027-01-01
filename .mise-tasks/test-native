@@ -254,6 +254,16 @@ for profile in d10 d85; do
     fi
 done
 compile package tests/native/test_package.c
+# Verify that the isolated handler counter observes an actual VM result,
+# rejects a missing target, and reproduces the result in a fresh process.
+uv run --locked python -c 'from pathlib import Path
+from director64.validate.handlers import build_probe
+build_probe(Path.cwd(), Path("build/tests").resolve())'
+build/tests/package --probe-fixture >build/tests/handler.d64p
+printf '%s\tInternal\t7\tMovieScript\texitframe\t0\tplacement\n' MOVIE.DXR MISS.DXR MOVIE.DXR |
+    build/tests/handler-probe build/tests/handler.d64p 0102030405060708090a0b0c0d0e0f10 >build/tests/handler.tsv
+printf 'returned\t1\t2\t68656c6c6f\t\nmissing\t0\t0\t\t\nreturned\t1\t2\t68656c6c6f\t\n' |
+    cmp - build/tests/handler.tsv
 compile cast_images -DDIRECTOR64_DIRECTOR_VERSION=10 -DDIRECTOR64_D85=1 \
     -DDIRECTOR64_EXTENDED_D6=1 -DDIRECTOR64_SAVE_SLOT_BYTES=16777216 \
     tests/native/test_cast_images.c

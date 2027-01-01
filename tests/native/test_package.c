@@ -22,7 +22,7 @@ enum { S_EMPTY = 0, S_MOVIE = 1, S_HANDLER = 11, S_CAST = 21, S_KIND = 30, S_ASS
        S_SYMBOL = 48, S_GLOBAL = 54 };
 static const char strings[] = "\0MOVIE.DXR\0exitframe\0Internal\0MovieScript\0a.fdi\0hello\0gscore";
 
-static size_t build(void) {
+static size_t build(bool probe) {
   static const uint8_t code[] = {LB_LINE, 0, 3, LB_GLOBAL, 0, 0, LB_TEXT, 0, 0, LB_JUMP, 0, 0,
                                  LB_RETURN_VOID};
   size_t start;
@@ -48,7 +48,13 @@ static size_t build(void) {
   }
   put("{}", 2);
   put(strings, sizeof(strings));
-  put(code, sizeof(code));
+  if (probe) {
+    // A real bytecode call with a known, observable return value.
+    put8(LB_TEXT); put16(0); put8(LB_RETURN);
+    for (size_t i = 4; i < sizeof(code); ++i) put8(LB_RETURN_VOID);
+  } else {
+    put(code, sizeof(code));
+  }
   put32(1); put32(1); put32(S_SYMBOL); put32(0); put32(1);  // symbols
   put32(1); put32(S_GLOBAL);                                 // globals
   start = used;
@@ -95,8 +101,10 @@ static bool load(const uint8_t *data, size_t length, dg_package_t *p, char *erro
   return dg_package_load(p, data, length, abi, error, 256);
 }
 
-int main(void) {
-  size_t length = build();
+int main(int argc, char **argv) {
+  bool probe = argc == 2 && !strcmp(argv[1], "--probe-fixture");
+  size_t length = build(probe);
+  if (probe) return fwrite(buffer, 1, length, stdout) == length ? 0 : 1;
   dg_package_t p;
   char error[256];
   assert(load(buffer, length, &p, error));

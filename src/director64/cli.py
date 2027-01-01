@@ -146,6 +146,8 @@ def main(argv=None):
         "--backend wine|windows --align offset|dtw --port-audio FILE --browser-capture DIR "
         "--start SECONDS --fps N --dense --window SECONDS --tolerance N --persist FRACTION "
         "--output DIR",
+        "handler-coverage": "Options: --output DIR --jobs N --minimum PERCENT "
+        "--metric executed|returned|player --player-report DIR",
         "breadth": "Options: --inputs DIR --inputs-only --output DIR --jobs N "
         "--minimum PERCENT --minimum-clean PERCENT --date DATE",
         "scan": "Options: --window-ticks N --no-explore --max-rooms N --strict --output DIR "
@@ -189,6 +191,7 @@ def main(argv=None):
         "android-validate",
         "compare",
         "breadth",
+        "handler-coverage",
         "scan",
         "gpu-parity",
         "ref-audit",
@@ -236,6 +239,12 @@ def main(argv=None):
             game.activate()
             game.require_port()
             return assess(game, remaining)
+        if args.command == "handler-coverage":
+            from .validate.handlers import main as handler_coverage
+
+            if args.source:
+                raise ValueError("handler coverage uses each game's default edition")
+            return handler_coverage(args.game, remaining)
         if args.command == "breadth":
             from .validate.breadth import main as breadth
 

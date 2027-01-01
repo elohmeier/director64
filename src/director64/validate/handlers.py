@@ -1,0 +1,406 @@
+"""Measure isolated Lingo bytecode execution separately from player journeys."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import subprocess
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from .. import convert, web
+from ..project import GameSpec, repository
+from . import routes
+from .handler_args import HandlerArguments, has_receiver
+
+EXECUTED = {"returned", "yielded", "budget", "aborted", "script_error", "error"}
+SKIPPED = {"missing", "setup", "dispatch", "no_step", "signal"}
+KEY = ("movie", "cast", "member", "script_type", "name")
+
+
+def build_probe(root: Path, output: Path) -> Path:
+    binary = output / "handler-probe"
+    manifest = root / "runtime/Cargo.toml"
+    cargo = ["cargo", "build", "--locked", "--release", "--lib", "--manifest-path", str(manifest)]
+    subprocess.run(cargo, cwd=root, check=True)
+    target = Path(os.environ.get("CARGO_TARGET_DIR", root / "runtime/target"))
+    clock = output / "probe-clock.o"
+    subprocess.run(
+        [
+            "rustc",
+            "--edition=2024",
+            "--crate-type=lib",
+            "--emit=obj",
+            "-O",
+            "--extern",
+            f"director64_runtime={target}/release/libdirector64_runtime.rlib",
+            "-L",
+            f"dependency={target}/release/deps",
+            "tools/validation/probe-clock.rs",
+            "-o",
+            clock,
+        ],
+        cwd=root,
+        check=True,
+    )
+    includes = ("director", "flash", "lingo", "interaction", "storage", "package", "compositor")
+    command = [
+        os.environ.get("CC", "cc"),
+        "-std=c17",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-pedantic",
+        "-O2",
+        *(f"-Iruntime/{name}" for name in includes),
+        "-idirafter",
+        "runtime/session",
+        "tools/validation/handler-probe.c",
+        clock,
+        str(target / "release/libdirector64_runtime.a"),
+        "-lpthread",
+        "-ldl",
+        "-lm",
+        "-o",
+        str(binary),
+    ]
+    subprocess.run(command, cwd=root, check=True)
+    return binary
+
+
+def identity(handler):
+    return "/".join(str(handler[k]) for k in KEY)
+
+
+def request(handler, mode, args):
+    parts = [*(str(handler[k]) for k in KEY), str(int(has_receiver(handler))), mode, *args]
+    if any(not s or any(c in s for c in "\t\r\n\0") for s in parts):
+        raise ValueError(f"invalid probe field for {identity(handler)}")
+    return "\t".join(parts) + "\n"
+
+
+def decode(line):
+    status, count, kind, value, message = line.split("\t")
+    steps = int(count)
+    if status not in EXECUTED | SKIPPED or steps < 0 or (status in EXECUTED) != (steps > 0):
+        raise ValueError(f"inconsistent probe status {status!r} with {steps} steps")
+    row = dict(status=status, steps=steps)
+    if status == "returned":
+        row["type"] = int(kind)
+        if kind in {"2", "3"}:
+            row["value"] = bytes.fromhex(value).decode(errors="replace")
+        elif kind in {"5", "6"}:
+            row["value"] = int(value)
+        elif kind == "1":
+            row["value"] = float(value)
+    if status == "signal":
+        row["signal"] = int(value)
+    if message:
+        row["diagnostic"] = bytes.fromhex(message).decode(errors="replace")
+    return row
+
+
+# Lingo return types from lingo_runtime.h. Check only side-effect-free
+# scalar expressions, empty handlers and explicit list constructors.
+VOID, NUMBER, STRING, SYMBOL, LIST, PROPLIST = 0, 1, 2, 3, 5, 6
+CONSTANTS = {
+    "return": (STRING, "\r"),
+    "space": (STRING, " "),
+    "empty": (STRING, ""),
+    "quote": (STRING, '"'),
+    "tab": (STRING, "\t"),
+    "enter": (STRING, "\x03"),
+    "backspace": (STRING, "\b"),
+    "void": (VOID, None),
+    "true": (NUMBER, 1),
+    "false": (NUMBER, 0),
+    "pi": (NUMBER, math.pi),
+}
+
+
+def constant(expr, shadowed):
+    match expr:
+        case None:
+            return VOID, None
+        case ["number", n] if abs(n) < 2**31:
+            return NUMBER, n
+        case ["unary", "-", ["number", n]] if abs(n) < 2**31:
+            return NUMBER, -n
+        case ["string", s]:
+            return STRING, s
+        case ["symbol", s]:
+            return SYMBOL, s.lower()
+        case ["variable", name] if name not in shadowed:
+            return CONSTANTS.get(name)
+        case ["binary", "&" | "&&" as op, a, b]:
+            left, right = constant(a, shadowed), constant(b, shadowed)
+            if left and right and left[0] == right[0] == STRING:
+                return STRING, left[1] + (" " if op == "&&" else "") + right[1]
+        case ["list", items]:
+            return LIST, len(items)
+        case ["proplist", pairs]:
+            return PROPLIST, len(pairs)
+    return None
+
+
+def expected(handler):
+    body = [stmt for stmt in handler["body"] if stmt["op"] != "global"]
+    match body:
+        case []:
+            return VOID, None
+        case [{"op": "return", "value": expr}]:
+            shadowed = set(
+                handler["parameters"] + handler["properties"] + handler["script_globals"]
+            )
+            return constant(expr, shadowed)
+    return None
+
+
+def matches(row, wanted):
+    kind, value = wanted
+    actual = row.get("value")
+    if row["type"] == SYMBOL:
+        actual = actual.lower()
+    return row["type"] == kind and actual == value
+
+
+def exercise(binary, package, abi, handlers, vectors, results, jobs):
+    if not jobs:
+        return
+    lines = []
+    for key, mode, index in jobs:
+        args = vectors[key][index]
+        lines.append(request(handlers[key], mode, args))
+    # Never use a crash or a missing output row as positive coverage.
+    proc = subprocess.run(
+        [binary, package, abi],
+        input="".join(lines).encode(),
+        stdout=subprocess.PIPE,
+        check=True,
+        timeout=600,
+    )
+    for line, (key, mode, index) in zip(
+        proc.stdout.decode("ascii").splitlines(), jobs, strict=True
+    ):
+        row = decode(line)
+        if row["status"] == "returned" and (wanted := expected(handlers[key])) is not None:
+            row["matched"] = matches(row, wanted)
+            if not row["matched"]:
+                row["expected"] = wanted
+        results[key].append(dict(context=mode, args=vectors[key][index], **row))
+
+
+def summarize(results, player, required_checks=()):
+    inventory = set(results)
+    hits, returned, yielded, checked, wrong, signals = (set() for _ in range(6))
+    counts = Counter()
+    for key, attempts in results.items():
+        for row in attempts:
+            status = row["status"]
+            counts[status] += 1
+            if row["steps"] and status in EXECUTED:
+                hits.add(key)
+            if status == "returned":
+                returned.add(key)
+            if status == "yielded":
+                yielded.add(key)
+            if status == "signal":
+                signals.add(key)
+            if "matched" in row:
+                checked.add(key)
+                if not row["matched"]:
+                    wrong.add(key)
+    wrong.update(set(required_checks) - checked)
+    return dict(
+        inventory=len(inventory),
+        executed=len(hits),
+        returned=len(returned),
+        yielded_only=len(yielded - returned),
+        other_executed=len(hits - returned - yielded),
+        player=len(player & inventory),
+        combined=len((player & inventory) | hits),
+        player_or_returned=len((player & inventory) | returned),
+        checked=len(checked),
+        mismatches=len(wrong),
+        signals=len(signals),
+        attempts=dict(sorted(counts.items())),
+        unexecuted=sorted(inventory - hits),
+        mismatch_ids=sorted(wrong),
+        signal_ids=sorted(signals),
+    )
+
+
+def player_hits(game, directories):
+    if not directories:
+        return set()
+    build = routes.verified_build(game)
+    reached = set()
+    for directory in directories:
+        path = directory / game.slug / "report.json"
+        if not path.is_file():
+            continue
+        report = json.loads(path.read_bytes())
+        if report["build"] != build:
+            raise ValueError(f"{path}: stale player replay")
+        for session in report["sessions"]:
+            if session["alerts"] or session["error"] or session["expectation"] is False:
+                continue
+            if (
+                session["source"] != game.source["sha256"]
+                or web.sha256(Path(session["input"])) != session["sha256"]
+            ):
+                raise ValueError(f"{path}: changed player input or source")
+            reached.update(session["handlers"])
+    return reached
+
+
+def measure(game, binary, output, directories):
+    package = game.work / "converted/game.d64p"
+    receipt = json.loads((package.parent / "manifest.json").read_bytes())
+    abi = web.abi_digest(game.root).hex()
+    digest = web.sha256(package)
+    if (
+        receipt["source_sha256"] != game.source["sha256"]
+        or receipt["abi"] != abi
+        or receipt["sha256"]["game.d64p"] != digest
+        or receipt["converter"] != convert.converter_revision(game.root)
+        or receipt["profile_sha256"] != convert.profile_sha256(game)
+    ):
+        raise ValueError(f"{game.slug}: stale conversion")
+    program_path, model_path = game.work / "program.json", game.work / "model.json"
+    program_bytes, model_bytes = program_path.read_bytes(), model_path.read_bytes()
+    program, model = json.loads(program_bytes), json.loads(model_bytes)
+    generator = HandlerArguments(program, model)
+    handlers = {identity(h): h for h in program["handlers"]}
+    if not handlers or len(handlers) != len(program["handlers"]):
+        raise ValueError(f"{game.slug}: empty inventory or duplicate handler")
+    packaged = subprocess.check_output([binary, package, abi, "--inventory"]).decode().splitlines()
+    if sorted(packaged) != sorted(handlers):
+        raise ValueError(f"{game.slug}: packaged handler table differs from program")
+    vectors = {key: generator.candidates(h) for key, h in handlers.items()}
+    results = {key: [] for key in handlers}
+
+    def batch(jobs):
+        exercise(binary, package, abi, handlers, vectors, results, jobs)
+
+    batch([(key, "placement", 0) for key in handlers])
+    # Some script placements need a running game. Isolate their entry at
+    # frame one. Try remaining inferred call-site vectors independently.
+    batch([(key, "first", 0) for key, rows in results.items() if not rows[0]["steps"]])
+    batch(
+        [
+            (key, rows[-1]["context"], i)
+            for key, rows in results.items()
+            for i in range(1, len(vectors[key]))
+        ]
+    )
+    batch(
+        [
+            (key, "startup", 0)
+            for key, rows in results.items()
+            if all(r["status"] not in {"returned", "yielded"} for r in rows)
+        ]
+    )
+
+    player = player_hits(game, directories)
+    # Scalar constants and empty handlers must complete. For list expressions
+    # dynamic items may need live game state. Check their shape when they return.
+    required = {
+        key
+        for key, handler in handlers.items()
+        if (want := expected(handler)) is not None and want[0] not in {LIST, PROPLIST}
+    }
+    summary = summarize(results, player, required)
+    if (
+        web.sha256(package) != digest
+        or program_bytes != program_path.read_bytes()
+        or model_bytes != model_path.read_bytes()
+    ):
+        raise ValueError(f"{game.slug}: package changed during probes")
+    data = dict(
+        game=game.slug,
+        source=game.source["sha256"],
+        package=digest,
+        program=hashlib.sha256(program_bytes).hexdigest(),
+        model=hashlib.sha256(model_bytes).hexdigest(),
+        abi=abi,
+        player=sorted(player & set(handlers)),
+        summary=summary,
+        cases=results,
+    )
+    (output / f"{game.slug}.json").write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
+    print(
+        f"{game.slug} {summary['executed']}/{len(handlers)} executed, "
+        f"{summary['returned']} returned, {summary['player']} player",
+        flush=True,
+    )
+    return game.slug, summary
+
+
+def score(reports, minimum, metric="executed"):
+    fields = (
+        "inventory",
+        "executed",
+        "returned",
+        "yielded_only",
+        "other_executed",
+        "player",
+        "combined",
+        "player_or_returned",
+        "checked",
+        "mismatches",
+        "signals",
+    )
+    total = {field: sum(row[field] for row in reports.values()) for field in fields}
+    required = math.ceil(total["inventory"] * minimum / 100)
+    reached = total["inventory"] > 0 and total[metric] >= required
+    return total | dict(
+        metric=metric,
+        required=required,
+        coverage_met=reached,
+        passing=reached and not total["signals"] and not total["mismatches"],
+    )
+
+
+def main(slug, argv):
+    parser = argparse.ArgumentParser(prog="director64 handler-coverage")
+    parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--minimum", type=float, default=95)
+    parser.add_argument("--metric", choices=["executed", "returned", "player"], default="executed")
+    parser.add_argument("--player-report", action="append", type=Path, default=[])
+    parser.add_argument("--output", type=Path, default=Path("build/validation/handlers"))
+    args = parser.parse_args(argv)
+    if not 0 <= args.minimum <= 100 or args.jobs < 1:
+        parser.error("minimum must be 0..100 and jobs must be positive")
+    root = repository()
+    output = args.output.resolve()
+    if not output.is_relative_to(root / "build"):
+        parser.error("private results must stay under build/")
+    if any(not p.is_dir() for p in args.player_report):
+        parser.error("missing player report directory")
+    if args.metric == "player" and not args.player_report:
+        parser.error("--metric player requires --player-report")
+    games = (
+        [GameSpec.load(slug)]
+        if slug != "all"
+        else [GameSpec.load(p.parent.name) for p in sorted(root.glob("games/*/game.toml"))]
+    )
+    output.mkdir(exist_ok=True, parents=True)
+    binary = build_probe(root, output)
+    with ThreadPoolExecutor(args.jobs) as pool:
+        reports = dict(
+            pool.map(
+                lambda g: measure(g, binary, output, args.player_report),
+                (g for g in games if g.data["status"] != "catalogued"),
+            )
+        )
+    total = score(reports, args.minimum, args.metric)
+    (output / "summary.json").write_text(
+        json.dumps(dict(total=total, games=reports, probe=web.sha256(binary)), indent=2) + "\n"
+    )
+    print(json.dumps(total))
+    return int(not total["passing"])
