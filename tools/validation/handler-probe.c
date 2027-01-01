@@ -243,18 +243,45 @@ static void invoke(const dg_movie_t *owner, const lv_handler_t *h, bool receiver
     report("returned", steps);
 }
 
+// Plain D6 dispatches exitFrame to score scripts, without behavior lists.
+// Retain every reference in every delta, even on an inactive channel. Merge
+// casts within a file to avoid excluding a possible match through an alias.
+static void dispatch_profile(void) {
+    bool plain = dg_p_d6_plain(&pkg.profile) && !pkg.profile.full_engine;
+    for (unsigned i = 0; plain && i < pkg.movie_count; ++i) {
+        const dg_movie_t *m = pkg.registry[i];
+        for (unsigned j = 0; j < m->member_count; ++j)
+            if (m->members[j].linked_movie || m->members[j].flash_version) plain = false;
+    }
+    puts(plain ? "plain" : dg_p_extended(&pkg.profile) ? "extended" : "other");
+    for (unsigned i = 0; plain && i < pkg.movie_count; ++i) {
+        const dg_movie_t *m = pkg.registry[i];
+        for (unsigned j = 0; j < m->frame_count; ++j) {
+            const dg_frame_t *frame = &m->frames[j];
+            for (unsigned k = 0; k < frame->count; ++k) {
+                uint32_t id = m->deltas[frame->first + k].value.script;
+                if (id) printf("%u\t%u\n", DG_ID_FILE(id), id & 65535u);
+            }
+        }
+    }
+    puts("");
+}
+
 int main(int argc, char **argv) {
     bool inventory = argc == 4 && !strcmp(argv[3], "--inventory");
-    if (argc != 3 && !inventory) fail("expected package and ABI");
+    bool dispatch = argc == 4 && !strcmp(argv[3], "--dispatch-inventory");
+    if (argc != 3 && !inventory && !dispatch) fail("expected package and ABI");
     if (!probe_set_clock()) fail("cannot set replay date");
     load(argv[1], argv[2]);
-    if (inventory) {
+    if (inventory || dispatch) {
+        if (dispatch) dispatch_profile();
         for (unsigned i = 0; i < pkg.movie_count; ++i) {
             const lv_movie_t *code = pkg.registry[i]->code;
             for (unsigned j = 0; j < code->count; ++j) {
                 const lv_handler_t *h = &code->handlers[j];
                 if (lv_scan(code, h->name, h->member, h->cast) != h)
                     fail("ambiguous packaged handler");
+                if (dispatch) printf("%u\t", pkg.registry[i]->id);
                 printf("%s/%s/%u/%s/%s\n", code->name, h->cast, h->member, h->kind, h->name);
             }
         }

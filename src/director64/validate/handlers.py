@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .. import convert, web
 from ..project import GameSpec, repository
-from . import routes
+from . import dispatch, routes
 from .handler_args import HandlerArguments, has_receiver
 
 EXECUTED = {"returned", "yielded", "budget", "aborted", "script_error", "error"}
@@ -301,8 +301,9 @@ def measure(game, binary, output, directories):
     handlers = {identity(h): h for h in program["handlers"]}
     if not handlers or len(handlers) != len(program["handlers"]):
         raise ValueError(f"{game.slug}: empty inventory or duplicate handler")
-    packaged = subprocess.check_output([binary, package, abi, "--inventory"]).decode().splitlines()
-    if sorted(packaged) != sorted(handlers):
+    lines = subprocess.check_output([binary, package, abi, "--dispatch-inventory"])
+    inventory = dispatch.inventory(lines.decode().splitlines())
+    if inventory[2].keys() != handlers.keys():
         raise ValueError(f"{game.slug}: packaged handler table differs from program")
     vectors = {key: generator.candidates(h) for key, h in handlers.items()}
     results = {key: [] for key in handlers}
@@ -348,6 +349,8 @@ def measure(game, binary, output, directories):
         if (want := expected(handler)) is not None and want[0] not in {LIST, PROPLIST}
     }
     summary = summarize(results, player, required)
+    review = dispatch.audit(handlers, inventory, player)
+    summary["dispatch"] = {name: len(keys) for name, keys in review.items()}
     if (
         web.sha256(package) != digest
         or program_bytes != program_path.read_bytes()
@@ -362,6 +365,7 @@ def measure(game, binary, output, directories):
         model=hashlib.sha256(model_bytes).hexdigest(),
         abi=abi,
         player=sorted(player & set(handlers)),
+        dispatch=review,
         summary=summary,
         cases=results,
     )
@@ -399,6 +403,12 @@ def score(reports, minimum, metric="executed"):
             group["count"] += row["count"]
             group["player"] += row["player"]
     required = math.ceil(total["inventory"] * minimum / 100)
+    counts = Counter()
+    for row in reports.values():
+        counts.update(row.get("dispatch", {}))
+    if counts:
+        total["dispatch"] = dict(counts)
+        total["player_upper_bound"] = total["inventory"] - counts["no_path"] - counts["no_score"]
     reached = total["inventory"] > 0 and total[metric] >= required
     return total | dict(
         failure_groups=dict(sorted(groups.items(), key=lambda item: -item[1]["count"])),

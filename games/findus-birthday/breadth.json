@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "journeys": [
+    {
+      "name": "cake-dart-release",
+      "description": "Register a player and navigate to the cake game. Drag the dart off center and release it. Check that the first level advances its feedback counter and selects a target.",
+      "covers": ["registration", "navigation", "drag", "target-feedback"],
+      "steps": [
+        {"idle": 3600, "expect": {"movie": "R0021.DXR", "frame": 470}, "label": "player-selection"},
+        {"click": [81, 149], "settle": 1800},
+        {"command": "text 127 ANNA"},
+        {"idle": 600},
+        {"click": [496, 200], "settle": 3600},
+        {"idle": 3600},
+        {"click": [142, 289], "settle": 4200, "expect": {"movie": "R0051.DXR"}, "label": "registered"},
+        {"command": "step 6 84 571 0"},
+        {"command": "step 4 84 571 1"},
+        {"command": "step 1600 84 571 0"},
+        {"command": "step 6 80 471 0"},
+        {"command": "step 4 80 471 1"},
+        {"command": "step 3200 80 471 0"},
+        {"command": "step 6 80 471 0"},
+        {"command": "step 4 80 471 1"},
+        {"command": "step 2400 80 471 0"},
+        {"command": "step 6 53 185 0"},
+        {"command": "step 4 53 185 1"},
+        {"command": "step 3200 53 185 0"},
+        {"command": "step 6 53 185 0"},
+        {"command": "step 4 53 185 1"},
+        {"command": "step 3200 53 185 0", "expect": {"movie": "R0111.DXR", "frame": 30}, "label": "cake-game"},
+        {"command": "step 3 756 560 0"},
+        {"command": "step 4 756 560 1"},
+        {"command": "step 1800 756 560 0"},
+        {"command": "step 2 757 562 0"},
+        {"command": "step 4 757 562 1"},
+        {"command": "step 650 757 562 0", "expect": {"frame": 47, "objects.gr0111game.plevel": "1", "objects.gr0111game.pfeedbackcounter": "1", "objects.gr0111game.pcurrtargetid": "0"}, "label": "aim"},
+        {"command": "step 2 728 241 0"},
+        {"command": "step 4 728 241 1"},
+        {"command": "step 6 760 228 1"},
+        {"command": "step 100 760 228 0", "expect": {"movie": "R0111.DXR", "frame": 334, "objects.gr0111game.pfeedbackcounter": "2", "objects.gr0111game.pcurrtargetid": "t14", "script_errors": 0}, "label": "target-feedback"}
+      ]
+    }
+  ]
+}

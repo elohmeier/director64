@@ -54,6 +54,14 @@ Each call runs in a forked process with seed 42, the replay clock set to noon on
 
 The `failure_groups` summary counts each handler that neither returned nor yielded once, using its first executed diagnostic. Each group has an example identity and a count of the same handlers seen in clean gameplay. `other_in_player` totals that overlap. A player hit can exercise different branches and has no bearing on whether the failing unit input is valid.
 
+The `dispatch` section asks whether the requested player percentage is possible under the current runtime's dispatch rules. It never credits a handler or changes the denominator.
+
+- `no_path` lists handlers outside the call graph rooted in player events, runtime callbacks and compiler-generated calls. The graph follows ordinary calls, methods, explicit message selectors, primary input scripts and timeout callbacks. A name keeps every matching handler across the game, regardless of receiver or cast. The extended profile reports Projector for the run mode, so a branch restricted to Author cannot run.
+- `no_score` lists plain Director 6 behavior exit-frame handlers without a matching score script in any decoded delta. This check requires a profile without the extended or full engine, no Flash or linked movies and no explicit call to that event. A matching file and member number in any cast keeps the handler.
+- `unresolved` lists callers with computed selectors the analysis cannot bound. `conflicts` lists player hits that contradict the analysis. Either finding cancels all exclusions for that game.
+
+`player_upper_bound` subtracts only these two disjoint sets of exclusions from the inventory. This model can retain handlers that gameplay will never reach. Keep the roots and selector rules in `validate/dispatch.py` current when adding runtime callbacks or compiler-generated calls. Review any conflicts before relying on the bound.
+
 By default, the minimum percentage applies to unit execution. Use `--metric returned` for normal unit returns or `--metric player` for gameplay hits alone. The command fails if the selected percentage falls below the threshold, a child exits on a signal, a required scalar result is missing or a check mismatches. The summary and private per-game case reports under `build/` retain separate outcome counts and diagnostics. Inspect these even on a passing run. This gate establishes neither player reachability nor original-projector parity.
 
 For comparison, we consulted the Director event dispatch and Lingo `value` implementation in the clean ScummVM checkout at `41ac2b31847622d0662d22c03fe6979e3b43cfbc`. The photo editor regression tests the recovered behavior parameters and a rendered stroke in this engine.

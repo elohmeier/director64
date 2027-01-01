@@ -145,3 +145,125 @@ def test_player_results_require_clean_routes_matching_build_and_input(tmp_path, 
     monkeypatch.setattr(h.routes, "verified_build", lambda g: "new")
     with pytest.raises(ValueError, match="stale"):
         h.player_hits(game, [tmp_path])
+
+
+def review(*items, profile="extended", scripts=(), player=()):
+    handlers = {h.identity(item): item for item in items}
+    owners = dict.fromkeys(handlers, 3)
+    return h.dispatch.audit(handlers, (profile, set(scripts), owners), player)
+
+
+def test_dispatch_overapproximates_names_across_casts_and_follows_indirect_calls():
+    entry = handler(
+        name="startmovie",
+        body=[
+            {
+                "op": "call",
+                "value": ["call", "sendsprite", [["number", 1], ["symbol", "Activate"]]],
+            },
+            {"op": "set", "target": ["the", "keydownscript"], "value": ["string", "onKey"]},
+        ],
+    )
+    activate = handler(
+        name="activate",
+        body=[
+            {
+                "op": "call",
+                "value": [
+                    "method",
+                    "new",
+                    ["call", "timeout", [["string", "timer"]]],
+                    [["number", 60], ["symbol", "wake"], ["variable", "me"]],
+                ],
+            }
+        ],
+    )
+    dead = handler(name="unused", body=[{"op": "call", "value": ["call", "unused", []]}])
+    items = [
+        entry,
+        activate,
+        handler(name="activate", cast="Elsewhere"),
+        handler(name="wake"),
+        handler(name="onkey"),
+        dead,
+    ]
+    result = review(*items)
+    assert result == dict(no_path=[h.identity(dead)], no_score=[], unresolved=[], conflicts=[])
+    observed = review(*items, player={h.identity(dead)})
+    assert observed["conflicts"] == [h.identity(dead)] and not observed["no_path"]
+
+
+def test_dispatch_skips_entire_package_on_unknown_reachable_selector():
+    author = {
+        "op": "case",
+        "selector": ["the", "runmode"],
+        "branches": [
+            {
+                "values": [["string", "Author"]],
+                "body": [{"op": "call", "value": ["call", "do", [["variable", "code"]]]}],
+            }
+        ],
+    }
+    entry = handler(name="mouseup", body=[author])
+    other = handler(name="unused")
+    assert review(entry, other)["no_path"] == [h.identity(other)]
+    result = review(entry, other, profile="other")
+    assert result["unresolved"] == ["mouseup"] and not result["no_path"]
+    entry["body"] = [
+        {"op": "set", "target": ["the", "mouseupscript"], "value": ["variable", "empty"]}
+    ]
+    assert review(entry, other)["no_path"] == [h.identity(other)]
+    assert review(entry, other, handler(script_globals=["empty"]))["unresolved"] == ["mouseup"]
+
+
+def test_only_plain_d6_score_script_absence_without_explicit_calls_is_used():
+    exit_frame = handler(name="exitframe", script_type="BehaviorScript")
+    assert not review(exit_frame)["no_score"]
+    assert review(exit_frame, profile="plain")["no_score"] == [h.identity(exit_frame)]
+    assert not review(exit_frame, profile="plain", scripts=[(3, 7)])["no_score"]
+    caller = handler(
+        name="beginSprite",
+        body=[
+            {"op": "call", "value": ["call", "call", [["symbol", "exitFrame"], ["variable", "me"]]]}
+        ],
+    )
+    assert not review(exit_frame, caller, profile="plain")["no_score"]
+
+
+def test_dispatch_inventory_and_score_keep_original_denominator():
+    rows = ["plain", "3\t7", "", "3\tkey"]
+    assert h.dispatch.inventory(rows) == ("plain", {(3, 7)}, {"key": 3})
+    with pytest.raises(ValueError, match="duplicate"):
+        h.dispatch.inventory([*rows, rows[-1]])
+    summary = h.summarize({"key": []}, set())
+    summary["dispatch"] = dict(no_path=1, no_score=0, unresolved=0, conflicts=0)
+    total = h.score({"game": summary}, 95, "player")
+    assert total["inventory"] == total["required"] == 1
+    assert total["player_upper_bound"] == 0 and not total["passing"]
+
+
+def test_dispatch_handles_selector_buffers_and_nested_primary_edits():
+    target = handler(name="a" * 23)
+    entry = handler(
+        name="startmovie",
+        body=[
+            {
+                "op": "call",
+                "value": [
+                    "method",
+                    "new",
+                    ["call", "timeout", []],
+                    [["number", 30], ["symbol", "a" * 24]],
+                ],
+            }
+        ],
+    )
+    assert not review(entry, target)["no_path"]
+    entry["body"] = [
+        {
+            "op": "set",
+            "target": ["chunk", "char", ["the", "mouseupscript"]],
+            "value": ["string", "A"],
+        }
+    ]
+    assert review(entry, target)["unresolved"] == ["startmovie"]
