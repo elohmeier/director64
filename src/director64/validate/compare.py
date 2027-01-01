@@ -605,6 +605,7 @@ def best_offset(
     indices: range | list[int],
     search: range,
     *,
+    preferred: int = 0,
     p_small: np.ndarray | None = None,
     o_small: np.ndarray | None = None,
 ) -> int:
@@ -620,8 +621,13 @@ def best_offset(
             if not 0 <= i + offset < len(o):
                 continue
             errors.append(np.abs(o[i + offset] - p[i]).mean())
-        if len(errors) >= max(2, len(indices) // 8) and np.median(errors) < score:
-            best, score = offset, float(np.median(errors))
+        if len(errors) < max(2, len(indices) // 8):
+            continue
+        # A static background can tie across the entire search range. Taking
+        # the earliest match would move the input window away from the cue.
+        error = float(np.median(errors))
+        if (error, abs(offset - preferred)) < (score, abs(best - preferred)):
+            best, score = offset, error
     if score == float("inf"):
         raise ValueError("the recordings do not overlap; lengthen the replay or --search")
     return best
@@ -1366,6 +1372,79 @@ def event_windows(samples, anchors, fps):
     }
 
 
+def input_response(port, original, samples, pairs, anchors, offset, fps, tolerance, reach):
+    """Check both timelines after inputs independently of the warped frame matching."""
+    used = {j for _, j in pairs}
+    duration = max(2, math.ceil(fps / 10))
+    result = dict(samples=0, skipped_reference=0, unobserved=[], fraction=0.0,
+                  by_direction={"port": 0.0, "reference": 0.0})
+    if not anchors:
+        return result
+    histories = {side: deque(maxlen=duration) for side in ("port", "reference")}
+    previous = None
+    for i, _ in pairs:
+        k = bisect_right(anchors, i)
+        if not k or i - anchors[k - 1] >= fps / 2:
+            continue
+        j = i + offset
+        if not 0 <= j < len(original):
+            result["unobserved"].append(i)
+            continue
+        if previous != (i - 1, k):
+            for history in histories.values():
+                history.clear()
+        previous = i, k
+        result["samples"] += 1
+        result["skipped_reference"] += j not in used
+        # Keep one sample of jitter on the same side of each input edge.
+        # Both candidate ranges use port indices before applying the offset.
+        radius = min(1, reach)
+        lo = max(pairs[0][0], anchors[k - 1], i - radius, -offset)
+        hi = min(pairs[-1][0] + 1, anchors[k] if k < len(anchors) else len(port),
+                 i + radius + 1, len(original) - offset)
+        for side, history in histories.items():
+            if side == "port":
+                delta, best = closest(port[i], original[lo + offset:hi + offset])
+                pi, oi = i, lo + offset + best
+            else:
+                delta, best = closest(original[j], port[lo:hi])
+                pi, oi = lo + best, j
+            # A single bad frame, scattered noise or a moving pointer should
+            # not count as a sustained response in a fixed region.
+            history.append(difference_blocks(delta > tolerance))
+            if len(history) < duration:
+                continue
+            sustained = np.logical_and.reduce(history)
+            peak = result["by_direction"][side]
+            if sustained.mean() <= peak:
+                continue
+            for region in regions(sustained, minimum=4):
+                fraction = region[4] / sustained.size
+                if fraction <= peak:
+                    break
+                sprites = [s for s in reversed(samples[pi]["sprites"])
+                           if overlaps(s["rect"], region)]
+                if not is_text_region(sprites):
+                    result["by_direction"][side] = fraction
+                    if fraction <= result["fraction"]:
+                        break
+                    result.update(fraction=fraction, rect=list(region[:4]),
+                                  port_index=pi, reference_index=oi, anchor=anchors[k - 1],
+                                  duration_samples=duration)
+                    break
+    return result
+
+
+def difference_blocks(bad):
+    height, width = bad.shape
+    return (
+        bad[: height // BLOCK * BLOCK, : width // BLOCK * BLOCK]
+        .reshape(height // BLOCK, BLOCK, width // BLOCK, BLOCK)
+        .mean(axis=(1, 3))
+        > 0.5
+    )
+
+
 def compare(
     game,
     capture: Path,
@@ -1467,6 +1546,7 @@ def compare(
             original,
             indices,
             range(offset - round(15 * fps), offset + round(15 * fps) + 1),
+            preferred=offset,
             p_small=p_small,
             o_small=o_small,
         )
@@ -1519,12 +1599,7 @@ def compare(
         difference, best = closest(port[i], original[lo:hi])
         previous = lo + best
         bad = difference > tolerance
-        blocks = (
-            bad[: height // BLOCK * BLOCK, : width // BLOCK * BLOCK]
-            .reshape(height // BLOCK, BLOCK, width // BLOCK, BLOCK)
-            .mean(axis=(1, 3))
-            > 0.5
-        )
+        blocks = difference_blocks(bad)
         if i in windows:
             event_diffs.append(
                 {
@@ -1656,6 +1731,17 @@ def compare(
         total_blocks = int(persistent_blocks.size)
         dtw_info = dtw_by_movie[name]
         aligned_pairs = [(p_idx, o_idx) for p_idx, o_idx, _ in movie["samples"]]
+        response = input_response(
+            port, original, samples, aligned_pairs, anchors, offset, fps, tolerance, reach
+        )
+        if response["unobserved"]:
+            report["unmatched_samples"].extend(response["unobserved"])
+        if response["fraction"] >= 0.01:
+            pi, oi = response["port_index"], response["reference_index"]
+            delta, _ = closest(port[pi], original[oi:oi + 1])
+            cue = panel(port[pi], original[oi], delta > tolerance, response["rect"])
+            response["image"] = f"{stem}-input.png"
+            write_png(output / response["image"], cue.shape[1], cue.shape[0], rgba(cue))
         motion = motion_metrics(port, original, aligned_pairs)
         per_frame = [s[2] / max(total_blocks, 1) for s in movie["samples"]]
         burst_win = max(1, min(len(per_frame), round(fps)))
@@ -1708,6 +1794,7 @@ def compare(
             "visit": name[1],
             "largest_non_text_region": largest_non_text,
             "alignment": aligned_pairs,
+            "input_response": response,
             "frames": movie["frames"],
             "status": "compared",
             "offset_s": offsets[name] / fps,

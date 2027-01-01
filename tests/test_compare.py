@@ -471,3 +471,79 @@ def test_stalled_reference_requires_sustained_inactivity_and_port_progress():
     actions.append({"type": "key", "at_ms": 8200})
     port[:] = 0
     check()
+
+
+@pytest.mark.parametrize("fps", [5, 30])
+@pytest.mark.parametrize("cue", ["reference", "port", "shifted", "identical"])
+def test_short_input_response_survives_alignment(tmp_path, monkeypatch, fps, cue):
+    import json
+    from types import SimpleNamespace
+
+    from director64.validate import assess, compare, ref_audit
+
+    n = 6 * fps
+    start = 2 * fps
+    samples = [dict(movie="TEST", tick=i * 60 // fps, index=i, frame=i + 1, sprites=[])
+               for i in range(n)]
+    replay = dict(duration_ms=6000, actions=[dict(type="button_down", at_ms=2000)])
+    (tmp_path / "replay.json").write_text(json.dumps(replay))
+    port = np.zeros((n, H, W, 3), np.uint8)
+    for i in range(n):
+        port[i] = [i // 2, i % 2, i // 2]
+    ref = port.copy()
+    if cue != "port":
+        ref[start:start + fps, 32:52, 48:72] = 255
+    if cue != "reference":
+        j = start + (cue == "shifted")
+        port[j:j + fps, 32:52, 48:72] = 255
+
+    monkeypatch.setattr(compare, "port_frames", lambda *a, **kw: (port, samples))
+    monkeypatch.setattr(compare, "original_frames", lambda *a: ref)
+    monkeypatch.setattr(compare, "recording_rate", lambda *a: fps)
+    report = compare.compare(
+        SimpleNamespace(slug="test", source={"id": "test"}), tmp_path, tmp_path / "out",
+        fps=fps, window=1.5, tolerance=48, persist=.8, start=0, timeout=60,
+        commands=["step 360 0 0 0"], dense=fps == 30,
+    )
+    movie = report["movies"][0]
+    response = movie["input_response"]
+    verdict = assess.classify_comparison(report)["bucket"]
+    if cue in ("shifted", "identical"):
+        assert response["fraction"] == 0
+        assert verdict == "pass"
+    else:
+        assert verdict == "unconfirmed-wine-divergence"
+        assert response["by_direction"][cue] == response["fraction"] > .02
+        assert response["rect"] == [48, 32, 72, 52]
+        assert (tmp_path / "out" / response["image"]).is_file()
+        assert ref_audit.classify_movie_result(movie)["verdict"] == "warn"
+        if fps == 5 and cue == "reference":
+            assert response["skipped_reference"] > 0
+            assert movie["burst_diff_fraction"] == 0
+
+
+def test_response_needs_sustained_non_text_difference_and_reference_coverage():
+    from director64.validate.compare import input_response
+
+    port = np.zeros((12, H, W, 3), np.uint8)
+    ref = port.copy()
+    samples = [dict(sprites=[]) for _ in port]
+
+    def response():
+        return input_response(port, ref, samples, [(i, i) for i in range(len(port))],
+                              [4, 10], 0, 5, 48, 3)
+
+    ref[4, 32:52, 48:72] = 255
+    assert response()["fraction"] == 0
+    ref[4:8, 32:52, 48:72] = 255
+    for sample in samples:
+        sample["sprites"] = [dict(member_type=3, rect=[48, 32, 72, 52])]
+    assert response()["fraction"] == 0
+    ref = ref[:10]
+    assert response()["unobserved"] == [10, 11]
+
+
+def test_static_scene_preserves_input_timing_when_offsets_tie():
+    frames = np.zeros((40, H, W, 3), np.uint8)
+    assert best_offset(frames, frames, range(40), range(-20, 20)) == 0
+    assert best_offset(frames, frames, range(40), range(-20, 20), preferred=4) == 4

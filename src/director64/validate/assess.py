@@ -70,6 +70,12 @@ def evaluate_report_issues(
             )
         if movie.get("largest_non_text_region", 0) >= 256:
             issues.append(f"{name}: persistent non-text region of at least 256 pixels")
+        response = movie.get("input_response", {})
+        if response.get("fraction", 0) >= 0.02:
+            issues.append(
+                f"{name}: sustained input response difference "
+                f"{response['fraction']:.1%} at sample {response['anchor']} in {response['rect']}"
+            )
         pacing = float(movie.get("pacing_ratio", 1.0))
         if abs(pacing - 1.0) > abs(worst_pacing - 1.0):
             worst_pacing = pacing

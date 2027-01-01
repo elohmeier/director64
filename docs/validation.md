@@ -337,6 +337,24 @@ diffs, and lossless audio parity (`--port-audio` or `--browser-capture`:
 activity IoU, RMS ratio, envelope correlation and 8-band spectral cosine
 similarity).
 
+For half a second after each button or key edge, `input_response` also
+checks both timelines at the global offset. It allows up to one sample
+of jitter within the same input interval and movie visit. This catches a
+response that normal alignment skips. The report counts skipped reference
+samples and gives the strongest sustained region in each direction as a
+fraction of stage blocks. Missing reference coverage raises a sync issue.
+When offsets tie, the global fit prefers zero and movie fits prefer the
+global offset.
+
+The region must remain different for at least two consecutive samples
+and at least 100 ms of samples. The comparison excludes topmost text
+sprites and highlights the worst region at 1% or more. At 2% or more,
+`assess` reports a difference and `ref-audit` warns by default
+(adjustable with `--max-burst`). A warning calls for review of timing and
+the two images. The thresholds come from synthetic tests at 5 and 30 fps.
+Keep explicit journey checks for small icons, single-frame effects and
+later feedback.
+
 Before estimating offsets, continuous comparisons check for a stalled
 reference. Three or more identical checkpoint hashes spanning ten seconds
 and two inputs trigger a motion check. If at most 1% of the original

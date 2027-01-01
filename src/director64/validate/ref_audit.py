@@ -97,6 +97,11 @@ def classify_movie_result(
         if verdict == "pass":
             verdict = "warn"
         reasons.append(f"persistent non-text region={area} pixels")
+    response = movie.get("input_response", {}).get("fraction", 0.0)
+    if response >= max_burst and response > 0:
+        if verdict == "pass":
+            verdict = "warn"
+        reasons.append(f"input response={response:.1%}>={max_burst:.1%}")
     if burst >= max_burst:
         if verdict == "pass":
             verdict = "warn"
@@ -111,7 +116,9 @@ def classify_movie_result(
         reasons.append(f"pacing={pacing:.2f}x")
 
     # Ranking score: persistent non-text diff weighted highest, then burst diff, then motion/pacing.
-    score = non_text * 100.0 + burst * 20.0 + (5.0 if verdict == "sync-error" else 0.0)
+    score = non_text * 100.0 + max(burst, response) * 20.0
+    if verdict == "sync-error":
+        score += 5.0
     if motion_status in {"frozen-port", "missing-motion", "excess-port-motion"}:
         score += 2.0
     score += abs(pacing - 1.0)
@@ -224,7 +231,8 @@ def render_audit_html(report: dict, out_dir: Path) -> Path:
         verdict = item["verdict"]
         color = verdict_colors.get(verdict, "#555")
         imgs: list[str] = []
-        for key, label in (("overview_image", "Overview"), ("burst_image", "Worst Burst")):
+        for key, label in (("overview_image", "Overview"), ("burst_image", "Worst Burst"),
+                           ("response_image", "Input response")):
             rel = item.get(key)
             if rel:
                 imgs.append(
@@ -479,6 +487,7 @@ def run_ref_audit(
                 cls = classify_movie_result(m, max_non_text=max_non_text, max_burst=max_burst)
                 overview_rel = f"{safe}/{m['image']}" if m.get("image") else None
                 burst_rel = f"{safe}/{m['burst_image']}" if m.get("burst_image") else None
+                response_image = m.get("input_response", {}).get("image")
                 ranked_movies.append(
                     {
                         "capture_id": cap["id"],
@@ -491,12 +500,14 @@ def run_ref_audit(
                         "persistent_fraction": m.get("persistent_fraction", 0.0),
                         "persistent_non_text_fraction": m.get("persistent_non_text_fraction", 0.0),
                         "persistent_text_fraction": m.get("persistent_text_fraction", 0.0),
+                        "input_response": m.get("input_response"),
                         "burst_diff_fraction": m.get("burst_diff_fraction", 0.0),
                         "pacing_ratio": m.get("pacing_ratio", 1.0),
                         "dtw_mean_cost": m.get("dtw_mean_cost", 0.0),
                         "motion_status": (m.get("motion") or {}).get("status", "unknown"),
                         "overview_image": overview_rel,
                         "burst_image": burst_rel,
+                        "response_image": f"{safe}/{response_image}" if response_image else None,
                         "regions": m.get("regions", [])[:6],
                         "burst_regions": m.get("burst_regions", [])[:6],
                     }
