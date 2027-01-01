@@ -16,7 +16,7 @@
         {"click": [405, 277], "settle": 180},
         {"click": [325, 295], "settle": 180, "expect": {"movie": "ISUHR1.DXR"}},
         {"click": [603, 573], "settle": 240, "expect": {"movie": "TS6UHR.DXR", "frame": 174}},
-        {"click": [99, 295], "settle": 244, "expect": {"movie": "ISUHR2.DXR", "script_errors": 0}}
+        {"click": [99, 295], "settle": 244, "label": "second-clock", "expect": {"movie": "ISUHR2.DXR", "script_errors": 0}}
       ]
     },
     {

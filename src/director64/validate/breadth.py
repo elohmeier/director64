@@ -187,8 +187,8 @@ def authored(game, output, calendar):
     if (game.directory / "breadth.json").is_file():
         extra = journeys.plans(game, "breadth.json")
         for plan in extra:
-            if not any(a.get("expect") for a in plan.get("steps", [])):
-                raise ValueError(f"{game.slug}/{plan['name']}: missing outcome check")
+            if not any(a.get("expect") and a.get("label") for a in plan.get("steps", [])):
+                raise ValueError(f"{game.slug}/{plan['name']}: missing labeled outcome check")
     sessions, failures = routes.resolve(game, output, calendar, extra_plans=extra)
     inputs = []
     for name, steps in sessions:

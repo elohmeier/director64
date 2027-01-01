@@ -20,7 +20,7 @@ browser's or Android player's saves.
 
 ## Movie visit coverage
 
-Run the default journeys, visual routes and optional per-game `breadth.json` cases on verified web builds. Each extra case follows the journey format and needs an explicit outcome check. A resolved case is replayed from the entry movie with rendering and coverage diagnostics enabled. The checked-in cases exercise selected regressions. Reaching the full campaign percentage also requires local player inputs.
+Run the default journeys, visual routes and optional per-game `breadth.json` cases on verified web builds. Each extra case follows the journey format and needs a labeled outcome check. A resolved case is replayed from the entry movie with rendering and coverage diagnostics enabled. The checked-in cases exercise selected regressions. Reaching the full campaign percentage also requires local player inputs.
 
 ```sh
 mise run build-web-all --workers 4

@@ -17,7 +17,7 @@
         {"idle": 60},
         {"command": "key 53 27 0"},
         {"idle": 12000, "expect": {"movie": "MAINSCR.DXR", "script_errors": 0}},
-        {"click": [323, 272], "settle": 240, "expect": {"movie": "OUTRO.DXR", "script_errors": 0}}
+        {"click": [323, 272], "settle": 240, "label": "exit-confirmed", "expect": {"movie": "OUTRO.DXR", "script_errors": 0}}
       ]
     },
     {
@@ -33,7 +33,7 @@
         {"click": [285, 452], "settle": 1260},
         {"click": [400, 300], "settle": 300, "expect": {"movie": "MAINSCR.DXR", "frame": 15}},
         {"click": [700, 537], "settle": 320, "expect": {"movie": "MAINSCR.DXR", "script_errors": 0}},
-        {"click": [556, 310], "settle": 2200, "expect": {"movie": "FOLIANT.DXR", "frame": 13, "script_errors": 0}}
+        {"click": [556, 310], "settle": 2200, "label": "reference-book", "expect": {"movie": "FOLIANT.DXR", "frame": 13, "script_errors": 0}}
       ]
     }
   ]

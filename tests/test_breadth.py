@@ -99,4 +99,4 @@ def test_catalogued_breadth_cases_have_assertions():
     for path in paths:
         game = breadth.GameSpec.load(path.parent.name)
         for plan in breadth.journeys.plans(game, path.name):
-            assert any(s.get("expect") for s in plan["steps"])
+            assert any(s.get("expect") and s.get("label") for s in plan["steps"])

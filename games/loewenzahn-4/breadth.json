@@ -12,7 +12,7 @@
         {"idle": 3600, "expect": {"movie": "BAUWAGEN__AUSSEN.DXR"}},
         {"command": "step 8 715 558 0"},
         {"click": [774, 565]},
-        {"click": [300, 300], "settle": 360, "expect": {"movie": "ABSPANN.DXR", "script_errors": 0}}
+        {"click": [300, 300], "settle": 360, "label": "wagon-credits", "expect": {"movie": "ABSPANN.DXR", "script_errors": 0}}
       ]
     },
     {
