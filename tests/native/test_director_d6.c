@@ -46,10 +46,11 @@ static const dg_member_t members[]={
 };
 static const dg_member_t shared_members[]={
   {.id=0x410005,.number=5,.cast=1,.type=1,.width=10,.height=10,.name="Willy"},
+  {.id=0x410006,.number=6,.cast=1,.type=1,.width=14,.height=11,.name="Next drawing"},
 };
 static const dg_cast_t shared_casts[]={{.name="External",.file=2,.cast=1}};
 static const dg_movie_t shared_movie={.code=&shared_code,.id=2,.tempo=30,.cast_count=1,
-  .casts=shared_casts,.member_count=1,.members=shared_members};
+  .casts=shared_casts,.member_count=2,.members=shared_members};
 static const dg_behavior_t behaviors[]={{0x210001,"[#counter:7]"},{0x210002,""}};
 static const dg_delta_t deltas[]={{.channel=6,.mask=DG_ALL,
   .value={.member=0x210003,.type=16,.behaviors=behaviors,.behavior_count=2}}};
@@ -154,6 +155,12 @@ int main(void) {
   assert(lv_integer(&r, lv_get(&r, NULL, "membernum", willy)) == 5);
   lv_t by_num = lv_reference(&r, "member", lv_num(131077), (lv_t){0});
   assert(lv_id(by_num) == 0x410005);
+  // An unqualified sprite memberNum assignment preserves the linked cast.
+  d.sprites[2].value.member = lv_id(willy);
+  lv_t sprite = lv_make(LV_SPRITE, 2);
+  lv_set(&r, NULL, "memberNum", sprite, lv_num(6));
+  assert(!r.failed && d.sprites[2].value.member == 0x410006);
+  assert(d.sprites[2].value.width == 14 && d.sprites[2].value.height == 11);
   data_contracts();continuation_contract();save_contract();
   puts("D6 binary topology, inherited properties, yielding behaviors and mutable cast saves passed");
 }

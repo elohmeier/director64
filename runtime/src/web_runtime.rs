@@ -1441,13 +1441,6 @@ unsafe extern "C" fn layout(
 // ---- Profile-driven path / stream callbacks ----
 
 unsafe extern "C" fn game_movie_path(_ctx: *mut c_void) -> *const c_char {
-    let gp = active_profile();
-    if let Some(mp) = gp.movie_path {
-        return cstr_ptr(mp);
-    }
-    let Some(sr) = gp.stream_root else {
-        return ptr::null();
-    };
     unsafe {
         let st = state_ptr();
         let dir = (*st).director;
@@ -1456,20 +1449,10 @@ unsafe extern "C" fn game_movie_path(_ctx: *mut c_void) -> *const c_char {
         } else {
             b""
         };
-        for &(key, val) in gp.movie_paths {
-            if strip_nul(key) == movie {
-                return cstr_ptr(val);
-            }
-        }
-        if let Some(pos) = find_subslice(movie, b"__") {
-            let prefix = &movie[..pos];
-            for &(folder, path) in gp.movie_folders {
-                if strip_nul(folder) == prefix {
-                    return cstr_ptr(path);
-                }
-            }
-        }
-        cstr_ptr(sr)
+        active_profile()
+            .movie_directory(movie)
+            .map(cstr_ptr)
+            .unwrap_or(ptr::null())
     }
 }
 
@@ -1574,6 +1557,17 @@ unsafe fn find_movie_bytes(st: *mut WebState, name: &[u8]) -> *const dg_movie_t 
             let mut stem = 0usize;
             while let Some(rel) = find_subslice(&normalized[stem..dot], b"__") {
                 stem += rel + 2;
+            }
+            if stem == 0 && &normalized[dot..len] == b".DXR"
+                && let Some(alias) = active_profile().unqualified_movie(&normalized[..dot])
+            {
+                for i in 0..count {
+                    let m = *(*st).dg_registry.add(i);
+                    if cstr_bytes((*(*m).code).name) == alias {
+                        remember_alias(st, name);
+                        return m;
+                    }
+                }
             }
             if dot - stem > 8 {
                 let ext_len = len - dot;

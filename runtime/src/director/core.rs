@@ -2208,6 +2208,7 @@ pub unsafe extern "C" fn dg_update_stage(d: *mut dg_runtime_t) {
 const MOUSE_CAST: u32 = 1;
 const MOUSE_SCRIPT: u32 = 2;
 const MOUSE_CLICK: u32 = 4;
+const MOUSE_CAST_CLICK: u32 = 8;
 
 unsafe fn declares_mouse(d: *mut dg_runtime_t, id: u32, query: u32) -> bool {
     unsafe {
@@ -2223,9 +2224,14 @@ unsafe fn declares_mouse(d: *mut dg_runtime_t, id: u32, query: u32) -> bool {
             if u32::from(h.member) != (id & 65535) || !cstr_eq_ci_ptr(h.cast, cast_name) {
                 continue;
             }
-            if query == MOUSE_CAST {
+            if matches!(query, MOUSE_CAST | MOUSE_CAST_CLICK) {
                 if cstr_eq_ci(h.kind, b"CastScript")
-                    && (cstr_eq_ci(h.name, b"mousedown") || cstr_eq_ci(h.name, b"mouseup"))
+                    && (cstr_eq_ci(h.name, b"mousedown")
+                        || cstr_eq_ci(h.name, b"mouseup")
+                        || (query == MOUSE_CAST
+                            && (cstr_eq_ci(h.name, b"mouseenter")
+                                || cstr_eq_ci(h.name, b"mouseleave")
+                                || cstr_eq_ci(h.name, b"mousewithin"))))
                 {
                     return true;
                 }
@@ -2270,8 +2276,8 @@ unsafe fn memo_mouse(d: *mut dg_runtime_t, id: u32, query: u32) -> bool {
     }
 }
 
-unsafe fn cast_mouse(d: *mut dg_runtime_t, id: u32) -> bool {
-    unsafe { memo_mouse(d, id, MOUSE_CAST) }
+unsafe fn cast_mouse(d: *mut dg_runtime_t, id: u32, click_only: bool) -> bool {
+    unsafe { memo_mouse(d, id, if click_only { MOUSE_CAST_CLICK } else { MOUSE_CAST }) }
 }
 
 unsafe fn mouse_behavior_query(d: *mut dg_runtime_t, channel: u32, query: u32) -> bool {
@@ -2332,7 +2338,7 @@ unsafe fn hit_sprite(
                 && (*s).value.script == 0
                 && (*s).moveable == 0
                 && (!modern || dg_button_kind(dg_member(d, (*s).value.member)) == 0)
-                && !cast_mouse(d, (*s).value.member)
+                && !cast_mouse(d, (*s).value.member, click_only)
             {
                 continue;
             }
@@ -2355,9 +2361,9 @@ unsafe fn hit_sprite(
                     let wants_event = if click_only {
                         has_links
                             || mouse_behavior_query(d, i, MOUSE_CLICK)
-                            || cast_mouse(d, (*s).value.member)
+                            || cast_mouse(d, (*s).value.member, click_only)
                     } else {
-                        mouse_behavior(d, i) || cast_mouse(d, (*s).value.member)
+                        mouse_behavior(d, i) || cast_mouse(d, (*s).value.member, click_only)
                     };
                     if !wants_event {
                         continue;
@@ -3241,7 +3247,7 @@ unsafe fn attach_behaviors(
     unsafe {
         if dg_p_d10(&(*d).profile)
             && !(*d).linked_parent.is_null()
-            && (channel == 0 || ((*d).linked_flags & 16) == 0)
+            && (((*d).linked_flags & 16) == 0 || (channel == 0 && !has_frame_scripts(d)))
         {
             return;
         }
@@ -3328,6 +3334,22 @@ unsafe fn attach_behaviors(
     }
 }
 
+unsafe fn has_frame_scripts(d: *const dg_runtime_t) -> bool {
+    unsafe {
+        (*d).linked_parent.is_null()
+            || (dg_p_d85(&(*d).profile) && ((*d).linked_flags & 16) != 0)
+    }
+}
+
+unsafe fn advance_frame_serial(d: *mut dg_runtime_t) {
+    unsafe {
+        (*d).frame_serial = (*d).frame_serial.wrapping_add(1);
+        if !(*d).linked_parent.is_null() {
+            (*d).linked_frame_serial = (*(*d).linked_parent).frame_serial;
+        }
+    }
+}
+
 unsafe fn seek_now(d: *mut dg_runtime_t, mut frame: u32) -> bool {
     unsafe {
         let modern = dg_p_modern(&(*d).profile);
@@ -3357,6 +3379,9 @@ unsafe fn seek_now(d: *mut dg_runtime_t, mut frame: u32) -> bool {
         let rewind = frame <= (*d).frame;
         crate::diagnostics::event(|| format!("seek {} {frame}", (*d).frame));
         if frame == (*d).frame {
+            // A score loop schedules another frame cycle without reapplying
+            // score deltas. Linked movies advance on that cycle as usual.
+            advance_frame_serial(d);
             if modern {
                 if (*d).score[1].tempo != 0 || (*d).score[1].delay != 0 {
                     (*d).puppet_tempo = 0;
@@ -3395,7 +3420,13 @@ unsafe fn seek_now(d: *mut dg_runtime_t, mut frame: u32) -> bool {
                     );
                     return false;
                 }
-                if d10 && !(*d).linked_parent.is_null() && ch < 6 && ch != 3 && ch != 4 {
+                if d10
+                    && !(*d).linked_parent.is_null()
+                    && ch < 6
+                    && ch != 3
+                    && ch != 4
+                    && !(ch == 0 && has_frame_scripts(d))
+                {
                     continue;
                 }
                 (*d).score[ch as usize] = delta.value;
@@ -3611,11 +3642,8 @@ unsafe fn seek_now(d: *mut dg_runtime_t, mut frame: u32) -> bool {
         }
         (*d).frame = frame;
         (*d).frame_tick = (*d).ticks;
-        (*d).frame_serial = (*d).frame_serial.wrapping_add(1);
+        advance_frame_serial(d);
         if d10 {
-            if !(*d).linked_parent.is_null() {
-                (*d).linked_frame_serial = (*(*d).linked_parent).frame_serial;
-            }
             dg_flash_sync(d);
         }
         if tempo_command || old_tempo != (*d).tempo {
@@ -3853,7 +3881,7 @@ unsafe fn dispatch_phase(
 unsafe fn frame_event(d: *mut dg_runtime_t, event: *const c_char, member: u32, mask: u32) -> bool {
     unsafe {
         crate::diagnostics::event(|| format!("phase {} {member}", crate::diagnostics::name(event)));
-        if dg_p_d10(&(*d).profile) && !(*d).linked_parent.is_null() {
+        if dg_p_d10(&(*d).profile) && !has_frame_scripts(d) {
             return false;
         }
         if dg_p_extended(&(*d).profile) {

@@ -174,11 +174,17 @@ def profile_rust(game: GameSpec, *, image_budget: int = DEFAULT_WEB_IMAGE_BUDGET
         manifest = game.work / "conversion/analysis/source/manifest.json"
         if manifest.is_file():
             for record in json.loads(manifest.read_text())["files"]:
-                folder = Path(record["source_path"]).parent.as_posix()
+                source = Path(record["source_path"])
+                folder = source.parent.as_posix()
                 path = "C:\\" + port["media_root"].replace("/", "\\") + "\\"
                 if folder != ".":
                     path += folder.replace("/", "\\") + "\\"
-                movie_paths.append(f"({rust_cbytes(record['name'])}, {rust_cbytes(path)})")
+                alias_key = f"{source.parent.name}/{source.name}".upper()
+                filename = policy.get("file_aliases", {}).get(alias_key, source.name)
+                movie_paths.append(
+                    f"({rust_cbytes(record['name'])}, {rust_cbytes(path)}, "
+                    f"{rust_cbytes(path + filename)})"
+                )
     stream_names: list[str] = []
     stream_index = game.work / "converted/streams.json"
     if stream_index.is_file() and (names := json.loads(stream_index.read_text())):

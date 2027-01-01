@@ -5360,6 +5360,7 @@ unsafe fn native_selector(
             return false;
         }
         let start = source;
+        let mut paren_depth = 0u32;
         let mut brackets = 0u32;
         let mut quoted = false;
         while *source != 0 {
@@ -5375,7 +5376,11 @@ unsafe fn native_selector(
                         return false;
                     }
                     brackets -= 1;
-                } else if brackets == 0 && (c == b',' || c == b')') {
+                } else if brackets == 0 && c == b'(' {
+                    paren_depth += 1;
+                } else if brackets == 0 && c == b')' && paren_depth > 0 {
+                    paren_depth -= 1;
+                } else if brackets == 0 && paren_depth == 0 && (c == b',' || c == b')') {
                     break;
                 }
             }
@@ -5399,7 +5404,18 @@ unsafe fn native_selector(
         ptr::copy_nonoverlapping(start as *const u8, argument.as_mut_ptr() as *mut u8, arg_len);
         argument[arg_len] = 0;
         let mut value: lv_t = 0;
-        if !declared_slot(r, argument.as_ptr(), &mut value, false) {
+        // A dynamic handler selector can pass a symbol converted to text.
+        // Keep this a literal grammar, without evaluating arbitrary expressions.
+        let bytes = c_bytes(argument.as_ptr());
+        let symbol = bytes.strip_suffix(b")").and_then(|b| {
+            let (prefix, name) = b.split_at_checked(8)?;
+            (prefix.eq_ignore_ascii_case(b"string(#") && !name.is_empty()
+                && name.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_'))
+                .then_some(name)
+        });
+        if let Some(name) = symbol {
+            value = lv_bytes(r, name.as_ptr().cast(), name.len() as u32);
+        } else if !declared_slot(r, argument.as_ptr(), &mut value, false) {
             value = lv_literal(r, argument.as_ptr());
             if lv_type(value) == LV_VOID && !equal_text_bytes(argument.as_ptr(), b"void") {
                 return false;

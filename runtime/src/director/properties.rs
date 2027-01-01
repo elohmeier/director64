@@ -353,11 +353,9 @@ pub unsafe extern "C" fn dg_get_value(
                 }
                 if ln == LN_MOVIEPATH || (d10 && ln == LN_PATHNAME) {
                     if d10 {
-                        if let Some(mp) = (*d).platform.movie_path {
-                            let folder = mp((*d).context);
-                            if !folder.is_null() {
-                                return lv_text(r, folder, false);
-                            }
+                        let folder = super::d10::authored_movie_directory(d);
+                        if !folder.is_null() {
+                            return lv_text(r, folder, false);
                         }
                     }
                     if d85 && !(*d).profile.media_root.is_null() && *(*d).profile.media_root != 0 {
@@ -1518,7 +1516,9 @@ pub unsafe extern "C" fn dg_set_value(
                 return;
             }
             if ln == LN_CASTNUM || ln == LN_MEMBERNUM || ln == LN_MEMBER {
-                let (value, library) = if dg_p_d7_or_d10(&(*d).profile) && ln == LN_MEMBERNUM
+                let (value, library) = if ((*d).profile.version == 600
+                    || dg_p_d7_or_d10(&(*d).profile))
+                    && ln == LN_MEMBERNUM
                     && lv_type(value) == LV_NUMBER
                 {
                     super::core::member_num_args(d, sr.value.member, value)

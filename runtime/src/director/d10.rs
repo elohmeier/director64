@@ -268,6 +268,23 @@ pub unsafe extern "C" fn dg_sound_member_file(
     }
 }
 
+pub(super) unsafe fn authored_movie_directory(d: *const dg_runtime_t) -> *const c_char {
+    unsafe {
+        let name = if (*d).movie.is_null() {
+            b"".as_slice()
+        } else {
+            cstr_bytes((*(*(*d).movie).code).name)
+        };
+        if let Some(folder) = crate::profile::active_profile().movie_directory(name) {
+            return folder.as_ptr().cast();
+        }
+        if let Some(folder) = (*d).platform.movie_path {
+            return folder((*d).context);
+        }
+        core::ptr::null()
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn dg_play_stream_path(
     d: *mut dg_runtime_t,
@@ -288,11 +305,7 @@ pub unsafe extern "C" fn dg_play_stream_path(
         }
         let mut virtual_name = [0 as c_char; 192];
         if (*d).profile.stream_paths {
-            let current = (*d)
-                .platform
-                .movie_path
-                .map(|f| f((*d).context))
-                .unwrap_or(core::ptr::null());
+            let current = authored_movie_directory(d);
             let root = if !(*d).profile.media_root.is_null() {
                 cstr_bytes((*d).profile.media_root)
             } else {
@@ -2619,6 +2632,15 @@ pub unsafe extern "C" fn d10_get(
                 }
             }
             let file = dg_loaded(d, u32::from((*lib).file));
+            if dg_p_d85(&(*d).profile)
+                && !file.is_null()
+                && file != (*d).movie
+                && let Some(filename) = crate::profile::active_profile()
+                    .source_filename(cstr_bytes((*(*file).code).name))
+            {
+                *out = lv_text(r, filename.as_ptr().cast(), false);
+                return true;
+            }
             *out = lv_text(
                 r,
                 if !file.is_null() {

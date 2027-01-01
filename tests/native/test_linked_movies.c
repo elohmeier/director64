@@ -6,9 +6,16 @@
 static dg_runtime_t host;
 static lv_runtime_t values;
 static unsigned started, clicked, stopped, sound_plays, sound_stops, parent_calls, key_downs, key_ups;
-static unsigned forbidden_events;
+static unsigned forbidden_events, score_events;
 static lv_flow_t forbidden(lv_runtime_t *r, lv_frame_t *f) {
   (void)r; (void)f; forbidden_events++; return LV_RETURN;
+}
+static lv_flow_t child_score(lv_runtime_t *r, lv_frame_t *f) {
+  (void)f;
+  dg_runtime_t *child = r->context;
+  assert(child->linked_parent == &host && (child->linked_flags & 16));
+  score_events++;
+  return LV_RETURN;
 }
 static dg_runtime_t *key_receiver;
 static lv_flow_t child_start(lv_runtime_t *r, lv_frame_t *f) {
@@ -51,8 +58,8 @@ static const lv_handler_t handlers[] = {
   {.name="preparemovie",.member=4,.cast="Internal",.kind="MovieScript",.step=forbidden},
   {.name="startmovie",.member=4,.cast="Internal",.kind="MovieScript",.step=forbidden},
   {.name="stopmovie",.member=4,.cast="Internal",.kind="MovieScript",.step=forbidden},
-  {.name="enterframe",.member=4,.cast="Internal",.kind="ScoreScript",.step=forbidden},
-  {.name="exitframe",.member=4,.cast="Internal",.kind="ScoreScript",.step=forbidden},
+  {.name="enterframe",.member=4,.cast="Internal",.kind="ScoreScript",.step=child_score},
+  {.name="exitframe",.member=4,.cast="Internal",.kind="ScoreScript",.step=child_score},
 };
 static const lv_movie_t child_code = {.name="CHILD.DXR",.count=10,.handlers=handlers};
 static lv_flow_t parent_method(lv_runtime_t *r,lv_frame_t *f) {
@@ -216,6 +223,13 @@ int main(void) {
   unsigned held_frame=first->frame;
   for(unsigned i=0;i<8;i++)tick(0,0,false);
   assert(first->frame==held_frame);
+  // An authored return to the same score frame still starts a fresh frame
+  // cycle. An interactive child must keep advancing during a host score loop.
+  unsigned host_frame=host.frame;
+  assert(dg_seek(&host,host_frame));
+  tick(0,0,false);
+  assert(host.frame==host_frame && first->frame!=held_frame);
+  held_frame=first->frame;
   host.puppet_tempo=60;host.frame_deadline=host.clock;
   tick(0,0,false);
   assert(first->frame!=held_frame && first->tempo==60 && !first->score_delay);
@@ -228,5 +242,6 @@ int main(void) {
   dg_linked_dispose(&host);dg_images_dispose(&host);
   assert(!values.external_roots);
   assert(!forbidden_events);
+  assert(DIRECTOR64_D85 ? score_events > 0 : score_events == 0);
   puts("linked movies: shared globals, separate score/roots/stacks, controls, passive flags, input and lifecycle passed");
 }

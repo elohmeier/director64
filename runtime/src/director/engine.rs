@@ -104,10 +104,36 @@ fn play(board: &mut Board, uci: &str) -> Option<String> {
     Some(feedback(board, &description))
 }
 
+// Choose a legal subset of the initial black army matching the requested
+// material budget. Keep a pawn shield where the budget allows it. The Xtra's
+// original tie-breaking between equivalent armies is unknown.
+fn select_material(points: u8) -> Option<String> {
+    let board = position(&Board::default());
+    let initial = &board.as_bytes()[48..64];
+    let costs = [1, 1, 1, 1, 1, 1, 1, 1, 5, 3, 3, 9, 0, 3, 3, 5];
+    let mut remaining = points;
+    let mut team = [b'Z'; 16];
+    team[12] = initial[12];
+    for i in [3, 4, 9, 13, 8, 2, 5, 11, 15, 10, 14, 0, 7, 1, 6] {
+        let cost = costs[i];
+        if cost <= remaining {
+            remaining -= cost;
+            team[i] = initial[i];
+        }
+    }
+    if remaining != 0 {
+        return None;
+    }
+    Some(format!("0,{}", std::str::from_utf8(&team).ok()?))
+}
+
 pub(super) fn call(state: &mut [u8; 128], name: &[u8], arg: Option<&[u8]>) -> Option<String> {
     if name.eq_ignore_ascii_case(b"exit") && arg.is_none() {
         state.fill(0);
         return Some(String::new());
+    }
+    if name.eq_ignore_ascii_case(b"selectmaterial") {
+        return select_material(std::str::from_utf8(arg?).ok()?.parse().ok()?);
     }
     if name.eq_ignore_ascii_case(b"setplaystrength") {
         state[127] = std::str::from_utf8(arg?).ok()?.parse().ok()?;
@@ -150,6 +176,29 @@ pub(super) fn call(state: &mut [u8; 128], name: &[u8], arg: Option<&[u8]>) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn material_has_requested_value_and_one_king() {
+        for points in 0..=39 {
+            let army = select_material(points).unwrap();
+            let pieces = army.strip_prefix("0,").unwrap();
+            assert_eq!(pieces.len(), 16);
+            assert_eq!(pieces.matches('O').count(), 1);
+            let value: u8 = pieces
+                .bytes()
+                .map(|b| match b {
+                    b'O' | b'Z' => 0,
+                    b'P' => 9,
+                    b'Q' => 5,
+                    b'R' | b'S' => 3,
+                    b'T' => 1,
+                    _ => panic!(),
+                })
+                .sum();
+            assert_eq!(value, points);
+        }
+        assert!(select_material(40).is_none());
+    }
 
     #[test]
     fn illegal_move_preserves_board_and_turn() {

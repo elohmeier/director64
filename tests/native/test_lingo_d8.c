@@ -479,6 +479,16 @@ int main(void) {
   assert(lv_chunk_count(&runtime, "line", lv_text(&runtime, "one\rtwo\nthree", false)) == 2);
 
   reset();
+  command = lv_text(&runtime, "list STRING(#Alpha), string(#Beta_2)", false);
+  lv_t names_as_text = call("do", 1, &command);
+  assert(lv_count(&runtime, names_as_text) == 2);
+  text_is(lv_at(&runtime, names_as_text, 1), "Alpha");
+  text_is(lv_at(&runtime, names_as_text, 2), "Beta_2");
+  command = lv_text(&runtime, "list STRING(runSomething())", false);
+  lv_call(&runtime, &runtime.frames[0], "do", 1, &command);
+  assert(runtime.failed);
+
+  reset();
   command = lv_text(&runtime, "the globals[saved]=[1, [#name: \"player\"]]", false);
   call("do", 1, &command);
   lv_t key = lv_text(&runtime, "saved", false);

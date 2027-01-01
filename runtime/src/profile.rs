@@ -37,7 +37,7 @@ pub struct GameProfile {
     pub folders: &'static [(&'static [u8], &'static [u8])],
     pub movie_folders: &'static [(&'static [u8], &'static [u8])],
     pub stream_root: Option<&'static [u8]>,
-    pub movie_paths: &'static [(&'static [u8], &'static [u8])],
+    pub movie_paths: &'static [(&'static [u8], &'static [u8], &'static [u8])],
     pub stream_names: &'static [&'static [u8]],
     pub long_date: Option<&'static [u8]>,
     pub movie_path: Option<&'static [u8]>,
@@ -52,6 +52,52 @@ pub struct GameProfile {
     pub stage_height: u32,
     pub source_cursor_mask: u32,
     pub image_budget: usize,
+}
+
+impl GameProfile {
+    pub fn movie_directory(&self, movie: &[u8]) -> Option<&'static [u8]> {
+        if let Some(path) = self.movie_path {
+            return Some(path);
+        }
+        if let Some((_, folder, _)) = self
+            .movie_paths
+            .iter()
+            .find(|(name, _, _)| name.strip_suffix(&[0]) == Some(movie))
+        {
+            return Some(*folder);
+        }
+        if let Some(split) = movie.windows(2).position(|bytes| bytes == b"__")
+            && let Some((_, folder)) = self
+                .movie_folders
+                .iter()
+                .find(|(name, _)| name.strip_suffix(&[0]) == Some(&movie[..split]))
+        {
+            return Some(*folder);
+        }
+        self.stream_root
+    }
+
+    /// Match an authored Joliet name before truncating to an ISO 8.3 stem.
+    /// Folder-qualified registries resolve their own long names directly.
+    pub fn unqualified_movie(&self, stem: &[u8]) -> Option<&'static [u8]> {
+        let mut matches = self.movie_paths.iter().filter_map(|(name, _, path)| {
+            let name = name.strip_suffix(&[0])?;
+            if !name.ends_with(b".DXR") || name.windows(2).any(|p| p == b"__") {
+                return None;
+            }
+            let file = path.rsplit(|c| *c == b'\\').next()?;
+            let dot = file.iter().rposition(|c| *c == b'.')?;
+            file[..dot].eq_ignore_ascii_case(stem).then_some(name)
+        });
+        let name = matches.next()?;
+        matches.next().is_none().then_some(name)
+    }
+
+    pub fn source_filename(&self, registry_name: &[u8]) -> Option<&'static [u8]> {
+        self.movie_paths.iter().find_map(|(name, _, filename)| {
+            (name.strip_suffix(&[0]) == Some(registry_name)).then_some(*filename)
+        })
+    }
 }
 
 include!(concat!(env!("OUT_DIR"), "/game_profile.rs"));
@@ -75,4 +121,51 @@ pub fn set_active_profile(profile: Option<&'static GameProfile>) {
         None => core::ptr::null_mut(),
     };
     ACTIVE_PROFILE.store(ptr, Ordering::Release);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn authored_path_lookup_uses_the_requested_score_or_cast() {
+        let profile = GameProfile {
+            movie_path: None,
+            stream_root: Some(b"C:\\DATA\\\0"),
+            movie_folders: &[(b"ROOM\0", b"C:\\DATA\\ROOM\\\0")],
+            movie_paths: &[
+                (
+                    b"HOST.DXR\0",
+                    b"C:\\DATA\\ROOM\\\0",
+                    b"C:\\DATA\\ROOM\\host.dir\0",
+                ),
+                (b"CHILD.DXR\0", b"C:\\DATA\\\0", b"C:\\DATA\\dialog.dcr\0"),
+                (b"SHARED.CXT\0", b"C:\\DATA\\\0", b"C:\\DATA\\shared.cst\0"),
+            ],
+            ..COMPILED_GAME_PROFILE
+        };
+        assert_eq!(
+            profile.movie_directory(b"HOST.DXR"),
+            Some(b"C:\\DATA\\ROOM\\\0".as_slice())
+        );
+        assert_eq!(
+            profile.movie_directory(b"CHILD.DXR"),
+            Some(b"C:\\DATA\\\0".as_slice())
+        );
+        assert_eq!(
+            profile.source_filename(b"SHARED.CXT"),
+            Some(b"C:\\DATA\\shared.cst\0".as_slice())
+        );
+        assert_eq!(
+            profile.movie_directory(b"ROOM__MISSING.DXR"),
+            Some(b"C:\\DATA\\ROOM\\\0".as_slice())
+        );
+        assert_eq!(profile.source_filename(b"ROOM__MISSING.DXR"), None);
+        assert_eq!(
+            profile.unqualified_movie(b"DIALOG"),
+            Some(b"CHILD.DXR".as_slice())
+        );
+        assert_eq!(profile.unqualified_movie(b"shared"), None);
+        assert_eq!(profile.unqualified_movie(b"missing"), None);
+    }
 }

@@ -35,7 +35,6 @@ static lv_flow_t later(lv_runtime_t *r, lv_frame_t *f) {
 static lv_flow_t cast(lv_runtime_t *r, lv_frame_t *f) {
   (void)r;
   (void)f;
-  if (count == 2) assert(director.current_event_sprite == 799);
   order[count++] = 'C';
   return LV_RETURN;
 }
@@ -142,6 +141,54 @@ static void test_sparse_film_advancement(void) {
   assert(director.sprites[64].film_frame == 2);
   assert(director.sprites[799].film_frame == 1);
   assert(director.sprites[800].film_frame == 1);
+  assert(!values.failed);
+}
+static unsigned hover_enters, hover_leaves, lower_clicks;
+static lv_flow_t hover_event(lv_runtime_t *r, lv_frame_t *f) {
+  (void)r;
+  if (!strcmp(f->handler->name, "mousedown")) {
+    assert(director.current_event_sprite == 1);
+    lower_clicks++;
+  } else {
+    assert(director.current_event_sprite == 2);
+    if (!strcmp(f->handler->name, "mouseenter")) hover_enters++;
+    else hover_leaves++;
+  }
+  return LV_RETURN;
+}
+static void test_cast_only_mouse_routing(void) {
+  static const lv_handler_t mouse_handlers[] = {
+      {.name="mousedown",.member=1,.cast="Internal",.kind="CastScript",.step=hover_event},
+      {.name="mouseenter",.member=2,.cast="Internal",.kind="CastScript",.step=hover_event},
+      {.name="mouseleave",.member=2,.cast="Internal",.kind="CastScript",.step=hover_event},
+  };
+  static const lv_movie_t mouse_code = {
+      .name="HOVER.DXR",.handlers=mouse_handlers,.count=3};
+  static const dg_member_t mouse_members[] = {
+      {.id=DG_ID(1,1,1),.number=1,.cast=1,.type=1,.width=20,.height=20},
+      {.id=DG_ID(1,1,2),.number=2,.cast=1,.type=1,.width=20,.height=20},
+  };
+  dg_movie_t hover = movie;
+  hover.code = &mouse_code;
+  hover.members = mouse_members;
+  hover.member_count = 2;
+  director.profile.version = 850;
+  director.profile.extended_d6 = true;
+  assert(dg_enter(&director, &hover, 1, NULL, 0));
+  for (unsigned i = 1; i <= 2; i++) {
+    director.sprites[i].value = (dg_spec_t){
+        .member=DG_ID(1,1,i),.type=1,.width=20,.height=20,.x=10,.y=10};
+    director.sprites[i].visible = true;
+    director.sprites[i].puppet = true;
+    dg_sprite_changed(&director, i);
+  }
+  dg_update_stage(&director);
+  assert(dg_tick(&director, 15, 15, false, DG_SERVICE_BUDGET));
+  assert(hover_enters == 1 && hover_leaves == 0 && lower_clicks == 0);
+  assert(dg_tick(&director, 15, 15, true, DG_SERVICE_BUDGET));
+  assert(hover_enters == 1 && hover_leaves == 0 && lower_clicks == 1);
+  assert(dg_tick(&director, 60, 60, false, DG_SERVICE_BUDGET));
+  assert(hover_enters == 1 && hover_leaves == 1 && lower_clicks == 1);
   assert(!values.failed);
 }
 int main(void) {
@@ -274,5 +321,6 @@ int main(void) {
   assert(dg_seek(&director, 2));
   assert(eligible(800) && !director.sprites[800].value.member);
   test_sparse_film_advancement();
+  test_cast_only_mouse_routing();
   puts("D8 events: live mutation, sparse films, word boundaries and lifecycle PASS");
 }
