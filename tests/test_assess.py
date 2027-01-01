@@ -109,3 +109,14 @@ def test_render_scorecard_html_includes_oracles_and_journeys():
     assert "list-relations" in doc
     assert "player-registration" in doc
     assert "exact-match" in doc
+
+
+def test_assessment_cannot_pass_partial_visits_small_controls_or_audio_only_failures():
+    report = _sample_report()
+    report["movies"].append({"movie": "BRIEF", "status": "too-few-frames"})
+    assert classify_comparison(report)["bucket"] == "sync-error"
+    report = _sample_report()
+    report["movies"][0]["largest_non_text_region"] = 256
+    assert classify_comparison(report)["bucket"] == "unconfirmed-wine-divergence"
+    for status in ("activity-diverged", "extra-port-audio"):
+        assert evaluate_report_issues(_sample_report(audio_status=status))["issues"]

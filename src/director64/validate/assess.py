@@ -48,6 +48,10 @@ def evaluate_report_issues(
     worst_pacing = 1.0
     sync_error = False
 
+    if len(compared) != len(report.get("movies", [])) or report.get("unmatched_samples"):
+        sync_error = True
+        issues.append("incomplete coverage of visits or interaction samples")
+
     for movie in compared:
         name = movie["movie"]
         dtw_cost = float(movie.get("dtw_mean_cost", 0.0))
@@ -64,6 +68,8 @@ def evaluate_report_issues(
             issues.append(
                 f"{name}: non-text persistent diff {non_text:.1%} > {max_non_text_fraction:.1%}"
             )
+        if movie.get("largest_non_text_region", 0) >= 256:
+            issues.append(f"{name}: persistent non-text region of at least 256 pixels")
         pacing = float(movie.get("pacing_ratio", 1.0))
         if abs(pacing - 1.0) > abs(worst_pacing - 1.0):
             worst_pacing = pacing
@@ -78,7 +84,9 @@ def evaluate_report_issues(
             issues.append(msg)
 
     audio = report.get("audio", {})
-    if audio.get("status") in {"silent-mismatch", "diverged"}:
+    if audio.get("status") in {
+        "silent-mismatch", "diverged", "activity-diverged", "extra-port-audio"
+    }:
         issues.append(f"audio: {audio['status']}")
 
     saves = report.get("saves", {})
@@ -305,8 +313,6 @@ def main(game: GameSpec | None, argv: list[str]) -> int:
             for plan in game_plans:
                 if args.journey and plan["name"] != args.journey:
                     continue
-                if plan.get("legacy"):
-                    continue
                 run_dir = output_dir / "compare" / g.slug / plan["name"]
                 try:
                     report = run_one(
@@ -352,6 +358,10 @@ def main(game: GameSpec | None, argv: list[str]) -> int:
                         "error": str(error),
                     })
 
+    if not args.skip_compare and not journey_results:
+        raise ValueError("no journeys selected for comparison")
+    if not oracle_results and not journey_results:
+        raise ValueError("no assessment evidence selected")
     oracles_passed = sum(
         1
         for r in oracle_results

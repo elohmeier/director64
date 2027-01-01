@@ -347,7 +347,8 @@ def mapped_frames(directory, samples, stage):
 
 
 def port_frames(
-    game, commands: list[str], duration_ms: int, fps: float, scratch: Path, timeout: float
+    game, commands: list[str], duration_ms: int, fps: float, scratch: Path, timeout: float,
+    *, translate_keys: bool = True,
 ) -> tuple[np.ndarray, list[dict]]:
     """Run COMMANDS in the web probe, capturing the stage every 1/FPS s. Steps
     are split at sample ticks; a split step is the same input."""
@@ -379,7 +380,7 @@ def port_frames(
                     cmd = pending.popleft()
                     key_m = KEY_CMD.match(cmd)
                     state = probe.send(cmd)
-                    if key_m:
+                    if key_m and translate_keys:
                         _code, ch, pressed = (int(v) for v in key_m.groups())
                         if pressed:
                             editable = [
@@ -1384,6 +1385,7 @@ def compare(
             fps,
             scratch,
             timeout,
+            translate_keys=commands is None,
         )
     height, width = port.shape[1:3]
     original = original_frames(capture, fps, width, height, scratch)
