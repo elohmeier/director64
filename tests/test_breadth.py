@@ -55,7 +55,8 @@ def test_counts_are_per_game_and_per_identity():
     assert summary["expectations_passed"] == summary["expectations_failed"] == 1
     assert summary["shortcut_only"] == ["C.DXR"]
     assert summary["drawn_only"] == []
-    total = breadth.score({"a": summary, "b": summary}, 95)
+    total = breadth.score({"a": summary, "b": summary}, 95, 95)
+    assert total["clean_required"] == 8 and not total["clean_coverage_met"]
     assert total["coverage_met"] and not total["passing"]
     assert total["handlers"] == 2 and total["visited"] == 8
 
@@ -65,7 +66,10 @@ def test_gate_rounds_up_and_requires_a_replay_for_every_game():
     below = breadth.summarize(movies, set(), [row(*map(str, range(706)))])
     assert not breadth.score({"a": below}, 95)["coverage_met"]
     target = breadth.summarize(movies, set(), [row(*map(str, range(706)), drawn=["706"])])
-    total = breadth.score({"a": target}, 95)
+    total = breadth.score({"a": target}, 95, 95)
+    assert total["clean_required"] == 707 and total["clean_coverage_met"]
+    strict = breadth.score({"a": target}, 95, 96)
+    assert strict["coverage_met"] and not strict["passing"]
     assert total["required"] == 707 and total["passing"] and total["drawn_only"] == 1
     empty = breadth.summarize({"A.DXR"}, set(), [])
     assert not breadth.score({"a": target, "missing": empty}, 90)["coverage_met"]
@@ -121,3 +125,13 @@ def test_authored_controller_session_preserves_shortcut_tag(tmp_path, monkeypatc
     paths, failures = breadth.authored(game, folder, "2027-01-01")
     assert not failures
     assert json.loads(paths[0].read_text())["shortcut"] is True
+
+
+def test_script_alerts_preserve_multiple_errors_between_observations(tmp_path):
+    log = tmp_path / "session.log"
+    log.write_bytes(
+        b"NATIVE_TRACE SCRIPT_ERROR first\n"
+        b"NATIVE_TRACE OTHER SCRIPT_ERROR ignored\n"
+        b"NATIVE_TRACE SCRIPT_ERROR second\n"
+    )
+    assert list(breadth.script_alerts(log)) == ["first", "second"]

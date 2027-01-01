@@ -49,6 +49,15 @@ def observe(state, movies, handlers, drawn, pictures):
             handlers.add(feature[8:])
 
 
+def script_alerts(log: Path):
+    # A long step can trigger several errors before a state is returned.
+    prefix = b"NATIVE_TRACE SCRIPT_ERROR "
+    with log.open("rb") as stream:
+        for line in stream:
+            if line.startswith(prefix):
+                yield line[len(prefix) :].decode(errors="replace").strip() or "script alert"
+
+
 def replay(game, path: Path, log: Path):
     raw = path.read_bytes()
     item = json.loads(raw)
@@ -102,6 +111,7 @@ def replay(game, path: Path, log: Path):
     finally:
         if not probe.stderr_file.closed:
             probe.kill()
+    alerts.update(script_alerts(log))
     return dict(
         game=game.slug,
         source=game.source["sha256"],
@@ -156,7 +166,7 @@ def summarize(movies, handlers, results):
     }
 
 
-def score(games, minimum):
+def score(games, minimum, minimum_clean=0):
     fields = (
         "inventory",
         "visited",
@@ -170,14 +180,18 @@ def score(games, minimum):
     )
     totals = {key: sum(g[key] for g in games.values()) for key in fields}
     required = math.ceil(totals["inventory"] * minimum / 100)
+    clean_required = math.ceil(totals["inventory"] * minimum_clean / 100)
     covered = bool(games) and all(g["routes"] and g["inventory"] for g in games.values())
     reached = covered and totals["visited"] >= required
+    clean_reached = covered and totals["clean"] >= clean_required
     return totals | {
+        "clean_required": clean_required,
+        "clean_coverage_met": clean_reached,
         "required": required,
         "shortcut_only": sum(len(g["shortcut_only"]) for g in games.values()),
         "drawn_only": sum(len(g["drawn_only"]) for g in games.values()),
         "coverage_met": reached,
-        "passing": reached and totals["failures"] == 0,
+        "passing": reached and clean_reached and totals["failures"] == 0,
     }
 
 
@@ -216,9 +230,10 @@ def main(slug, argv):
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--date", default=journeys.calendar_date())
     parser.add_argument("--minimum", type=float, default=95)
+    parser.add_argument("--minimum-clean", type=float, default=0)
     args = parser.parse_args(argv)
-    if not 0 <= args.minimum <= 100 or args.jobs <= 0:
-        parser.error("minimum must be 0..100 and jobs must be positive")
+    if not 0 <= args.minimum <= 100 or not 0 <= args.minimum_clean <= 100 or args.jobs <= 0:
+        parser.error("coverage thresholds must be 0..100 and jobs must be positive")
     calendar = date.fromisoformat(args.date).isoformat()
     root = repository()
     output = args.output.resolve()
@@ -284,7 +299,7 @@ def main(slug, argv):
 
     with ThreadPoolExecutor(parallel_games) as pool:
         reports = dict(pool.map(measure, games))
-    total = score(reports, args.minimum)
+    total = score(reports, args.minimum, args.minimum_clean)
     (output / "summary.json").write_text(
         json.dumps({"games": reports, "total": total}, indent=2) + "\n"
     )

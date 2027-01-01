@@ -147,7 +147,7 @@ def main(argv=None):
         "--start SECONDS --fps N --dense --window SECONDS --tolerance N --persist FRACTION "
         "--output DIR",
         "breadth": "Options: --inputs DIR --inputs-only --output DIR --jobs N "
-        "--minimum PERCENT --date DATE",
+        "--minimum PERCENT --minimum-clean PERCENT --date DATE",
         "scan": "Options: --window-ticks N --no-explore --max-rooms N --strict --output DIR "
         "(automated glitch, flicker, transition-flash, script-error, and leak scan)",
         "gpu-parity": "Options: --tol N --sample-frames N --sample-stride N --no-explore "
