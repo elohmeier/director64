@@ -10,8 +10,30 @@ static lv_t convert(const char *name, lv_t value) {
   return result;
 }
 
+// Observed with START32.EXE 6.0.2r32 under Wine 8.0. Reproduce with
+// tools/reference/mixed-relations-dsix.lingo on findus-garden.
+static void check_d6_mixed_relations(void) {
+  const lv_t zero = lv_num(0);
+  const lv_t text = lv_text(&runtime, "sound", false);
+  assert(lv_truth(&runtime, lv_binary(&runtime, ">", text, zero)));
+  assert(lv_truth(&runtime, lv_binary(&runtime, "<", zero, text)));
+  const lv_t punctuation = lv_text(&runtime, "&", false);
+  assert(lv_truth(&runtime, lv_binary(&runtime, "<=", punctuation, lv_float(0.0))));
+  assert(lv_truth(&runtime, lv_binary(&runtime, ">=", zero, punctuation)));
+  const lv_t number = lv_num(2);
+  assert(lv_truth(&runtime, lv_binary(&runtime, ">", lv_text(&runtime, "12", false), number)));
+  assert(lv_truth(&runtime, lv_binary(&runtime, "<", lv_text(&runtime, "12 ", false), number)));
+  assert(lv_truth(&runtime, lv_binary(&runtime, "=", lv_text(&runtime, "0", false), zero)));
+  const lv_t empty = lv_text(&runtime, "", false);
+  assert(lv_truth(&runtime, lv_binary(&runtime, "<", empty, zero)));
+  assert(!lv_truth(&runtime, lv_binary(&runtime, "=", empty, zero)));
+  assert(!runtime.failed && !runtime.script_error_count);
+}
+
 int main(void) {
   lv_init(&runtime, (lv_services_t){0}, NULL, NULL, 0, 42);
+  if (runtime.profile.version == 600)
+    check_d6_mixed_relations();
   lv_t properties = lv_list(&runtime, 0, NULL, true);
   lv_t missing = lv_index_get(&runtime, properties,
                              lv_text(&runtime, "optional", false));

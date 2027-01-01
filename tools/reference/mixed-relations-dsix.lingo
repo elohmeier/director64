@@ -1,0 +1,15 @@
+-- director64: fileio-functions
+-- Order nonnumeric text, numeric text, and numeric operands in Director 6.
+global out
+openXLib("XTRAS\FILEIO.X32")
+set out = new(xtra("fileio"))
+createFile(out, "C:\mixed-relations.txt")
+openFile(out, "C:\mixed-relations.txt", 2)
+set cases = [["sound", 0], ["&", 0], ["&", 0.0], ["", 0], ["12", 2], ["2", 12], ["9z", 10], ["0", 0], ["12 ", 2], ["sound", -1], [" 12", 2], ["12" & numToChar(9), 2], ["1.e1", 2], ["1e1", 2], ["0.25", 0.1], ["!", -1.5], ["0z", 0.1], [numToChar(9) & "12", 2]]
+repeat with caseNumber = 1 to count(cases)
+  set operands = getAt(cases, caseNumber)
+  set textValue = getAt(operands, 1)
+  set numericValue = getAt(operands, 2)
+  writeString(out, string([caseNumber, textValue > numericValue, textValue < numericValue, textValue >= numericValue, textValue <= numericValue, numericValue > textValue, numericValue < textValue, textValue = numericValue]) & RETURN)
+end repeat
+closeFile(out)

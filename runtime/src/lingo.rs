@@ -1837,7 +1837,7 @@ unsafe fn same_depth(r: *mut lv_runtime_t, a: lv_t, b: lv_t, depth: u32) -> bool
         let number = if ta == LV_NUMBER { a } else { b };
         let text = c_bytes(lv_cstr(r, if ta == LV_STRING { a } else { b }));
         if text.is_empty() {
-            return lv_numeric(number) == 0.0;
+            return (*r).profile.version != 600 && lv_numeric(number) == 0.0;
         }
         if let Some((parsed, end, _)) = parse_c_double(text) {
             return end == text.len() && parsed.is_finite() && lv_numeric(number) == parsed;
@@ -2292,48 +2292,46 @@ unsafe fn binary_op(r: *mut lv_runtime_t, op: u32, mut a: lv_t, mut b: lv_t) -> 
             || text_find(r, left_value, right_value, op == LB_BIN_STARTS) != 0;
         return lv_num(f64::from(u8::from(hit)));
     }
-    let mut text_order = (lv_type(a) == LV_STRING || lv_type(a) == LV_SYMBOL)
-        && (lv_type(b) == LV_STRING || lv_type(b) == LV_SYMBOL);
-    let mut number_text = [0 as c_char; 64];
-    if dg_p_d85(&(*r).profile)
-        && !text_order
-        && matches!(op, LB_BIN_LT | LB_BIN_GT | LB_BIN_LE | LB_BIN_GE)
-        && ((lv_type(a) == LV_STRING
-            && lv_type(b) == LV_NUMBER
-            && parse_number(lv_cstr(r, a)).is_none())
-            || (lv_type(b) == LV_STRING
-                && lv_type(a) == LV_NUMBER
-                && parse_number(lv_cstr(r, b)).is_none()))
-        && format_value(
-            r,
-            if lv_type(a) == LV_NUMBER { a } else { b },
-            number_text.as_mut_ptr(),
-            number_text.len(),
-            0,
-        )
-    {
-        text_order = true;
-    } else {
-        number_text[0] = 0;
-    }
-    if text_order {
-        let left_value = if lv_type(a) == LV_NUMBER {
-            lv_text(r, number_text.as_ptr(), false)
-        } else {
-            a
-        };
-        let right_value = if lv_type(b) == LV_NUMBER {
-            lv_text(r, number_text.as_ptr(), false)
-        } else {
-            b
-        };
-        let order = text_compare(r, left_value, right_value);
-        match op {
-            LB_BIN_LT => return lv_num(f64::from(u8::from(order < 0))),
-            LB_BIN_GT => return lv_num(f64::from(u8::from(order > 0))),
-            LB_BIN_LE => return lv_num(f64::from(u8::from(order <= 0))),
-            LB_BIN_GE => return lv_num(f64::from(u8::from(order >= 0))),
-            _ => {}
+    if matches!(op, LB_BIN_LT | LB_BIN_GT | LB_BIN_LE | LB_BIN_GE) {
+        let ta = lv_type(a);
+        let tb = lv_type(b);
+        let mut order = None;
+        if matches!(ta, LV_STRING | LV_SYMBOL) && matches!(tb, LV_STRING | LV_SYMBOL) {
+            order = Some(text_compare(r, a, b));
+        } else if (*r).profile.version == 600 || dg_p_d85(&(*r).profile) {
+            let mixed = match (ta, tb) {
+                (LV_STRING, LV_NUMBER) => Some((a, b, true)),
+                (LV_NUMBER, LV_STRING) => Some((b, a, false)),
+                _ => None,
+            };
+            if let Some((text, number, text_first)) = mixed {
+                let spelling = lv_cstr(r, text);
+                let numeric = if (*r).profile.version == 600 {
+                    let bytes = c_bytes(spelling);
+                    parse_c_double(bytes).is_some_and(|(_, end, range_error)| {
+                        end == bytes.len() && !range_error
+                    })
+                } else {
+                    parse_number(spelling).is_some()
+                };
+                if !numeric {
+                    let mut number_text = [0 as c_char; 64];
+                    if format_value(r, number, number_text.as_mut_ptr(), number_text.len(), 0) {
+                        let formatted = lv_text(r, number_text.as_ptr(), false);
+                        let text_order = text_compare(r, text, formatted);
+                        order = Some(if text_first { text_order } else { -text_order });
+                    }
+                }
+            }
+        }
+        if let Some(order) = order {
+            let result = match op {
+                LB_BIN_LT => order < 0,
+                LB_BIN_GT => order > 0,
+                LB_BIN_LE => order <= 0,
+                _ => order >= 0,
+            };
+            return lv_num(f64::from(u8::from(result)));
         }
     }
     let a_container = lv_type(a) == LV_LIST || lv_type(a) == LV_PROPLIST;
