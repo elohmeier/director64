@@ -1262,6 +1262,43 @@ def _capture_environment(capture: Path) -> tuple[str, bool, dict]:
     return env_label, native_windows, capture_meta
 
 
+def check_reference_progress(meta, replay, fps, original, port, samples):
+    """Stop before fitting offsets to a frozen projector or capture.
+
+    Repeated checkpoint screenshots alone are normal on a hub. Require a
+    continuous static stage across multiple inputs while the port moves
+    through distinct movies. The block threshold allows a moving pointer.
+    """
+    checkpoints = meta.get("checkpoints", [])
+    if len(checkpoints) < 3 or not checkpoints[0].get("sha256"):
+        return
+    if len({cp.get("sha256") for cp in checkpoints}) != 1:
+        return
+    start, end = checkpoints[0]["at_ms"], checkpoints[-1]["at_ms"]
+    inputs = [a for a in replay.get("actions", [])
+              if start <= a["at_ms"] <= end and a["type"] in ("button_down", "key")]
+    if end - start < 10_000 or len(inputs) < 2:
+        return
+    lo = math.ceil(start * fps / 1000)
+    hi = math.floor(end * fps / 1000) + 1
+    if hi <= lo + 1 or hi > min(len(original), len(port)):
+        return
+    if len({s["movie"] for s in samples if lo <= s["index"] < hi}) < 2:
+        return
+
+    def changed(frames, fraction):
+        first = frames[lo]
+        return any(np.count_nonzero(np.abs(frame - first) > 10) > first.size * fraction
+                   for frame in frames[lo + 1:hi])
+
+    if not changed(original, 0.01) and changed(port, 0.10):
+        raise ValueError(
+            f"stalled reference from {start / 1000:.1f}s to {end / 1000:.1f}s across "
+            f"{len(inputs)} inputs while the port changed movies. Inspect the original "
+            f"projector at checkpoint {checkpoints[0]['id']} before comparing timing."
+        )
+
+
 def visits(samples):
     segments = {}
     counts = {}
@@ -1406,6 +1443,8 @@ def compare(
     # movie gets its own offset near that estimate plus optional DTW refinement.
     p_small = small(port)
     o_small = small(original)
+    if not browser_capture:
+        check_reference_progress(capture_meta, replay, fps, o_small, p_small, samples)
     offset = best_offset(
         port,
         original,

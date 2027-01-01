@@ -442,3 +442,32 @@ def test_event_windows_include_score_and_media_edges():
     assert events[2] == ["input"] and events[4] == ["rewind"]
     assert events[6] == events[7] == ["video_playing"]
     assert events[9] == ["movie"] and {1, 2, 3, 10} <= windows
+
+
+def test_stalled_reference_requires_sustained_inactivity_and_port_progress():
+    from director64.validate.compare import check_reference_progress
+
+    meta = {"checkpoints": [
+        {"id": name, "at_ms": ms, "sha256": "same"}
+        for name, ms in zip(("first", "middle", "last"), (1000, 8000, 15000), strict=True)
+    ]}
+    actions = [{"type": "button_down", "at_ms": ms} for ms in (1200, 8200)]
+    samples = [{"movie": "one" if i < 10 else "two", "index": i} for i in range(16)]
+    original = np.zeros((16, 20, 20), dtype=np.float32)
+    original[3, :2, :2] = 255  # pointer
+    port = original.copy()
+    port[10:] = 160
+
+    def check():
+        check_reference_progress(meta, {"actions": actions}, 1, original, port, samples)
+
+    with pytest.raises(ValueError, match="stalled reference.*first"):
+        check()
+    original[5] = 200  # returned to the hub between identical screenshots
+    check()
+    original[5] = 0
+    actions.pop()
+    check()
+    actions.append({"type": "key", "at_ms": 8200})
+    port[:] = 0
+    check()
