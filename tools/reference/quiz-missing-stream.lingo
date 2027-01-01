@@ -1,0 +1,20 @@
+-- D7. Compare a known voice with an absent filename on the same channel.
+global out
+out = new(xtra("fileio"))
+out.createFile("C:\quiz-missing-stream.txt")
+out.openFile("C:\quiz-missing-stream.txt", 2)
+sound stop 4
+repeat with useVoice in [0, 1]
+  if useVoice then
+    sound playFile 4, "D:\DATA\STERNE\SOUND\01_X.SWA"
+    delay 3
+  end if
+  out.writeString(string([useVoice, "before", soundBusy(4)]) & RETURN)
+  sound playFile 4, "D:\DATA\STERNE\SOUND\00_X.SWA"
+  delay 3
+  out.writeString(string([useVoice, "after", soundBusy(4)]) & RETURN)
+  sound stop 4
+  delay 3
+  out.writeString(string([useVoice, "stopped", soundBusy(4)]) & RETURN)
+end repeat
+out.closeFile()

@@ -10,6 +10,8 @@ file = "Löwenzahn 7.iso"
 sha256 = "b1d146c2f036109c56dbf52b739b8571dd7681618d7ba4f5ed0906bc2a7cc15c"
 bytes = 700086272
 kind = "iso9660"
+# Both disc inventories and the repaired copy have 00 and 01a/b, no 00a/b.
+absent_streams = ["lexikon/sounds/l6_04b_00a", "lexikon/sounds/l6_04b_00b"]
 
 [[sources.repairs]]
 file = "Loewenzahn-7-repaired.iso"

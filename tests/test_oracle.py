@@ -155,3 +155,13 @@ def test_port_only_cannot_pass_on_skipped_ink_alone(tmp_path, monkeypatch):
     assert oracle.main(None, [*args, "--probe", "geometry-readback"]) == 0
     report = json.loads((output / "matrix.json").read_text())
     assert (report["passed"], report["skipped"], report["failed"]) == (1, 1, 0)
+
+
+def test_keyboard_focus_full_profiles_match_projector_release():
+    source = (repository() / "tools/reference/keyboard-focus.lingo").read_text()
+    for version in (700, 800):
+        result = run_probe_in_port(
+            source, director_version=version, extended_d6=True, full_engine=True
+        )
+        assert result["ok"], result["error"]
+        assert result["output"].splitlines() == ["-1", "-1", "DIRECTOR64_PROBE_COMPLETE"]

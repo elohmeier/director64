@@ -1,0 +1,26 @@
+-- D7. Compare a live behavior, member and location across an in-span rewind.
+global out, probeWindow
+out = new(xtra("fileio"))
+out.createFile("C:\quiz-rewind.txt")
+out.openFile("C:\quiz-rewind.txt", 2)
+probeWindow = window("director64-quiz")
+probeWindow.fileName = "D:\DATA\STERNE\QUIZ.DCR"
+probeWindow.open()
+tell probeWindow
+  go(412)
+  updateStage()
+  firstInstance = sprite(23).scriptInstanceList[1]
+  out.writeString(string([the frame, count(sprite(23).scriptInstanceList)]) & RETURN)
+  go(459)
+  updateStage()
+  sprite(23).loc = point(37, 83)
+  sprite(23).blend = 47
+  oldMember = sprite(23).memberNum
+  out.writeString(string([the frame, sprite(23).loc, sprite(23).blend]) & RETURN)
+  go(412)
+  updateStage()
+  out.writeString(string([the frame, sprite(23).loc, sprite(23).blend]) & RETURN)
+  out.writeString(string(firstInstance = sprite(23).scriptInstanceList[1]) & RETURN)
+  out.writeString(string(oldMember = sprite(23).memberNum) & RETURN)
+end tell
+out.closeFile()

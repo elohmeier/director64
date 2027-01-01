@@ -1,0 +1,10 @@
+-- director64: fileio-functions
+global out
+openXLib("XTRAS\FILEIO.X32")
+set out = new(xtra("fileio"))
+createFile(out, "C:\keyboard-focus-dsix.txt")
+openFile(out, "C:\keyboard-focus-dsix.txt", 2)
+writeString(out, string(the keyboardFocusSprite) & RETURN)
+set the keyboardFocusSprite to -1
+writeString(out, string(the keyboardFocusSprite) & RETURN)
+closeFile(out)

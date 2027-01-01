@@ -108,6 +108,21 @@ int main(void) {
   assert(!busy && !starts && !stops && lookups == 1);
   assert(!director.sound_puppet[0] && !director.linked_sound_owner[0]);
 
+  // D7 quiz-missing-stream.lingo continues past an absent voice on an
+  // idle channel. An unexplained package miss remains a hard failure.
+  dg_profile_t profile = director.profile;
+  profile.version = 700;
+  profile.full_engine = true;
+  profile.d85 = false;
+  dg_set_profile(&director, profile);
+  play(1,"@:Sounds:absent-from-source.aif");
+  assert(!values.failed && !values.script_error_count);
+  assert(!busy && !starts && !stops && lookups == 2);
+  play(1,"@:Sounds:missing-title.aif");
+  assert(values.failed && strstr(values.error,"missing packaged streamed sound"));
+
+  boot();
+  play(1,"@:Sounds:absent-from-source.aif");
   // An unexplained package miss still reports a completeness failure.
   play(1,"@:Sounds:title.aif");
   play(1,"@:Sounds:missing-title.aif");

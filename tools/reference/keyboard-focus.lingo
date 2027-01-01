@@ -1,0 +1,8 @@
+-- Read the initial focus and release it as a hidden input field does.
+out = new(xtra("fileio"))
+out.createFile("C:\keyboard-focus.txt")
+out.openFile("C:\keyboard-focus.txt", 2)
+out.writeString(string(the keyboardFocusSprite) & RETURN)
+set the keyboardFocusSprite to -1
+out.writeString(string(the keyboardFocusSprite) & RETURN)
+out.closeFile()

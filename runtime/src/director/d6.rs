@@ -517,7 +517,7 @@ pub unsafe extern "C" fn d6_get(
                 *out = lv_num(0.0);
                 return true;
             }
-            if dg_p_d10_family(&(*d).profile) && ln == LN_KEYBOARDFOCUSSPRITE {
+            if dg_p_d10(&(*d).profile) && ln == LN_KEYBOARDFOCUSSPRITE {
                 *out = lv_num(if (*d).keyboard_focus != 0 {
                     f64::from((*d).keyboard_focus)
                 } else {
@@ -622,7 +622,7 @@ pub unsafe extern "C" fn d6_set(
         let r = (*d).values;
         let ln = lv_name_id(r, name);
         let otype = lv_type(owner);
-        if dg_p_d10_family(&(*d).profile) && otype == LV_VOID && ln == LN_KEYBOARDFOCUSSPRITE {
+        if dg_p_d10(&(*d).profile) && otype == LV_VOID && ln == LN_KEYBOARDFOCUSSPRITE {
             let n = lv_integer(r, value);
             (*d).keyboard_focus = if n > 0 && (n as u32) < DG_SPRITES {
                 n as u32

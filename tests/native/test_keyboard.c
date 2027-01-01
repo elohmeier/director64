@@ -139,6 +139,23 @@ int main(void) {
   d.text_key=8;d.text_key_code=51;
   key(true);key(false);
   assert(hook_calls==1 && movie_calls==2 && !r.failed);
+  // The earlier full-engine profiles also support keyboardFocusSprite.
+  // Set and release via Lingo so this exercises the property dispatch gates.
+  for (int version = 600; version <= 800; version += 100) {
+    dg_init_profile(&d, &r, dg_profile_make(version, true, true),
+                    (dg_platform_t){0}, NULL, NULL, 0, 1);
+    assert(dg_enter(&d, &movie, 1, NULL, 0));
+    sprite_calls = frame_calls = movie_calls = 0;
+    tick();
+    lv_set(&r, NULL, "keyboardfocussprite", (lv_t){0}, lv_num(1));
+    key(true);
+    key(false);
+    assert(sprite_calls == 2 && frame_calls == 2 && movie_calls == 2);
+    lv_set(&r, NULL, "keyboardfocussprite", (lv_t){0}, lv_num(-1));
+    key(true);
+    key(false);
+    assert(sprite_calls == 2 && frame_calls == 4 && movie_calls == 4);
+  }
   puts("keyboard: focused text, yielding pass/consume hierarchy, release and "
        "movie reset passed");
 }

@@ -52,7 +52,7 @@ use crate::c_abi::{
     LN_UPDATESTAGE, LN_VISIBLE,
     LN_VOLUME, LN_WIDTH, LN_WITHIN, LN_XTRA, LN_ZOOMBOX, LV_CALL, LV_CASTLIB, LV_COLOR, LV_FIELD, LV_FILE,
     LV_IMAGE, LV_INSTANCE, LV_LIST, LV_LOCALS, LV_MEMBER, LV_NUMBER, LV_PROPLIST, LV_RETURN,
-    LV_SCRIPT, LV_SOUND, LV_SPRITE, LV_STRING, LV_SYMBOL, LV_VOID, LV_XTRA, begin_transition,
+    LV_SCRIPT, LV_SOUND, LV_SPRITE, LV_STRING, LV_SYMBOL, LV_VOID, LV_WINDOW, LV_XTRA, begin_transition,
     d5_call, d5_get, d5_media_init, d5_set, d6_call, d6_get, d6_set, d10_call, d10_castlib,
     d10_flash_get, d10_flash_set, d10_get, d10_path_base, d10_set, d10_swap_member, dg_apply_spec,
     dg_behavior_property, dg_bounds, dg_button_hilite, dg_button_kind, dg_button_set_hilite,
@@ -1393,6 +1393,25 @@ pub unsafe extern "C" fn dg_set_value(
         if dg_p_d5(&(*d).profile) && d5_set(d, name, owner, value) {
             return;
         }
+        // D6 exposes the stage as window zero. Its bgColor and the
+        // stageColor property share palette lookup and the rendered color.
+        if (modern && otype == LV_VOID && ln == LN_STAGECOLOR)
+            || (d10 && (*d).profile.version == 600 && otype == LV_WINDOW
+                && lv_id(owner) == 0 && ln == LN_BGCOLOR)
+        {
+            let color = lv_integer(r, value) as u32;
+            let pal = dg_stage_palette(d);
+            let rgb = if lv_type(value) == LV_COLOR || color > 255 || pal.is_null() {
+                color & 0xffffff
+            } else {
+                *pal.add(color as usize)
+            };
+            if (*d).stage_color != rgb {
+                (*d).stage_color = rgb;
+                (*d).visual_revision = (*d).visual_revision.wrapping_add(1);
+            }
+            return;
+        }
         if d10 && (swa_set(d, name, owner, value) || d10_set(d, name, owner, value)) {
             return;
         }
@@ -1418,17 +1437,6 @@ pub unsafe extern "C" fn dg_set_value(
                 }
                 if ln == LN_SEARCHPATHS {
                     (*r).roots[0] = value;
-                    return;
-                }
-                if ln == LN_STAGECOLOR {
-                    let color = lv_integer(r, value) as u32;
-                    let pal = dg_stage_palette(d);
-                    (*d).stage_color = if lv_type(value) == LV_COLOR || color > 255 || pal.is_null()
-                    {
-                        color & 0xffffff
-                    } else {
-                        *pal.add(color as usize)
-                    };
                     return;
                 }
             }

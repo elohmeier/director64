@@ -3370,6 +3370,22 @@ unsafe fn advance_frame_serial(d: *mut dg_runtime_t) {
     }
 }
 
+fn tracks_sprite_spans(profile: &dg_profile_t) -> bool {
+    dg_p_d85(profile) || profile.version == 700
+}
+
+// A rewind rebuilds the score from frame one, replaying historical
+// DG_SPAN markers. Cleanup and attachment must agree about the live span.
+fn same_sprite_span(
+    profile: &dg_profile_t,
+    current: u16,
+    target: u16,
+    live: *const dg_behavior_t,
+    authored: *const dg_behavior_t,
+) -> bool {
+    tracks_sprite_spans(profile) && target != 0 && current == target && live == authored
+}
+
 unsafe fn seek_now(d: *mut dg_runtime_t, mut frame: u32) -> bool {
     unsafe {
         let modern = dg_p_modern(&(*d).profile);
@@ -3526,7 +3542,7 @@ unsafe fn seek_now(d: *mut dg_runtime_t, mut frame: u32) -> bool {
                 if ch >= 6 {
                     let ci = (ch - 5) as usize;
                     (*d).seek_changed[ci] |= delta.mask | (DG_TOUCHED as u16);
-                    if d85 && (u32::from(delta.mask) & DG_SPAN) != 0 {
+                    if tracks_sprite_spans(&(*d).profile) && (u32::from(delta.mask) & DG_SPAN) != 0 {
                         (*d).seek_span[ci] = f as u16;
                     }
                 }
@@ -3565,16 +3581,18 @@ unsafe fn seek_now(d: *mut dg_runtime_t, mut frame: u32) -> bool {
             let mut span_kept = false;
             if modern {
                 if extended {
-                    let mut new_span = (u32::from((*d).seek_changed[idx]) & DG_SPAN) != 0;
-                    if d85
-                        && new_span
-                        && (*d).seek_span[idx] == (*d).span_start[idx]
-                        && (*s).value.behaviors == (*v).behaviors
-                    {
-                        new_span = false;
-                        span_kept = rewind;
-                    }
-                    if d85
+                    let marked = (u32::from((*d).seek_changed[idx]) & DG_SPAN) != 0;
+                    let continued = marked && same_sprite_span(
+                        &(*d).profile,
+                        (*d).span_start[idx],
+                        (*d).seek_span[idx],
+                        (*s).value.behaviors,
+                        (*v).behaviors,
+                    );
+                    let new_span = marked && !continued;
+                    // D7 projector evidence covers sprites with live behaviors.
+                    span_kept = rewind && continued && (d85 || (*v).behavior_count != 0);
+                    if tracks_sprite_spans(&(*d).profile)
                         && (new_span || (*v).type_ == 0 || (*s).value.behaviors != (*v).behaviors)
                     {
                         (*d).span_start[idx] = if new_span && (*v).type_ != 0 {
@@ -4555,7 +4573,7 @@ pub unsafe extern "C" fn dg_enter(
             );
         }
         core::ptr::write_bytes((*d).seek_changed.as_mut_ptr(), 0, (*d).seek_changed.len());
-        if d85 {
+        if tracks_sprite_spans(&(*d).profile) {
             core::ptr::write_bytes((*d).span_start.as_mut_ptr(), 0, (*d).span_start.len());
         }
         for i in 0..count as usize {
@@ -5370,14 +5388,13 @@ unsafe fn d6_queue_cleanup(
                 continue;
             }
             if !movie {
-                let mut new_span = target_span[idx] != 0;
-                if d85
-                    && new_span
-                    && target_span[idx] == (*d).span_start[idx]
-                    && (*d).sprites[idx].value.behaviors == target[idx]
-                {
-                    new_span = false;
-                }
+                let new_span = target_span[idx] != 0 && !same_sprite_span(
+                    &(*d).profile,
+                    (*d).span_start[idx],
+                    target_span[idx],
+                    (*d).sprites[idx].value.behaviors,
+                    target[idx],
+                );
                 if (*d).sprites[idx].value.behaviors == target[idx]
                     && !(new_span && target_count[idx] != 0)
                 {

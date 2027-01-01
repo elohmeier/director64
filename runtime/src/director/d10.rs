@@ -9,7 +9,7 @@ use crate::c_abi::{
     DG_AMP_ROOT, DG_BEHAVIOR_ROOT, DG_FIELD_TEXT_ROOT, DG_FILES, DG_FLASH_OBJECTS, DG_FLASH_ROOT,
     DG_SOUND_CHANNELS, DG_SOUND_QUEUE, DG_SPRITES, DG_TIMEOUT_ROOT, DG_TIMEOUTS, LN__LEVEL0,
     LN__ROOT, LN_ABBRDATE, LN_ACTIVEXCONTROLQUERY, LN_ACTORLIST, LN_ALERTHOOK, LN_ALIGNMENT,
-    LN_AMPVALUE, LN_APPLICATIONNAME, LN_BAACTIVEWINDOW, LN_BAADMINISTRATOR, LN_BACOPYFILE,
+    LN_AMPVALUE, LN_APPLICATIONNAME, LN_BAACTIVEWINDOW, LN_BAADMINISTRATOR, LN_BGCOLOR, LN_BACOPYFILE,
     LN_BACOPYFILEPROGRESS, LN_BACPUINFO, LN_BACREATEFOLDER, LN_BADELETEFILE, LN_BADELETEFOLDER,
     LN_BADISABLEMOUSE, LN_BADISKINFO, LN_BAFILEAGE, LN_BAFILEATTRIBUTES, LN_BAFILEEXISTS,
     LN_BAFILELIST, LN_BAFILEPERMISSIONS, LN_BAFINDDRIVE, LN_BAFINDWINDOW, LN_BAFLUSHINI,
@@ -364,9 +364,10 @@ pub unsafe extern "C" fn dg_play_stream_path(
             virtual_name.as_ptr()
         };
         if resolved.is_null() || *resolved == 0 {
-            // The resolver marks a name verified absent from the source with
-            // an empty string. Director 8.5 leaves the channel untouched.
-            if !resolved.is_null() && dg_p_d85(&(*d).profile) {
+            // Only an exact, edition-verified absence returns an empty string.
+            // D7 continues past the missing quiz voice. D8.5 also demonstrably
+            // keeps a playing channel busy. A null result is a package error.
+            if !resolved.is_null() && (dg_p_d85(&(*d).profile) || (*d).profile.version == 700) {
                 return true;
             }
             dg_error(
@@ -2849,6 +2850,14 @@ pub unsafe extern "C" fn d10_get(
         }
         if lv_id(owner) == 0 && (*d).profile.version == 600 {
             return match ln {
+                LN_BGCOLOR => {
+                    *out = lv_make(LV_COLOR, (*d).stage_color as i32);
+                    true
+                }
+                LN_IMAGE | LN_PICTURE => {
+                    *out = lv_make(LV_IMAGE, 0);
+                    true
+                }
                 LN_RECT | LN_DRAWRECT | LN_SOURCERECT => {
                     *out = lv_rect(
                         r, 0.0, 0.0, f64::from((*d).profile.stage_width),

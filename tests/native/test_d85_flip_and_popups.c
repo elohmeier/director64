@@ -502,6 +502,44 @@ int main(void) {
   assert(frame_begin_count == 2 && frame_end_count == 1);
   assert(anc_begin_count == 2 && anc_end_count == 1);
 
+  // D7 projector keeps a scripted sprite's instance, location and blend
+  // on a rewind inside a span. Reusing the script in another span restarts it.
+  dg_films_dispose(&director);
+  dg_init_profile(&director, &values, dg_profile_make(700, true, true),
+                  (dg_platform_t){0}, NULL, NULL, 0, 42);
+  span_begin_count = span_end_count = 0;
+  dg_movie_t quiz = movie;
+  const dg_frame_t span_frames[] = {{0}, {0}, {0}, {0}, {7, 1}, {0}, {10, 1}, {12, 1}};
+  quiz.frames = span_frames;
+  assert(dg_enter(&director, &quiz, 5, NULL, 0));
+  assert(dg_service(&director, DG_SERVICE_BUDGET));
+  assert(dg_seek(&director, 6));
+  assert(dg_service(&director, DG_SERVICE_BUDGET));
+  lv_t sprite = lv_make(LV_SPRITE, 7);
+  lv_t instances = values.roots[DG_BEHAVIOR_ROOT + 7];
+  lv_set(&values, NULL, "locH", sprite, lv_num(37));
+  lv_set(&values, NULL, "blend", sprite, lv_num(47));
+  for (int i = 0; i < 2; i++) {
+    assert(dg_seek(&director, 5));
+    assert(dg_service(&director, DG_SERVICE_BUDGET));
+    assert(!values.failed);
+    assert(span_begin_count == 1 && span_end_count == 0);
+    assert(values.roots[DG_BEHAVIOR_ROOT + 7] == instances);
+    assert(lv_get(&values, NULL, "locH", sprite) == lv_num(37));
+    assert(lv_get(&values, NULL, "blend", sprite) == lv_num(47));
+  }
+  assert(dg_seek(&director, 8));
+  assert(dg_service(&director, DG_SERVICE_BUDGET));
+  assert(span_begin_count == 2 && span_end_count == 1);
+  assert(lv_get(&values, NULL, "blend", sprite) == lv_num(100));
+  assert(dg_seek(&director, 5));
+  assert(dg_service(&director, DG_SERVICE_BUDGET));
+  assert(span_begin_count == 3 && span_end_count == 2);
+  assert(dg_seek(&director, 7));
+  assert(dg_service(&director, DG_SERVICE_BUDGET));
+  assert(span_begin_count == 3 && span_end_count == 3);
+  assert(!values.failed);
+
   wc_release(&compositor);
   dg_films_dispose(&director);
   puts("Director 8.5 flipH/flipV bounds, score/film flips, text stretch, span/frame/ancestor endSprite, proplist call and mouseDownScript stopEvent passed");

@@ -502,6 +502,52 @@ within one capture. Birthday's `player-registration` (typed name, both
 bedroom scenes) shows none either. Source-free tests cover offset recovery,
 phase jitter and a missing static object (`tests/test_compare.py`).
 
+## Full-engine profiles and score rewinds
+
+These probes ran with unmodified projectors in Debian Wine 8.0. Use the
+Windows 7 compatibility setting except for the D6 experiment below.
+The observations cover Wine only.
+
+```sh
+for probe in keyboard-focus quiz-rewind biotope-rewind quiz-missing-stream stream-empty-control; do
+  uv run --locked director64 reference --game loewenzahn-4 \
+    --unmodified --windows-version win7 --experiment "$probe"
+done
+uv run --locked director64 reference --game loewenzahn-5 \
+  --unmodified --windows-version win7 --experiment keyboard-focus
+uv run --locked director64 reference --game loewenzahn-7 \
+  --unmodified --windows-version win7 --experiment stream-empty-control
+uv run --locked director64 reference --game loewenzahn-2 \
+  --unmodified --windows-version win95 --experiment keyboard-focus-dsix
+```
+
+* Löwenzahn 4 loaded LOEWE4.EXE with dirapi.dll and iml32.dll 7.0.2r85.
+  Löwenzahn 5 loaded LWENZAHN.EXE with both DLLs at 8.0r187. Both returned
+  `-1` for initial keyboard focus and after setting it to `-1`. The D6 probe
+  on WIN95.EXE 6.0.2r32 did not complete. D6 full focus assignment, release
+  and event delivery have synthetic port tests only.
+* On D7, the quiz probe seeks sprite 23 through frames 412, 459 and 412.
+  The biotope probe uses sprite 7 and frames 3, 21 and 3. Both start with
+  one instance. After assigning location (37, 83) and blend 47 on the second
+  frame, both values survive the rewind. Instance and member comparisons
+  each return 1. This covers scripted sprites on the tested spans. The native
+  contract also checks a gap and different spans sharing a script. ScummVM
+  at clean revision `41ac2b31847622d0662d22c03fe6979e3b43cfbc` considers
+  frame ranges and existing instances in `engines/director/lingo/lingo-events.cpp`.
+  The projector probes establish the behavior used here.
+* Both primary and Joliet directory inventories for Löwenzahn 4 start the
+  numbered quiz voices at 01. The autumn answer uses a different spelling
+  from its lookup list and can request 00. The D7 projector continued after
+  that request and reported an idle channel. The positive controls also
+  reported idle, so preservation of a busy channel on D7 remains unverified.
+* Löwenzahn 7 loaded DIRAPI.DLL and IML32.DLL 8.5.1r104 despite its
+  LOEWE_7.EXE reporting 8.0Gr187. For an absent file on the synthetic tone
+  channel, the stopped, playing, post-request and stopped readings were
+  0, 1, 1, 0. Both original and repaired disc inventories lack the numbered
+  00a and 00b photo glossary cues. Exact names are scoped to the pinned
+  source. An available packaged stream takes precedence and an unknown
+  package lookup still fails.
+
 ## Original Director evidence
 
 ```sh

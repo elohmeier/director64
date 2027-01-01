@@ -2,8 +2,7 @@
 //!
 //! Parses `runtime/spec/api.toml` directly and invokes every allowed `the.get`,
 //! `the.set`, `receiver.*.get`, and `receiver.*.set` property against real
-//! `dg_runtime_t` instances across all 7 Director profiles (`D5`, `D6-plain`,
-//! `D6-ext`, `D7`, `D8`, `D8.5`, `D10`).
+//! `dg_runtime_t` instances across all catalogued Director profiles.
 //!
 //! Any entry that `api.toml` claims is supported on a profile MUST NOT trigger
 //! an unimplemented-property runtime failure on that profile.
@@ -38,6 +37,9 @@ const PROFILES: &[ProfileSpec] = &[
     ProfileSpec { label: "D8", version: 800, extended: false, full_engine: false, d85: false },
     ProfileSpec { label: "D8.5", version: 850, extended: true, full_engine: false, d85: true },
     ProfileSpec { label: "D10", version: 1000, extended: true, full_engine: false, d85: false },
+    ProfileSpec { label: "D6-full", version: 600, extended: true, full_engine: true, d85: false },
+    ProfileSpec { label: "D7-full", version: 700, extended: true, full_engine: true, d85: false },
+    ProfileSpec { label: "D8-full", version: 800, extended: true, full_engine: true, d85: false },
 ];
 
 fn gate_allows(gate: &str, p: &ProfileSpec) -> bool {
@@ -400,14 +402,16 @@ fn api_spec_profile_gates_match_rust_runtime() {
             let flash_sprite_val = lv_make(LV_SPRITE, 11);
             let color_val = lv_make(LV_COLOR, 0x112233);
             let sound_val = lv_make(LV_SOUND, 1);
-            let window_val = lv_make(LV_WINDOW, 0);
+            // Window 0 is the D6 stage. The first secondary window is 1.
+            let window_val = lv_make(LV_WINDOW, 1);
             let timeout_val = lv_make(LV_TIMEOUT, 1);
             r.failed = false;
-            let stage_val = lv_get(&mut *r, core::ptr::null_mut(), c"stage".as_ptr(), 0);
-            let stage_val = if r.failed || stage_val == 0 {
-                lv_make(LV_WINDOW, 0)
+            let stage_val = if gate_allows("modern", p) {
+                let stage = lv_get(&mut *r, core::ptr::null_mut(), c"stage".as_ptr(), 0);
+                assert!(!r.failed && stage != 0, "missing stage on {}", p.label);
+                Some(stage)
             } else {
-                stage_val
+                None
             };
             let castlib_val = lv_make(LV_CASTLIB, 1);
             let script_val = lv_make(LV_SCRIPT, m1.id as i32);
@@ -429,6 +433,28 @@ fn api_spec_profile_gates_match_rust_runtime() {
             } else {
                 lv_make(LV_IMAGE, 1)
             };
+
+            if p.full_engine || p.version >= 850 {
+                let focus = c"keyboardfocussprite".as_ptr();
+                let f = core::ptr::null_mut();
+                for channel in [10, -1] {
+                    lv_set(&mut *r, f, focus, 0, lv_num(f64::from(channel)));
+                    let value = lv_get(&mut *r, f, focus, 0);
+                    assert!(!r.failed && value == lv_num(f64::from(channel)), "focus on {}", p.label);
+                }
+            }
+            if p.version == 600 && p.full_engine {
+                let f = core::ptr::null_mut();
+                let stage_val = stage_val.unwrap();
+                assert_eq!(stage_val, lv_make(LV_WINDOW, 0));
+                lv_set(&mut *r, f, c"bgcolor".as_ptr(), stage_val, color_val);
+                assert_eq!(lv_get(&mut *r, f, c"bgcolor".as_ptr(), stage_val), color_val);
+                assert_eq!(d.stage_color, 0x112233);
+                for name in [c"image", c"picture"] {
+                    assert_eq!(lv_get(&mut *r, f, name.as_ptr(), stage_val), lv_make(LV_IMAGE, 0));
+                }
+                assert!(!r.failed);
+            }
 
             // 1. Check the.get
             for (prop, gate) in &spec.the_get {
@@ -541,7 +567,7 @@ fn api_spec_profile_gates_match_rust_runtime() {
                     "sound" => Some(sound_val),
                     "window" => Some(window_val),
                     "timeout" => Some(timeout_val),
-                    "stage" => Some(stage_val),
+                    "stage" => stage_val,
                     "castlib" => Some(castlib_val),
                     "script" => Some(script_val),
                     "xtra" => Some(xtra_val),
