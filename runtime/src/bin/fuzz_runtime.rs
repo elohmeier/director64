@@ -98,6 +98,44 @@ mod native {
         Ok(())
     }
 
+    // Compare the loader's rendered pixels to generated opaque RGBA source
+    // values. Keep the seed reproducible across machines and both profiles.
+    fn generated_images(seconds: u64) {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let mut seed = 0xD641u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            seed
+        };
+        let mut cases = 0;
+        while cases < 128 || start.elapsed() < Duration::from_secs(seconds) {
+            let w = 1 + (next() >> 24) % 31;
+            let h = 1 + (next() >> 24) % 31;
+            let len = 32 + 4 * w * h;
+            let mut image = vec![0u8; len as usize];
+            image[..4].copy_from_slice(b"FDI2");
+            image[4..8].copy_from_slice(&len.to_be_bytes());
+            image[8..10].copy_from_slice(&(w as u16).to_be_bytes());
+            image[10..12].copy_from_slice(&(h as u16).to_be_bytes());
+            let mut pixels = vec![0u32; (w * h) as usize];
+            for px in image[32..].chunks_exact_mut(4) {
+                px.copy_from_slice(&(next() | 0xff000000).to_le_bytes());
+            }
+            for modern in [false, true] {
+                assert!(unsafe {
+                    wc_decode_v(modern, false, modern, image.as_ptr(), len, w, h, 0,
+                        pixels.as_mut_ptr(), core::ptr::null_mut())
+                }, "case {cases}");
+                for (i, px) in image[32..].chunks_exact(4).enumerate() {
+                    assert_eq!(pixels[i].to_le_bytes(), px, "case {cases} pixel {i}");
+                }
+            }
+            cases += 1;
+        }
+        println!("{cases} generated RGBA images checked in both profiles");
+    }
+
     pub fn run() -> ExitCode {
         let args: Vec<_> = std::env::args_os().skip(1).collect();
         if args.is_empty() {
@@ -108,6 +146,9 @@ mod native {
             }
             fuzz_one_input(&buf);
             return ExitCode::SUCCESS;
+        }
+        if let Ok(seconds) = std::env::var("FUZZ_SECONDS") {
+            generated_images(seconds.parse().expect("FUZZ_SECONDS must be an unsigned integer"));
         }
         for arg in args {
             if let Err(err) = run_path(Path::new(&arg)) {

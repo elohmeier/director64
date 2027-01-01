@@ -27,6 +27,8 @@ jobs:
       - uses: jdx/mise-action@v3
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -34,19 +36,16 @@ jobs:
 
       - name: Install dependencies
         run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl-dev libgles-dev
           npm ci --ignore-scripts
           uv sync --locked
 
       # The host pipeline's tests run the bytecode compiler binary.
       - name: Test
         run: |
-          cargo build --release --locked --manifest-path compiler/Cargo.toml
-          cargo test --release --locked --manifest-path compiler/Cargo.toml
-          uv run --locked ruff check src tests games
-          uv run --locked pytest -q
-          node --test tests/node/*.test.mjs
-          .mise-tasks/test-native
-          .mise-tasks/test-android-host
+          mise run check
+          cargo test --release --locked --manifest-path platforms/android/rust/Cargo.toml --features gl-headless --bin gles_parity
       - name: Runtime sanitizers and renderer equivalence
         run: |
           CC=clang .mise-tasks/test-sanitize
@@ -56,3 +55,13 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           .mise-tasks/test-browser
+
+  rust-asan:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@nightly
+      - name: Instrument the Rust runtime
+        env:
+          RUSTFLAGS: -Zsanitizer=address
+        run: cargo test --locked --manifest-path runtime/Cargo.toml --target x86_64-unknown-linux-gnu --lib

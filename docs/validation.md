@@ -15,19 +15,17 @@ publishes artifacts or connects a projector automatically.
 mise run check
 mise run test-sanitize
 mise run test-mutations
-mise run fuzz-native                 # bounded 15 seconds per D6/D8.5 corpus
+mise run fuzz-native                 # bounded 15 seconds of generated image checks
 FUZZ_SECONDS=120 mise run fuzz-native
 npx playwright install chromium      # once, after npm ci
 mise run test-browser
 ```
 
-`test-sanitize` checks native rendering, film/Flash ownership and lifecycle with
-ASan/UBSan. `fuzz-native` instruments package loading and image decoding with
-libFuzzer, ASan and UBSan. Its seeds are generated synthetic packages/images.
-Separate D6 and D8.5 runs exercise both package layouts. The modern seed comes
-from the real Rust writer/C loader fixture and includes vector, transition and
-rich-text sections, so those readers start with valid structured inputs.
-Crashes retain the reproducer under `build/validation/native-fuzz/`.
+`test-sanitize` instruments native C contract callers with ASan/UBSan.
+Hosted CI also runs the Rust library tests with Rust AddressSanitizer.
+`fuzz-native` replays synthetic D6 and D8.5 fixtures, then generates valid
+RGBA images and checks every decoded pixel in both profiles. Set
+`FUZZ_SECONDS` to change the generation budget.
 
 `test-mutations` compiles isolated source copies with deliberately broken stage
 bounds, scene-cache invalidation, popup blend ownership, film clipping, idle

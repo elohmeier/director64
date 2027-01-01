@@ -31,4 +31,4 @@ modern.mkdir(exist_ok=True)
 for name in ("FDI1", "FDI2"):
     (modern / name).write_bytes((folder / "corpus" / name).read_bytes())
 PY
-runtime/target/release/fuzz_runtime build/validation/native-fuzz/corpus build/validation/native-fuzz/corpus-modern
+FUZZ_SECONDS="${FUZZ_SECONDS:-15}" runtime/target/release/fuzz_runtime build/validation/native-fuzz/corpus build/validation/native-fuzz/corpus-modern
