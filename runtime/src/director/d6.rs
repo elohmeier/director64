@@ -742,7 +742,7 @@ pub unsafe extern "C" fn d6_save_cast(d: *mut dg_runtime_t, cast: *const dg_cast
             return false;
         }
         let mut store_name = (*(*movie).code).name;
-        if dg_p_d10_family(&(*d).profile) {
+        if dg_p_d10(&(*d).profile) {
             let store = d10_cast_store(d, u32::from((*cast).file));
             if !store.is_null() {
                 store_name = store;
@@ -917,7 +917,7 @@ pub unsafe extern "C" fn d6_restore_casts(d: *mut dg_runtime_t) {
                 (*d).restored_casts[file] = true;
                 let movie = dg_loaded(d, file as u32);
                 if !movie.is_null() {
-                    let store = if dg_p_d10_family(&(*d).profile) {
+                    let store = if dg_p_d10(&(*d).profile) {
                         d10_cast_store(d, file as u32)
                     } else {
                         core::ptr::null()

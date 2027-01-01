@@ -6,13 +6,14 @@ static dg_runtime_t d;
 static lv_runtime_t r;
 static unsigned char saved[65001];
 static unsigned saved_length, visits;
+static const char *expected_save = "DATA.CXT";
 static bool read_save(void *ctx,const char *name,char *out,unsigned cap,unsigned *length) {
   (void)ctx;
   if(strcmp(name,"DATA.CXT") || !saved_length)return false;
   assert(saved_length<cap);memcpy(out,saved,saved_length);*length=saved_length;return true;
 }
 static bool write_save(void *ctx,const char *name,const char *data,unsigned length) {
-  (void)ctx;assert(!strcmp(name,"DATA.CXT") && length<sizeof(saved));
+  (void)ctx;assert(!strcmp(name,expected_save) && length<sizeof(saved));
   memcpy(saved,data,length);saved_length=length;return true;
 }
 static lv_flow_t delayed(lv_runtime_t *v,lv_frame_t *f) {
@@ -140,6 +141,18 @@ static void save_contract(void) {
   d.sprites[1].value.member=0x210003;
   assert(dg_edit_text(&d,1,"TEST") && !dg_edit_text(&d,1,"too long player name here"));
   assert(!dg_edit_text(&d,2,"TEST"));
+  if (d.profile.full_engine) {
+    // SetMouseXtra's Windows library and screen coordinates, corroborated
+    // by ScummVM 41ac2b31847622d0662d22c03fe6979e3b43cfbc, setmouse.cpp.
+    lv_t sm = lv_text(&r,"C:\\DATA\\Xtras\\SMXTRA",false);
+    call("openxlib",1,&sm);
+    call("setmouse",2,(lv_t[]){lv_num(119),lv_num(218)});
+    assert(d.mouse_x == 119 && d.mouse_y == 218 && !d.mouse_hit_valid);
+    expected_save = "Drawing";
+    call("save",2,(lv_t[]){cast,lv_text(&r,"C:\\Drawing.cst",false)});
+    assert(saved_length > 8);
+    expected_save = "DATA.CXT";
+  }
   saved[6]=255;assert(!boot() && r.failed);
 }
 int main(void) {

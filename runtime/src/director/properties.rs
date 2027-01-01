@@ -4115,6 +4115,7 @@ pub unsafe extern "C" fn dg_call_value(
             let raw = lv_cstr(r, args[0]);
             let lib = dg_basename(raw);
             if !cstr_eq_ci(lib, b"fileio")
+                && !(dg_p_d10(&(*d).profile) && cstr_eq_ci(lib, b"smxtra"))
                 && !cstr_eq_ci(lib, b"fileio.x32")
                 && !cstr_eq_ci(lib, b"fileio.dll")
                 && !cstr_eq_ci(lib, b"filextra")
