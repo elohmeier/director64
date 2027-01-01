@@ -1636,6 +1636,9 @@ unsafe fn reference_value(
                     cast = 1 + (member >> 17);
                     member &= 131071;
                 }
+            } else if (*d).profile.version == 1000 && member >= 131072 && 1 + (member >> 17) == cast {
+                // A member's packed number can be paired with its own castLibNum.
+                member &= 131071;
             }
         }
         let referenced_type = if ln == LN_FIELD {

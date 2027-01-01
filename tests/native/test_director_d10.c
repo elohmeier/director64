@@ -202,6 +202,15 @@ int main(void) {
  assert(!r.failed);
  call("puppettransition",1,(lv_t[]){lv_num(9)});
  assert(!r.failed && d.transition_type==9 && d.transition_duration==15);
+ lv_t packed=lv_reference(&r,"member",lv_num(131082),lv_num(2));
+ assert(!r.failed && lv_type(packed)==LV_MEMBER && lv_id(packed)==0x22000a);
+ lv_t dynamic=lv_make(LV_SPRITE, 8);
+ lv_t behaviors=lv_list(&r,0,NULL,false);
+ lv_set(&r,NULL,"scriptinstancelist",dynamic,behaviors);
+ lv_t added=lv_instance(&r,lv_make(LV_SCRIPT,0x210001));
+ call("append",2,(lv_t[]){behaviors,added});
+ assert(!r.failed && lv_numeric(lv_get(&r,NULL,"spritenum",added))==8);
+ lv_set(&r,NULL,"scriptinstancelist",dynamic,lv_list(&r,0,NULL,false));
  lv_t sprite=lv_make(LV_SPRITE, 1);
  lv_set(&r,NULL,"membernum",sprite,lv_num(10));
  assert(!r.failed && d.sprites[1].value.member==0x21000a);

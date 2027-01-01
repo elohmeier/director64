@@ -4301,6 +4301,20 @@ unsafe fn builtin(
         }
         let next = lv_count(r, a0) + 1;
         lv_set_at(r, a0, next, a1);
+        // D10 behaviors added to a live scriptInstanceList read their
+        // spriteNum immediately, including in an explicit beginSprite call.
+        if (*r).profile.version == 1000
+            && lv_type(a1) == LV_INSTANCE
+            && lv_type(a0) == LV_LIST
+            && !(*r).failed
+        {
+            for i in 1..crate::c_abi::DG_SPRITES {
+                if (*r).roots[(crate::c_abi::DG_BEHAVIOR_ROOT + i) as usize] == a0 {
+                    lv_set(r, ptr::null_mut(), c"spritenum".as_ptr(), a1, lv_num(f64::from(i)));
+                    break;
+                }
+            }
+        }
         return true;
     }
     if ln == LN_SORT {
