@@ -127,6 +127,30 @@ fn select_material(points: u8) -> Option<String> {
     Some(format!("0,{}", std::str::from_utf8(&team).ok()?))
 }
 
+// The bank displays material missing relative to the standard position.
+// New positions and promotions affect this count just like captures.
+fn taken_pieces(board: &Board, color: Color) -> String {
+    let mut value = 0;
+    let mut pieces = String::new();
+    let queen_code = if color == Color::White { b'J' } else { b'P' };
+    for (offset, (piece, initial, worth)) in [
+        (Piece::Queen, 1_u32, 9),
+        (Piece::Rook, 2, 5),
+        (Piece::Bishop, 2, 3),
+        (Piece::Knight, 2, 3),
+        (Piece::Pawn, 8, 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let missing = initial.saturating_sub(board.colored_pieces(color, piece).len());
+        value += missing * worth;
+        let code = (queen_code + offset as u8) as char;
+        pieces.extend(std::iter::repeat_n(code, missing as usize));
+    }
+    format!("{value},{pieces}")
+}
+
 pub(super) fn call(state: &mut [u8; 128], name: &[u8], arg: Option<&[u8]>) -> Option<String> {
     if name.eq_ignore_ascii_case(b"exit") && arg.is_none() {
         state.fill(0);
@@ -149,6 +173,11 @@ pub(super) fn call(state: &mut [u8; 128], name: &[u8], arg: Option<&[u8]>) -> Op
         let end = state.iter().position(|&c| c == 0)?;
         std::str::from_utf8(&state[..end]).ok()?.parse().ok()?
     };
+    if name.eq_ignore_ascii_case(b"gettakenpieces") && arg.is_none() {
+        let white = taken_pieces(&board, Color::White);
+        let black = taken_pieces(&board, Color::Black);
+        return Some(format!("{white},{black}"));
+    }
     let result = if name.eq_ignore_ascii_case(b"move") {
         let uci = std::str::from_utf8(arg?).ok()?;
         if !uci.is_ascii() {
@@ -230,6 +259,39 @@ mod tests {
         assert!(reply.ends_with(",ENG_INFO_WHITE_KING_IN_CHECK,ENG_INFO_WHITE_MATE"));
         call(&mut state, b"exit", None).unwrap();
         assert!(call(&mut state, b"status", None).is_none());
+    }
+
+    #[test]
+    fn reports_missing_material_for_each_side() {
+        let mut state = [0; 128];
+        let captures = |state: &mut _| call(state, b"getTakenPieces", None).unwrap();
+        call(&mut state, b"init", None).unwrap();
+        assert_eq!(captures(&mut state), "0,,0,");
+        for (uci, expected) in [
+            ("e2e4", "0,,0,"),
+            ("d7d5", "0,,0,"),
+            ("e4d5", "0,,1,T"),
+            ("d8d5", "1,N,1,T"),
+            ("b1c3", "1,N,1,T"),
+            ("d5d2", "2,NN,1,T"),
+            ("d1d2", "2,NN,10,PT"),
+            ("a1a1", "2,NN,10,PT"),
+        ] {
+            call(&mut state, b"move", Some(uci.as_bytes())).unwrap();
+            assert_eq!(captures(&mut state), expected);
+        }
+        call(&mut state, b"newGame", None).unwrap();
+        assert_eq!(captures(&mut state), "0,,0,");
+        for uci in ["e2e4", "a7a6", "e4e5", "d7d5", "e5d6"] {
+            call(&mut state, b"move", Some(uci.as_bytes())).unwrap();
+        }
+        assert_eq!(captures(&mut state), "0,,1,T");
+
+        let custom = "ZZZJIZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZNZZZZZZZZZZZZZZO1";
+        call(&mut state, b"newPosition", Some(custom.as_bytes())).unwrap();
+        assert_eq!(captures(&mut state), "29,KKLLMMNNNNNNN,39,PQQRRSSTTTTTTTT");
+        call(&mut state, b"move", Some(b"a7a8r")).unwrap();
+        assert_eq!(captures(&mut state), "25,KLLMMNNNNNNNN,39,PQQRRSSTTTTTTTT");
     }
 
     #[test]

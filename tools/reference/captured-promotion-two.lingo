@@ -1,0 +1,12 @@
+out = new(xtra("FileIO"))
+out.createFile("C:\captured-promotion-two.txt")
+out.openFile("C:\captured-promotion-two.txt", 2)
+engine = new(xtra("Engine"))
+out.writeString("init=" & string(engine.init()) & RETURN)
+out.writeString("empty=" & string(engine.getTakenPieces()) & RETURN)
+p = "ZZZJIZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZNZZZZZZZZZZZZZZO1"
+out.writeString("position=" & string(engine.newPosition(p)) & RETURN)
+out.writeString("taken=" & string(engine.getTakenPieces()) & RETURN)
+out.writeString("promote=" & string(engine.move("a7a8q")) & RETURN)
+out.writeString("taken=" & string(engine.getTakenPieces()) & RETURN)
+out.closeFile()

@@ -1,0 +1,19 @@
+out = new(xtra("FileIO"))
+out.createFile("C:\captured-pieces.txt")
+out.openFile("C:\captured-pieces.txt", 2)
+engine = new(xtra("Engine"))
+out.writeString("init=" & string(engine.init()) & RETURN)
+out.writeString("empty=" & string(engine.getTakenPieces()) & RETURN)
+repeat with mv in ["e2e4", "d7d5", "e4d5", "d8d5", "b1c3", "d5d2", "d1d2", "a7a5", "d2d7", "e8d7"]
+  out.writeString(mv & "=" & string(engine.move(mv)) & RETURN)
+  out.writeString("taken=" & string(engine.getTakenPieces()) & RETURN)
+end repeat
+out.writeString("retract=" & string(engine.retract()) & RETURN)
+out.writeString("taken=" & string(engine.getTakenPieces()) & RETURN)
+out.writeString("new=" & string(engine.newGame()) & RETURN)
+out.writeString("taken=" & string(engine.getTakenPieces()) & RETURN)
+repeat with mv in ["e2e4", "a7a6", "e4e5", "d7d5", "e5d6"]
+  out.writeString(mv & "=" & string(engine.move(mv)) & RETURN)
+  out.writeString("taken=" & string(engine.getTakenPieces()) & RETURN)
+end repeat
+out.closeFile()

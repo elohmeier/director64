@@ -1118,6 +1118,31 @@ Native Windows and Android TV still need separate checks.
   run preserves the terminal reply. The port rotates through sampled
   starts and uses bounded search. Opponent choices can differ.
 
+* For the captured material display, put the local Fritz ENGINE.X32 in
+  the same Birthday host's XTRAS directory. Run `captured-pieces` and
+  `captured-promotion-two`. These synthetic FileIO observations used
+  Wine 8.0 with the loaded Birthday DLLs above. The initial result was
+  `0,,0,`. After e4xd5 and the black queen's recapture, the tray read
+  `1,N,1,T`. The white en passant capture after a new game gave `0,,1,T`.
+  The reduced position started at `29,KKLLMMNNNNNNN,39,PQQRRSSTTTTTTTT`.
+  The original engine reported a rook promotion for the probe's `a7a8q`
+  and the tray changed to `25,KLLMMNNNNNNNN,39,PQQRRSSTTTTTTTT`.
+  The native test uses the port's UCI move `a7a8r` to check the same
+  resulting material. Promotion selection itself differs in this example.
+
+The same-score play regression checks that a sprite event returns to its
+original page after printing. Frame scripts resume on the following frame.
+The print checks distinguish independent paper margins from ordered image
+coordinates. DirectMedia volume uses the recovered decibel values and the
+mixer's 0 to 255 linear gain. The video journey checks uninterrupted playback
+and the native test checks the gain. In Workshop, a Director 6 sound channel
+addresses a shape when leaving the feather game. The test checks a diagnostic
+and preserves active audio. These are port regressions. For comparison we
+consulted the clean ScummVM checkout at
+`41ac2b31847622d0662d22c03fe6979e3b43cfbc` for `func_play`, the PrintOMatic
+interface and score sound handling. Its PrintOMatic method is a stub.
+Original projector playback of these four cases remains unverified.
+
 The timeout regression checks a 4 ms period over a 60 Hz service tick.
 The port consumes elapsed periods and limits catch-up after a pause.
 This is a scheduling choice tested against the lesson animations.
