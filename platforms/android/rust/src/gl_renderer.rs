@@ -321,6 +321,10 @@ mod gl_sys {
             pixels: *const c_void,
         );
         pub fn glTexParameteri(target: GLenum, pname: GLenum, param: GLint);
+        pub fn glCopyTexSubImage2D(
+            target: GLenum, level: GLint, xoffset: GLint, yoffset: GLint,
+            x: GLint, y: GLint, width: GLsizei, height: GLsizei,
+        );
         pub fn glTexSubImage2D(
             target: GLenum,
             level: GLint,
@@ -776,6 +780,10 @@ mod gl_sys {
         with_mock(|m| m.tex_image_uploads += 1);
     }
     pub unsafe fn glTexParameteri(_t: GLenum, _p: GLenum, _v: GLint) {}
+    pub unsafe fn glCopyTexSubImage2D(
+        _target: GLenum, _level: GLint, _dx: GLint, _dy: GLint,
+        _x: GLint, _y: GLint, _w: GLsizei, _h: GLsizei,
+    ) {}
     pub unsafe fn glTexSubImage2D(
         _t: GLenum,
         _lv: GLint,
@@ -870,6 +878,7 @@ pub struct d64_gl_t {
     loc_inv_stage: GLint,
     loc_quad: GLint,
     loc_tex: GLint,
+    loc_destination: GLint,
     loc_src_size: GLint,
     loc_src_origin: GLint,
     loc_tex_size: GLint,
@@ -936,7 +945,8 @@ const SPRITE_FS: &CStr = c"#version 300 es
 precision highp float;
 precision highp int;
 in vec2 v_uv;
-uniform sampler2D u_tex;
+uniform highp sampler2D u_tex;
+uniform highp sampler2D u_destination;
 uniform ivec2 u_src_size;
 uniform ivec2 u_src_origin;
 uniform ivec2 u_tex_size;
@@ -971,12 +981,24 @@ void main() {
     vec2 uv;
     if (abs(det) >= 0.0001) {
       vec2 rel = gl_FragCoord.xy - u_quad[0];
-      uv = vec2((rel.x * c.y - rel.y * c.x) / det,
-                (b.x * rel.y - b.y * rel.x) / det);
+      uv = vec2(rel.x * c.y - rel.y * c.x, b.x * rel.y - b.y * rel.x) * (1.0 / det);
+      // Match QuadUv::eval when rounding the corners of a rotated
+      // rectangle leaves a small bilinear term at a texel boundary.
+      vec2 e = u_quad[0] - u_quad[1] + u_quad[2] - u_quad[3];
+      if (any(notEqual(e, vec2(0.0)))) {
+        for (int i = 0; i < 6; ++i) {
+          vec2 p = u_quad[0] + b * uv.x + c * uv.y + e * uv.x * uv.y - gl_FragCoord.xy;
+          vec2 du = b + e * uv.y;
+          vec2 dv = c + e * uv.x;
+          float d = du.x * dv.y - du.y * dv.x;
+          if (abs(d) < 0.0001) discard;
+          uv -= vec2(p.x * dv.y - p.y * dv.x, du.x * p.y - du.y * p.x) * (1.0 / d);
+        }
+      }
     } else {
       uv = v_uv;
     }
-    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
+    if (uv.x < 0.0 || uv.x >= 1.0 || uv.y < 0.0 || uv.y >= 1.0) discard;
     if (u_flip.x != 0) uv.x = 1.0 - uv.x;
     if (u_flip.y != 0) uv.y = 1.0 - uv.y;
     sx = clamp(int(floor(uv.x * float(u_src_size.x))), 0, u_src_size.x - 1) - u_src_origin.x;
@@ -1006,11 +1028,19 @@ void main() {
     s.rgb = (s.rgb & u_back) | ((255u - s.rgb) & u_fore);
   }
   float alpha;
-  if (d85) {
-    float cw = (u_ink == 9u) ? ((cov == 255u) ? 1.0 : float(cov) / 256.0)
-                             : (float(cov) / 255.0);
-    float ow = (u_opacity < 100u) ? (float((u_opacity * 255u + 49u) / 100u) / 256.0) : 1.0;
-    alpha = cw * ow;
+  if (d85 && (u_opacity < 100u || u_ink == 9u)) {
+    // Director truncates after opacity, then applies coverage separately.
+    // Fixed-function alpha blending rounds and combines the two steps.
+    uvec3 dst = uvec3(round(texelFetch(u_destination, ivec2(gl_FragCoord.xy), 0).rgb * 255.0));
+    if (u_opacity < 100u) {
+      uint w = (u_opacity * 255u + 49u) / 100u;
+      s.rgb = (s.rgb * w + dst * (256u - w)) >> 8u;
+    }
+    if (cov < 255u) {
+      uint scale = (u_ink == 9u) ? 256u : 255u;
+      s.rgb = (s.rgb * cov + dst * (scale - cov)) / scale;
+    }
+    alpha = 1.0;
   } else {
     uint a = (u_opacity >= 100u) ? cov : ((cov * u_opacity) / 100u);
     if (a == 0u) discard;
@@ -1516,6 +1546,7 @@ unsafe fn init_gl_programs(gl: *mut d64_gl_t) -> bool {
         (*gl).loc_inv_stage = gl_sys::glGetUniformLocation(sp, c"u_inv_stage".as_ptr());
         (*gl).loc_quad = gl_sys::glGetUniformLocation(sp, c"u_quad".as_ptr());
         (*gl).loc_tex = gl_sys::glGetUniformLocation(sp, c"u_tex".as_ptr());
+        (*gl).loc_destination = gl_sys::glGetUniformLocation(sp, c"u_destination".as_ptr());
         (*gl).loc_src_size = gl_sys::glGetUniformLocation(sp, c"u_src_size".as_ptr());
         (*gl).loc_src_origin = gl_sys::glGetUniformLocation(sp, c"u_src_origin".as_ptr());
         (*gl).loc_tex_size = gl_sys::glGetUniformLocation(sp, c"u_tex_size".as_ptr());
@@ -1870,6 +1901,11 @@ unsafe extern "C" fn gl_draw_bitmap(ctx: *mut c_void, cmd: *const wc_gpu_bitmap_
         if (*gl).bound_prog != (*gl).sprite_prog {
             gl_sys::glUseProgram((*gl).sprite_prog);
             (*gl).bound_prog = (*gl).sprite_prog;
+            // Presentation and YUV draws also use unit 1. Never leave the
+            // active scene attachment bound as a sampler on a sprite draw.
+            gl_sys::glActiveTexture(GL_TEXTURE1);
+            gl_sys::glBindTexture(GL_TEXTURE_2D, (*gl).stage_tex);
+            gl_sys::glActiveTexture(GL_TEXTURE0);
             if !(*gl).sprite_inv_set {
                 gl_sys::glUniform2f(
                     (*gl).loc_inv_stage,
@@ -1877,8 +1913,24 @@ unsafe extern "C" fn gl_draw_bitmap(ctx: *mut c_void, cmd: *const wc_gpu_bitmap_
                     2.0 / (*gl).stage_h as f32,
                 );
                 gl_sys::glUniform1i((*gl).loc_tex, 0);
+                gl_sys::glUniform1i((*gl).loc_destination, 1);
                 (*gl).sprite_inv_set = true;
             }
+        }
+        if (*cmd).d85 && ((*cmd).opacity < 100 || (*cmd).ink == 9) {
+            // The CPU presentation texture is idle during scene composition.
+            // Copy only the affected stage rectangle, entirely on the GPU.
+            let l = (*cmd).clip_l.max(0);
+            let t = (*cmd).clip_t.max(0);
+            let r = (*cmd).clip_r.min((*gl).stage_w as GLint);
+            let b = (*cmd).clip_b.min((*gl).stage_h as GLint);
+            if l >= r || t >= b {
+                return true;
+            }
+            gl_sys::glActiveTexture(GL_TEXTURE1);
+            gl_sys::glCopyTexSubImage2D(GL_TEXTURE_2D, 0, l, t, l, t, r - l, b - t);
+            (*gl).cpu_stage_valid = false;
+            gl_sys::glActiveTexture(GL_TEXTURE0);
         }
         gl_sys::glBindTexture(GL_TEXTURE_2D, tex);
         gl_sys::glUniform2i(

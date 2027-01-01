@@ -6880,6 +6880,49 @@ unsafe fn draw_scene(c: *mut wc_t, d: *mut dg_runtime_t, ox: i32, oy: i32, retai
     (*c).work_channel = work_channel;
 }
 
+// Movie windows own their own stage and interpreter. Compose the child on
+// its plane and replace just the clipped window in the parent's scene.
+unsafe fn draw_window(c: *mut wc_t, d: *mut dg_runtime_t) {
+    let plane = c_malloc(wc_stage_bytes(c)) as *mut u32;
+    if plane.is_null() {
+        lv_fail((*d).values, c"window framebuffer allocation failed".as_ptr());
+        return;
+    }
+    let child = dg_window_begin(d);
+    if !child.is_null() {
+        let previous = (*c).target;
+        let parent_gpu = (*c).gpu_scene_open;
+        (*c).gpu_scene_open = false;
+        (*c).target = plane;
+        draw_scene(c, child, 0, 0, false);
+        (*c).target = previous;
+        (*c).gpu_scene_open = parent_gpu;
+        dg_window_end(d);
+        let [left, top, right, bottom] = (*d).window_rect;
+        let width = (*c).width as i32;
+        let height = (*c).height as i32;
+        let l = left.max(0);
+        let t = top.max(0);
+        let r = right.min(width).min(left.saturating_add(width));
+        let b = bottom.min(height).min(top.saturating_add(height));
+        if r > l && b > t {
+            let stride = width as usize;
+            let tgt = target(c);
+            for y in t..b {
+                ptr::copy_nonoverlapping(
+                    plane.add((y - top) as usize * stride + (l - left) as usize),
+                    tgt.add(y as usize * stride + l as usize),
+                    (r - l) as usize,
+                );
+            }
+            if (*c).gpu_scene_open && let Some(upload) = (*c).gpu.upload_rect {
+                upload((*c).gpu.ctx, tgt, (*c).width, l, t, r, b);
+            }
+        }
+    }
+    c_free(plane as *mut u8);
+}
+
 // ---------------------------------------------------------------------------
 // Stage snapshot and top-level render
 // ---------------------------------------------------------------------------
@@ -7004,8 +7047,14 @@ pub unsafe extern "C" fn wc_render(
         && !(*d).transition_active
         && !(*(*d).values).failed
         && ((*d).transition_pending || (*d).event_cursor > 0 || (*(*d).values).depth > 0);
+    // Transition frames live in CPU memory. Restore a real GPU scene on
+    // completion even if the destination sits still for the next input.
+    let resume_gpu = !(*d).transition_active
+        && !(*c).transition_previous.is_null()
+        && (*c).gpu.begin_scene.is_some();
     let same_scene = hold_prepare
-        || (!(*c).cache_disabled
+        || (!resume_gpu
+            && !(*c).cache_disabled
             && (*c).drawn
             && ptr::eq((*c).owner, d)
             && (*c).movie == (*d).movie
@@ -7062,20 +7111,22 @@ pub unsafe extern "C" fn wc_render(
         (*c).clip_t = 0;
         (*c).clip_r = (*c).width as i32;
         (*c).clip_b = (*c).height as i32;
-        let damage_eligible = !(*c).cache_disabled
-            && (*d).trail_count == 0
+        let has_window = d10 && (*d).window_visible && !(*d).window_runtime.is_null();
+        // Trails and movie windows require a full redraw, but the stage
+        // underneath them still supports GPU composition.
+        let full_redraw = (*d).trail_count != 0 || has_window;
+        let can_composite = !(*c).cache_disabled
             && dg_stage_image(d).is_null()
             && !(d5 && (*d).native_dialog && !(*d).suspended_stage.is_null())
-            && !(d10 && (*d).window_visible && !(*d).window_runtime.is_null())
             && !(d5 && (*d).ticks < (*d).alert_until)
             && !(*d).transition_active;
-        if damage_eligible {
+        if can_composite && (!full_redraw || (*c).gpu.begin_scene.is_some()) {
             let mut order: *const u16 = ptr::null();
             let count = dg_draw_order(d, &mut order);
             let mut cur_count = 0u32;
             let mut scratch_ptr = (*c).damage_scratch as *mut WcSceneItem;
             let mut scratch_cap = (*c).damage_scratch_cap;
-            let snap_ok = damage_snapshot(
+            let snap_ok = !full_redraw && damage_snapshot(
                 c,
                 d,
                 order,
@@ -7115,6 +7166,7 @@ pub unsafe extern "C" fn wc_render(
                     &mut rect_count,
                 );
             if let Some(begin_scene) = (*c).gpu.begin_scene
+                && (!has_window || (*c).gpu.upload_rect.is_some())
                 && begin_scene((*c).gpu.ctx, (*c).width, (*c).height)
             {
                 (*c).gpu_scene_open = true;
@@ -7142,6 +7194,9 @@ pub unsafe extern "C" fn wc_render(
                 } else {
                     draw_scene(c, d, 0, 0, true);
                     wc_gpu_flush_cpu(c);
+                    if has_window {
+                        draw_window(c, d);
+                    }
                 }
                 if let Some(end_scene) = (*c).gpu.end_scene {
                     end_scene((*c).gpu.ctx);
@@ -7201,6 +7256,9 @@ pub unsafe extern "C" fn wc_render(
                     (*c).work.damage_pixels += area;
                 } else {
                     draw_scene(c, d, 0, 0, true);
+                    if has_window {
+                        draw_window(c, d);
+                    }
                     ptr::copy_nonoverlapping(
                         target(c) as *const u8,
                         (*c).scene.as_mut_ptr() as *mut u8,
@@ -7253,39 +7311,8 @@ pub unsafe extern "C" fn wc_render(
             } else {
                 draw_scene(c, d, 0, 0, true);
             }
-            if d10 && (*d).window_visible && !(*d).window_runtime.is_null() {
-                let plane = c_malloc(stage_bytes) as *mut u32;
-                if plane.is_null() {
-                    lv_fail((*d).values, c"window framebuffer allocation failed".as_ptr());
-                } else {
-                    let previous = (*c).target;
-                    let child = dg_window_begin(d);
-                    if !child.is_null() {
-                        (*c).target = plane;
-                        draw_scene(c, child, 0, 0, false);
-                        (*c).target = previous;
-                        dg_window_end(d);
-                        let left = (*d).window_rect[0];
-                        let top = (*d).window_rect[1];
-                        let width = ((*d).window_rect[2] - left).min((*c).width as i32);
-                        let height = ((*d).window_rect[3] - top).min((*c).height as i32);
-                        let tgt = target(c);
-                        let cw = (*c).width as usize;
-                        for y in 0..height {
-                            for x in 0..width {
-                                if left + x >= 0
-                                    && left + x < (*c).width as i32
-                                    && top + y >= 0
-                                    && top + y < (*c).height as i32
-                                {
-                                    *tgt.add(((top + y) as usize) * cw + ((left + x) as usize)) =
-                                        *plane.add((y as usize) * cw + (x as usize));
-                                }
-                            }
-                        }
-                    }
-                    c_free(plane as *mut u8);
-                }
+            if has_window {
+                draw_window(c, d);
             }
             if d5 && (*d).ticks < (*d).alert_until && !(*(*d).values).failed {
                 fill(c, 48, 180, 592, 290, 0xffffffff);

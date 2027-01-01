@@ -248,6 +248,7 @@ class ParitySession:
             cmd += f" {prefix}"
         res = self.cmd(cmd)
         self.last_sample = sample_kind(res)
+        self.last_fallback = res.get("fallback_reason") or "unknown"
         if res.get("skipped_reason"):
             return None
         if res["scene_mismatched"] == 0 and res["present_mismatched"] == 0:
@@ -389,6 +390,7 @@ def run_gpu_parity(
     visited_movies: set[str] = set()
     mismatches: list[ParityMismatch] = []
     samples = Counter()
+    fallback_reasons = Counter()
     uncovered = []
 
     def _sample_parity(sess: ParitySession, ctx: str, count=sample_frames, advance=None) -> None:
@@ -409,6 +411,8 @@ def run_gpu_parity(
                 mismatch_dir=mismatch_dir,
             )
             samples[sess.last_sample] += 1
+            if sess.last_sample == "cpu_fallback":
+                fallback_reasons[sess.last_fallback] += 1
             if m is not None:
                 mismatches.append(m)
                 break
@@ -543,6 +547,7 @@ def run_gpu_parity(
         "checks_run": samples["gpu"] + samples["cpu_fallback"],
         "gpu_frames": samples["gpu"],
         "sample_counts": dict(samples),
+        "fallback_reasons": dict(fallback_reasons),
         "uncovered_windows": uncovered,
         "mismatch_count": len(mismatches),
         "mismatches": [m.to_dict() for m in mismatches],

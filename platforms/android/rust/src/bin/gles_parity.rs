@@ -851,11 +851,32 @@ mod runner {
                         }
                     }
 
+                    if !dir.is_null() && (*(*dir).values).failed {
+                        let error = CStr::from_ptr((*(*dir).values).error.as_ptr());
+                        eprintln!("parity render failed: {}", error.to_string_lossy());
+                        return ExitCode::FAILURE;
+                    }
                     let gpu_ren = wc_gpu_rendered(comp);
+                    let fallback = if gpu_ren {
+                        ""
+                    } else if dir.is_null() {
+                        "no_stage"
+                    } else if !director64_runtime::c_abi::dg_stage_image(dir).is_null() {
+                        "stage_image"
+                    } else if (*dir).native_dialog || (*dir).ticks < (*dir).alert_until {
+                        "dialog"
+                    } else if (*comp).cache_disabled {
+                        "disabled_cache"
+                    } else {
+                        "scene_unavailable"
+                    };
                     let g = d64_gl_gpu(gl);
                     if gpu_ren {
-                        if let Some(readback) = g.readback_rect {
-                            readback(g.ctx, gpu_scene.as_mut_ptr(), sw, 0, 0, sw as c_int, sh as c_int);
+                        if !g.readback_rect.is_some_and(|readback| {
+                            readback(g.ctx, gpu_scene.as_mut_ptr(), sw, 0, 0, sw as c_int, sh as c_int)
+                        }) {
+                            eprintln!("parity scene readback failed");
+                            return ExitCode::FAILURE;
                         }
                     } else {
                         ptr::copy_nonoverlapping(
@@ -869,14 +890,17 @@ mod runner {
                     } else {
                         ptr::null()
                     };
-                    d64_gl_present_readback(
+                    if !d64_gl_present_readback(
                         gl,
                         gpu_ren,
                         ptr::addr_of!((*comp).pixels).cast::<u32>(),
                         ptr::null(),
                         cur,
                         gpu_present.as_mut_ptr(),
-                    );
+                    ) {
+                        eprintln!("parity presentation readback failed");
+                        return ExitCode::FAILURE;
+                    }
 
                     let cpu_scene = slice::from_raw_parts(
                         ptr::addr_of!((*cpu_ref).scene).cast::<u32>(),
@@ -921,7 +945,7 @@ mod runner {
                     let _ = write!(
                         out,
                         "\",\"frame\":{frame},\"tick\":{tick},\"gpu_rendered\":{},\
-                        \"scene_mismatched\":{},\"scene_max_diff\":{},\
+                        \"fallback_reason\":\"{fallback}\",\"scene_mismatched\":{},\"scene_max_diff\":{},\
                         \"scene_rect\":[{},{},{},{}],\
                         \"first_xy\":[{},{}],\"first_cpu\":\"0x{:08x}\",\"first_gpu\":\"0x{:08x}\",\
                         \"present_mismatched\":{},\"present_max_diff\":{}}}\n",

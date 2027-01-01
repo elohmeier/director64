@@ -3,6 +3,7 @@
 // Mesa llvmpipe and compares every rendered pixel against the CPU compositor.
 #define DIRECTOR64_GL_HEADLESS 1
 #include "compositor.h"
+#include "director_internal.h"
 #include "gl_renderer.h"
 #include <assert.h>
 #include <math.h>
@@ -30,7 +31,7 @@ static uint32_t synthetic_asset(void *ctx, const char *name, uint8_t *out, uint3
     return bytes;
   assert(cap >= bytes);
   memset(out, 0, bytes);
-  memcpy(out, "FDI1", 4);
+  memcpy(out, "FDI2", 4);
   out[4] = (uint8_t)(bytes >> 24);
   out[5] = (uint8_t)(bytes >> 16);
   out[6] = (uint8_t)(bytes >> 8);
@@ -211,7 +212,10 @@ static void render_and_check(const char *label, wc_t *cpu_wc, wc_t *gpu_wc,
                              dg_runtime_t *dir, d64_gl_t *gl, int px, int py,
                              bool pointer_shown, unsigned tol) {
   assert(wc_render(cpu_wc, dir, px, py, pointer_shown, 0));
+  if (dir->values->failed) fprintf(stderr, "%s CPU: %s\n", label, dir->values->error);
+  assert(!dir->values->failed);
   assert(wc_render(gpu_wc, dir, px, py, pointer_shown, 0));
+  assert(!dir->values->failed);
   assert(wc_gpu_rendered(gpu_wc));
 
   // 1. Check scene FBO readback parity against CPU scene buffer.
@@ -337,6 +341,60 @@ static void run_suite(void) {
     dg_sprite_changed(&dir, i);
   // Allow 1-LSB rounding difference between hardware GL blend and integer CPU blend.
   render_and_check("inks_copy_matte_mask_ink36", &cpu_wc, &gpu_wc, &dir, gl, 0, 0, false, 1);
+
+  // Trails invalidate damage tracking. The retained sprite must appear on
+  // both stages and disappear again when the trail is dropped.
+  uint32_t before[STAGE_W * STAGE_H];
+  memcpy(before, cpu_wc.scene, sizeof(before));
+  dir.trails[0].sprite = dir.sprites[2];
+  dir.trails[0].channel = 2;
+  dir.trails[0].sprite.value.y = 70;
+  dir.trails[0].sprite.value.x = 115;
+  dir.trails[0].sprite.value.ink = 0;
+  dir.trail_count = 1;
+  dir.order_valid = false;
+  dir.visual_revision++;
+  render_and_check("trail", &cpu_wc, &gpu_wc, &dir, gl, 0, 0, false, 1);
+  assert(memcmp(before, cpu_wc.scene, sizeof(before)) != 0);
+  dir.trail_count = 0;
+  dir.order_valid = false;
+  dir.visual_revision++;
+  render_and_check("trail_clear", &cpu_wc, &gpu_wc, &dir, gl, 0, 0, false, 1);
+  assert(memcmp(before, cpu_wc.scene, sizeof(before)) == 0);
+
+  // The destination may stay still for many ticks after a CPU transition.
+  dir.transition_serial++;
+  dir.transition_type = 1;
+  dir.transition_duration = 30;
+  dir.transition_chunk = 1;
+  dir.transition_active = true;
+  dir.sprites[2].value.y = 65;
+  dg_sprite_changed(&dir, 2);
+  assert(wc_render(&cpu_wc, &dir, 0, 0, false, 0));
+  assert(wc_render(&gpu_wc, &dir, 0, 0, false, 0));
+  assert(!wc_gpu_rendered(&gpu_wc));
+  dir.transition_active = false;
+  render_and_check("transition_end", &cpu_wc, &gpu_wc, &dir, gl, 0, 0, false, 1);
+
+  // A window extending offstage replaces only the visible intersection.
+  static const lv_movie_t child_code = {.name="WINDOW.DXR"};
+  static const dg_cast_t child_cast = {.name="Internal", .file=2, .cast=1};
+  static const dg_movie_t child = {.id=2, .code=&child_code, .casts=&child_cast,
+      .cast_count=1, .frames=score, .frame_count=1, .stage_color=0x333333, .tempo=30};
+  assert(window_load(&dir, &child));
+  dir.window_visible = true;
+  memcpy(dir.window_rect, (int[]){-4, 3, 23, 19}, sizeof(dir.window_rect));
+  dir.visual_revision++;
+  memcpy(before, cpu_wc.scene, sizeof(before));
+  render_and_check("clipped_window", &cpu_wc, &gpu_wc, &dir, gl, 0, 0, false, 1);
+  for (int y = 0; y < STAGE_H; ++y)
+    for (int x = 0; x < STAGE_W; ++x) {
+      int i = y * STAGE_W + x;
+      assert(cpu_wc.scene[i] == ((x < 23 && y >= 3 && y < 19) ? 0xff333333u : before[i]));
+    }
+  window_dispose(&dir);
+  render_and_check("window_close", &cpu_wc, &gpu_wc, &dir, gl, 0, 0, false, 1);
+  assert(memcmp(before, cpu_wc.scene, sizeof(before)) == 0);
 
   // Case 2: Partial blend (25%, 50%, 75%) on Copy, Matte, Mask, and Colorize + ink 40/41.
   clear_sprites(&dir);
