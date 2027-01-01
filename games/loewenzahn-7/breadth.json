@@ -2,6 +2,21 @@
   "schema_version": 1,
   "journeys": [
     {
+      "name": "video-volume",
+      "description": "Open the video player from the roof, adjust its volume and check that playback continues.",
+      "covers": ["directmedia", "volume", "video-playback"],
+      "steps": [
+        {"idle": 1800},
+        {"click": [210, 171], "settle": 600},
+        {"click": [402, 25], "settle": 600},
+        {"command": "step 2460 400 300 0"},
+        {"click": [589, 439], "settle": 300, "expect": {"movie": "MPEGS__VIDEOMAT.DXR", "frame": 349}},
+        {"click": [238, 517], "settle": 64},
+        {"click": [506, 392], "settle": 64, "expect": {"sprites.4.id": 5, "sprites.4.video_rate": 1}},
+        {"click": [715, 525], "settle": 64, "label": "volume-adjusted", "expect": {"movie": "MPEGS__VIDEOMAT.DXR", "sprites.4.id": 5, "sprites.4.video_time": {"change": "increased"}, "script_errors": 0}}
+      ]
+    },
+    {
       "name": "photo-paint",
       "description": "Open a photo from the album, select the pen and draw a stroke. Check that releasing it changes the rendered canvas.",
       "covers": ["photo-editor", "behavior-parameters", "paint"],

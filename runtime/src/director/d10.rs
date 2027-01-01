@@ -4107,6 +4107,28 @@ pub unsafe extern "C" fn d10_call(
             *out = lv_num(if busy { 1.0 } else { 0.0 });
             return true;
         }
+        if argc == 2 && lv_type(args[0]) == LV_SPRITE && cstr_eq_ci(name, b"setvolume") {
+            let s = dg_sprite(d, args[0]);
+            if s.is_null() || (*s).value.type_ == 0 {
+                return false;
+            }
+            let m = dg_member(d, (*s).value.member);
+            if !dg_is_video(m) || (*m).source_xtra != 3 {
+                return false;
+            }
+            // DirectMedia accepts decibels. The mixer uses linear amplitude.
+            let db = lv_number(r, args[1]);
+            if !db.is_finite() {
+                dg_error(d, c"invalid video control".as_ptr(), name);
+                return true;
+            }
+            d10_video_init(d, s);
+            (*s).video_volume = (255.0 * 10_f64.powf(db.min(0.0) / 20.0)).round() as u32;
+            (*s).video_serial = (*s).video_serial.wrapping_add(1);
+            dg_sprite_changed(d, lv_id(args[0]) as u32);
+            *out = 0;
+            return true;
+        }
         if matches!(ln, LN_VIDEOPAUSE | LN_VIDEOPLAY | LN_VIDEOSEEK | LN_VIDEOSTOP)
             && argc >= 1
             && lv_type(args[0]) == LV_SPRITE

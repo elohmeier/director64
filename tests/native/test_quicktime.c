@@ -37,6 +37,12 @@ int main(void) {
   assert(get("movierate",1)==1 && get("movierate",2)==0);
   tick(30);assert(get("movietime",1)==30 && get("currenttime",1)==500 && get("movietime",2)==0);
   set("volume",1,128);assert(get("volume",1)==128 && d.sprites[1].video_volume==128);
+  call("setVolume",2,(lv_t[]){sprite(2),lv_num(-12)});
+  assert(get("volume",2)==64 && get("volume",1)==128);
+  call("setVolume",2,(lv_t[]){sprite(2),lv_num(-6)});
+  assert(get("volume",2)==128);
+  call("setVolume",2,(lv_t[]){sprite(2),lv_num(0)});
+  assert(get("volume",2)==255);
   set("movierate",1,0);tick(3);assert(get("movietime",1)==30);
   unsigned serial=d.sprites[1].video_serial;set("movietime",1,70);assert(get("movietime",1)==70&&d.sprites[1].video_serial>serial);
   set("movierate",1,2);tick(25);assert(get("movietime",1)==120&&get("movierate",1)==0);

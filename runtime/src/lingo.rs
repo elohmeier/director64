@@ -5561,6 +5561,15 @@ unsafe fn unimplemented_call(r: *mut lv_runtime_t, name: *const c_char) {
     lv_script_fail(r, message.as_ptr());
 }
 
+// The DirectMedia sprite is the explicit receiver even if the calling
+// behavior defines a method of the same name. The local-call fast path
+// and the normal name lookup must agree on when to try the host first.
+unsafe fn explicit_service(name: *const c_char, argc: u32, args: *const lv_t) -> bool {
+    argc != 0 && (matches!(lv_type(*args), LV_XTRA | LV_FILE)
+        || (argc == 2 && lv_type(*args) == LV_SPRITE
+            && crate::c_helpers::cstr_eq_ci(name, b"setvolume")))
+}
+
 unsafe fn invoke(
     r: *mut lv_runtime_t,
     f: *mut lv_frame_t,
@@ -5694,7 +5703,7 @@ unsafe fn invoke(
         (*r).result = result;
         return if yld { LV_YIELD } else { LV_CONTINUE };
     }
-    if argc != 0 && matches!(lv_type(*args), LV_XTRA | LV_FILE) {
+    if explicit_service(name, argc, args) {
         let mut result: lv_t = 0;
         let mut yld = false;
         if builtin(r, name, argc, args, &mut result, &mut yld) {
@@ -6874,11 +6883,8 @@ unsafe fn op_invoke_local(
         return LV_CONTINUE;
     }
     let handler = (*(*f).movie).handlers.add(entry as usize);
-    if argc != 0
-        && matches!(
-            lv_type(*args),
-            LV_INSTANCE | LV_SCRIPT | LV_XTRA | LV_FILE
-        )
+    if (argc != 0 && matches!(lv_type(*args), LV_INSTANCE | LV_SCRIPT))
+        || explicit_service((*handler).name, argc, args)
     {
         return invoke(r, f, (*handler).name, argc, args, expression, false);
     }
