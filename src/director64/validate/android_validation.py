@@ -445,6 +445,7 @@ class Session:
     def run(self, plan: dict) -> None:
         observation = self.observe()
         for index, action in enumerate(plan["steps"]):
+            previous = observation["state"]
             before_audio = observation.get("audio")
             before_video = observation.get("video")
             if "when" in action:
@@ -514,7 +515,7 @@ class Session:
                         if time.monotonic() >= limit:
                             raise
                         observation = self.idle(15)
-            journeys.expect(observation["state"], action.get("expect", {}))
+            journeys.expect(observation["state"], action.get("expect", {}), previous)
             journeys.expect(observation, action.get("expect_android", {}))
             if "label" in action and "sequence" not in action:
                 self.capture(action["label"])

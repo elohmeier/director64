@@ -10,10 +10,12 @@ from pathlib import Path
 
 from .. import convert, web
 from . import journeys
-from .fuzz import ProbeFailure
+from .fuzz import Probe, ProbeFailure
 
 
 def verified_build(game) -> dict:
+    if os.getenv("DIRECTOR64_PROBE_FLASH") or os.getenv("DIRECTOR64_PROBE_SEED", "42") != "42":
+        raise ValueError("unset probe flash and seed overrides before validating a build")
     site = game.dist / "web"
     b = json.loads((site / "build.json").read_text())
     manifest = json.loads((game.work / "converted/manifest.json").read_text())
@@ -98,10 +100,53 @@ def from_metrics(path: Path) -> list[dict]:
     return steps
 
 
+def recorded_sessions(plan, folder):
+    if not plan.get("legacy"):
+        return [from_journey(json.loads((folder / "replay.json").read_text()))]
+    cases = [from_metrics(p) for p in sorted((folder / "metrics").glob("*.jsonl"))]
+    if not cases:
+        raise ValueError("legacy journey recorded no sessions")
+    return cases
+
+
+def verify_sessions(game, plan, folder, date, timeout):
+    """Check all ordinary playback boundaries against an instrumented replay."""
+    env = os.environ | {"DIRECTOR64_PROBE_DATE": date, "DIRECTOR64_PROBE_DIAGNOSTICS": "coverage"}
+    env.pop("DIRECTOR64_PROBE_METRICS", None)
+    sessions = []
+    for i, steps in enumerate(recorded_sessions(plan, folder), 1):
+        ids = InstanceIds()
+        probe = Probe(web.probe_path(game), game.data["port"]["entry_movie"],
+                      folder / f"verify-{i}.stderr", env, timeout=timeout)
+        try:
+            for index, step in enumerate(steps):
+                cmd = step["command"]
+                ticks = int(cmd.split()[1]) if cmd.startswith(("step ", "pad ")) else 0
+                state = probe.send(cmd, ticks) if index else probe.receive(120)
+                if "diagnostics" not in state:
+                    raise RuntimeError("missing instrumented state")
+                verify_step(state, step, ids)
+            outcome = probe.close()
+            if outcome.kind != "ok":
+                raise ProbeFailure(outcome)
+        except (RuntimeError, ProbeFailure) as error:
+            raise ValueError(f"session {i}, command {index} ({cmd}): {error}") from error
+        finally:
+            if not probe.stderr_file.closed:
+                probe.kill()
+        session = {"seed": 42, "date": date, "source": game.source["sha256"],
+                   "initial_save": "erased", "commands_sha256": command_hash(steps),
+                   "boundaries": len(steps)}
+        (folder / f"verified-{i}.json").write_text(json.dumps(session | {"steps": steps}) + "\n")
+        sessions.append(session)
+    return sessions
+
+
 def resolve(game, output: Path, date: str | None = None) -> tuple[list, list]:
     """Only import successful live executions. Keep each session independently replayable."""
     if not output.resolve().is_relative_to((game.root / "build").resolve()):
         raise ValueError("route evidence must stay under build/")
+    date = date or journeys.calendar_date()
     routes, failed = [], []
     sources = [("journey:" + p["name"], p) for p in journeys.plans(game)]
     for path in sorted(game.directory.glob("visual*.json")):
@@ -115,12 +160,9 @@ def resolve(game, output: Path, date: str | None = None) -> tuple[list, list]:
                     raise ValueError(
                         result.get("detail") or result.get("error") or "legacy failure"
                     )
-                cases = [from_metrics(p) for p in sorted((folder / "metrics").glob("*.jsonl"))]
-                if not cases:
-                    raise ValueError("legacy journey recorded no sessions")
             else:
                 journeys.run_script(game, plan, folder, date=date)
-                cases = [from_journey(json.loads((folder / "replay.json").read_text()))]
+            cases = recorded_sessions(plan, folder)
             for i, steps in enumerate(cases, 1):
                 route = name if len(cases) == 1 else f"{name}-{i}"
                 routes.append((route, steps))

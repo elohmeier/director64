@@ -61,3 +61,57 @@ def test_allocation_serial_drift_preserves_aliases_and_identity():
         routes.verify_step({"globals": {"a": "<instance 9>", "b": "<instance 9>"}}, step, ids)
     with pytest.raises(RuntimeError):
         routes.verify_step({"globals": {"a": "<instance 8>", "b": "<instance 9>"}}, step)
+
+
+def test_verify_replay_checks_each_boot_and_reports_the_first_difference(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    game = SimpleNamespace(data={"port": {"entry_movie": "ROOM"}}, source={"sha256": "edition"})
+    monkeypatch.setattr(routes.web, "probe_path", lambda _: "fake")
+    metrics = tmp_path / "metrics"
+    metrics.mkdir()
+    record = [{"command": "boot", "movie": "ROOM", "tick": 0},
+              {"command": "step 5 1 1 0", "movie": "ROOM", "tick": 5}]
+    for i in range(2):
+        (metrics / f"{i}.jsonl").write_text("\n".join(map(json.dumps, record)))
+    # Legacy scripts can write their own replay.json with an unrelated format.
+    (tmp_path / "replay.json").write_text("[]")
+    plan = {"legacy": "script"}
+
+    class Probe:
+        tick = 5
+
+        def __init__(self, path, movie, stderr, env, timeout):
+            assert env["DIRECTOR64_PROBE_DIAGNOSTICS"] == "coverage"
+            self.stderr_file = SimpleNamespace(closed=False)
+
+        def receive(self, timeout):
+            return {"diagnostics": {}, "movie": "ROOM", "tick": 0}
+
+        def send(self, command, ticks):
+            assert command == record[1]["command"] and ticks == 5
+            return {"diagnostics": {}, "movie": "ROOM", "tick": self.tick}
+
+        def close(self):
+            self.stderr_file.closed = True
+            return SimpleNamespace(kind="ok")
+
+        kill = close
+
+    monkeypatch.setattr(routes, "Probe", Probe)
+    sessions = routes.verify_sessions(game, plan, tmp_path, "2026-03-04", 5)
+    assert [s["boundaries"] for s in sessions] == [2, 2]
+    assert json.loads((tmp_path / "verified-2.json").read_text())["steps"][1]["label"] == "complete"
+    Probe.tick += 1
+    with pytest.raises(ValueError, match="session 1, command 1 .*tick"):
+        routes.verify_sessions(game, plan, tmp_path, "2026-03-04", 5)
+
+
+def test_inherited_save_or_seed_cannot_change_qualified_boot(monkeypatch):
+    monkeypatch.setenv("DIRECTOR64_PROBE_SEED", "123")
+    with pytest.raises(ValueError, match="seed"):
+        routes.verified_build(None)
+    monkeypatch.setenv("DIRECTOR64_PROBE_SEED", "42")
+    monkeypatch.setenv("DIRECTOR64_PROBE_FLASH", "old.bin")
+    with pytest.raises(ValueError, match="flash"):
+        routes.verified_build(None)

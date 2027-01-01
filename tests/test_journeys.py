@@ -244,3 +244,14 @@ def test_median_timings_keep_peak_memory_and_every_correctness_failure():
     reports[1]['performance']['command_stream_sha256'] = ['different']
     with pytest.raises(ValueError, match='command streams differ'):
         journeys.aggregate(reports)
+
+
+def test_scalar_and_media_assertions_check_the_actual_outcome():
+    for text in ['[#name:"REX"]', '[#nested: [#name: "MAX"], #name: "REX"]']:
+        journeys.expect({"pet": text}, {"pet": {"property": "name", "equals": "REX"}})
+    with pytest.raises(ValueError):
+        journeys.expect({"pet": '[#nested: [#name: "REX"]]'},
+                        {"pet": {"property": "name", "equals": "REX"}})
+    journeys.expect({"time": 21}, {"time": {"change": "increased"}}, {"time": 20})
+    with pytest.raises(ValueError):
+        journeys.expect({"time": 21}, {"time": {"change": "unchanged"}}, {"time": 20})

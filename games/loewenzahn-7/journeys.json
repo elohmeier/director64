@@ -8,7 +8,9 @@
       {"sprite": 15, "settle": 600, "expect": {"globals.gloginlist": "[#musik]"}, "label": "profile-selected"},
       {"sprite": 112, "settle": 600, "wait": {"movie": "BAUWAGEN__DACH.DXR"}, "ticks": 3600, "expect": {"movie": "BAUWAGEN__DACH.DXR", "save_generation": {"gte": 3}}, "label": "wagon-roof"},
       {"click": [130, 365], "settle": 600, "expect": {"movie": "KLAVIER__KLAVIER.DXR"}, "label": "piano"},
-      {"click": [300, 400]}, {"click": [400, 400]}, {"click": [500, 400]},
+      {"click": [300, 400], "expect": {"sounds": {"change": "increased"}, "channel_sounds.2": 46399610}},
+      {"click": [400, 400], "expect": {"sounds": {"change": "increased"}}},
+      {"click": [500, 400], "expect": {"sounds": {"change": "increased"}}},
       {"idle": 3600, "expect": {"movie": "KLAVIER__KLAVIER.DXR"}, "label": "piano-playback"}
     ]
   }]

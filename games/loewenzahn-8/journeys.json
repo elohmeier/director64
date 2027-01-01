@@ -77,7 +77,8 @@
           "settle": 600,
           "expect": {
             "globals.gtamagotchi": {
-              "contains": "#name: \"REX\""
+              "property": "name",
+              "equals": "REX"
             }
           },
           "label": "dog-registered"
@@ -86,7 +87,8 @@
           "idle": 3600,
           "expect": {
             "globals.gtamagotchi": {
-              "contains": "#name: \"REX\""
+              "property": "name",
+              "equals": "REX"
             },
             "movie": "VORNE.DXR",
             "save_generation": {
@@ -138,7 +140,8 @@
           "expect": {
             "movie": "TS2HUNDE.DXR",
             "globals.gtamagotchi": {
-              "contains": "#name: \"REX\""
+              "property": "name",
+              "equals": "REX"
             }
           },
           "label": "pet-name-restored"
@@ -230,7 +233,8 @@
           "expect": {
             "movie": "VORNE.DXR",
             "globals.gtamagotchi": {
-              "contains": "#name: \"REX\""
+              "property": "name",
+              "equals": "REX"
             }
           },
           "label": "dog-topic-return"
@@ -283,6 +287,8 @@
           ],
           "settle": 120,
           "expect": {
+            "/sprites/4/id": 5,
+            "/sprites/4/video_rate": 0,
             "movie": "VIDEOMAT.DXR",
             "/sprites/1/id": 2,
             "/sprites/1/member": 86048897,
@@ -292,12 +298,21 @@
           "label": "dog-video-paused"
         },
         {
+          "idle": 60,
+          "expect": {
+            "/sprites/4/id": 5,
+            "/sprites/4/video_time": {"change": "unchanged"}
+          }
+        },
+        {
           "click": [
             238,
             517
           ],
           "settle": 120,
           "expect": {
+            "/sprites/4/id": 5,
+            "/sprites/4/video_rate": 1,
             "movie": "VIDEOMAT.DXR",
             "/sprites/1/id": 2,
             "/sprites/1/member": 86048896,
@@ -305,6 +320,13 @@
             "/sprites/2/member": 86048898
           },
           "label": "dog-video-resumed"
+        },
+        {
+          "idle": 60,
+          "expect": {
+            "/sprites/4/id": 5,
+            "/sprites/4/video_time": {"change": "increased"}
+          }
         },
         {
           "click": [
@@ -315,7 +337,8 @@
           "expect": {
             "movie": "VORNE.DXR",
             "globals.gtamagotchi": {
-              "contains": "#name: \"REX\""
+              "property": "name",
+              "equals": "REX"
             },
             "/saves/lz8.usr": {
               "contains": "REX"

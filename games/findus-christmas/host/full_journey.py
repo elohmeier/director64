@@ -108,7 +108,8 @@ def run(executable, output):
                 assert state["globals"]["gantalobj"] == "1"
                 # Symbols compare without case; the list prints the corpus's
                 # canonical spelling (#xPos).
-                assert "#xpos:320,#ypos:240" in "".join(state["globals"]["fillista"].lower().split())
+                positions = "".join(state["globals"]["fillista"].lower().split())
+                assert "#xpos:320,#ypos:240" in positions
                 state = click(command, 400, 450)
                 assert state["globals"]["gantalobj"] == "0"
             else:

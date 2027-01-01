@@ -5,14 +5,37 @@ import {readFileSync, writeFileSync, mkdirSync, statSync} from "node:fs";
 import {resolve, join, extname, sep} from "node:path";
 import {pathToFileURL} from "node:url";
 
-export function expectation(state, wanted) {
+function scalarProperty(text, key) {
+  if (typeof text !== "string" || !text.startsWith("[")) return undefined;
+  let depth = 0;
+  for (const match of text.matchAll(/"[^"]*"|[\[\]]|#(\w+)\s*:\s*/g)) {
+    if (match[0] === "[") depth++;
+    else if (match[0] === "]") depth--;
+    else if (depth === 1 && match[1] === key) {
+      const field = text.slice(match.index + match[0].length).match(/^("[^"]*"|-?[0-9.]+|true|false)\s*[,\]]/);
+      return field ? JSON.parse(field[1]) : undefined;
+    }
+  }
+}
+
+export function expectation(state, wanted, previous) {
   for (const [path, expected] of Object.entries(wanted ?? {})) {
     const keys = path.startsWith("/") ? path.slice(1).split("/").map(s => s.replaceAll("~1", "/").replaceAll("~0", "~")) : path.split(".");
     const actual = keys.reduce((v, key) => v && typeof v === "object" ? v[key] : undefined, state);
     let ok;
     if (expected && typeof expected === "object" && !Array.isArray(expected)) {
       const ops = Object.keys(expected);
-      if (ops.length !== 1 || !["gte", "contains", "in"].includes(ops[0])) throw new Error(`unknown expectation ${path}`);
+      if (ops.length === 2 && ops.includes("property") && ops.includes("equals")) {
+        ok = scalarProperty(actual, expected.property) === expected.equals;
+      } else if (ops.length !== 1 || !["gte", "contains", "in", "change"].includes(ops[0])) {
+        throw new Error(`unknown expectation ${path}`);
+      }
+      if (ops[0] === "change") {
+        const before = keys.reduce((v, key) => v?.[key], previous);
+        ok = typeof actual === "number" && typeof before === "number" &&
+          ((expected.change === "increased" && actual > before) ||
+           (expected.change === "unchanged" && actual === before));
+      }
       if (ops[0] === "gte") ok = typeof actual === "number" && actual >= expected.gte;
       if (ops[0] === "contains") ok = actual != null && actual.includes?.(expected.contains);
       if (ops[0] === "in") ok = expected.in.includes(actual);
@@ -258,6 +281,7 @@ export async function run(site, plan, output, options = {}) {
       return state;
     }
     for (const [index, action] of plan.steps.entries()) {
+      const previous = state;
       if (action.when) { try { expectation(state, action.when); } catch { continue; } }
       try {
         if (action.command) {
@@ -289,7 +313,7 @@ export async function run(site, plan, output, options = {}) {
           }
           if (!reached) expectation(state, action.wait);
         }
-        expectation(state, action.expect);
+        expectation(state, action.expect, previous);
         if (action.label) {
           if (!/^[a-z0-9][a-z0-9_-]*$/.test(action.label) || seen.has(action.label)) throw new Error("unsafe or repeated checkpoint label");
           seen.add(action.label);

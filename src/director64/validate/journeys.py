@@ -49,22 +49,54 @@ def plans(game: GameSpec) -> list[dict]:
     return result
 
 
-def expect(state: dict, expected: dict) -> None:
+def field_value(state, path):
+    keys = ([key.replace("~1", "/").replace("~0", "~") for key in path[1:].split("/")]
+            if path.startswith("/") else path.split("."))
+    for key in keys:
+        if isinstance(state, dict):
+            state = state.get(key)
+        elif isinstance(state, list) and key.isascii() and key.isdecimal():
+            index = int(key)
+            state = state[index] if index < len(state) else None
+        else:
+            return None
+    return state
+
+
+def scalar_property(text, key):
+    """Read a top-level scalar without matching a nested property or quoted label."""
+    if not isinstance(text, str) or not text.startswith("["):
+        return None
+    depth = 0
+    for m in re.finditer(r'"[^"]*"|[\[\]]|#(\w+)\s*:\s*', text):
+        token = m[0]
+        if token in ("[", "]"):
+            depth += 1 if token == "[" else -1
+        elif depth == 1 and m[1] == key:
+            try:
+                value, end = json.JSONDecoder().raw_decode(text, m.end())
+            except ValueError:
+                return None
+            if text[end:].lstrip().startswith((",", "]")):
+                return value
+    return None
+
+
+def expect(state: dict, expected: dict, previous=None) -> None:
     for path, wanted in expected.items():
-        actual = state
-        keys = ([key.replace("~1", "/").replace("~0", "~") for key in path[1:].split("/")]
-                if path.startswith("/") else path.split("."))
-        for key in keys:
-            if isinstance(actual, dict):
-                actual = actual.get(key)
-            elif isinstance(actual, list) and key.isascii() and key.isdecimal():
-                index = int(key)
-                actual = actual[index] if index < len(actual) else None
-            else:
-                actual = None
+        actual = field_value(state, path)
         if isinstance(wanted, dict):
             if set(wanted) == {"gte"}:
                 ok = isinstance(actual, (int, float)) and actual >= wanted["gte"]
+            elif set(wanted) == {"change"}:
+                before = field_value(previous, path)
+                ok = (type(actual) in (float, int) and type(before) in (float, int)
+                      and ((wanted["change"] == "increased" and actual > before)
+                           or (wanted["change"] == "unchanged" and actual == before)))
+            elif set(wanted) == {"property", "equals"}:
+                value = scalar_property(actual, wanted["property"])
+                ok = value is not None and type(value) is type(wanted["equals"]) and (
+                    value == wanted["equals"])
             elif set(wanted) == {"contains"}:
                 ok = actual is not None and wanted["contains"] in actual
             elif set(wanted) == {"in"}:
@@ -105,6 +137,7 @@ def run_script(game: GameSpec, plan: dict, output: Path, *, date=None) -> dict:
     try:
         read(probe.receive(60))
         for index, action in enumerate(plan["steps"]):
+            previous = probe.state
             if "when" in action:
                 try:
                     expect(probe.state, action["when"])
@@ -145,7 +178,7 @@ def run_script(game: GameSpec, plan: dict, output: Path, *, date=None) -> dict:
                             if elapsed + 60 > action.get("ticks", 6000):
                                 raise
                             send(f"step 60 {center[0]} {center[1]} 0")
-                expect(probe.state, action.get("expect", {}))
+                expect(probe.state, action.get("expect", {}), previous)
             except (ValueError, StopIteration, ProbeFailure) as error:
                 label = action.get("label", action)
                 raise ValueError(f"step {index + 1} ({label}): {error}") from error
@@ -273,7 +306,13 @@ def environment() -> dict:
             "rendered": True}
 
 
-def run_case(game, plan, output, timeout, baseline, slowdown, memory_growth, *, date=None):
+def calendar_date():
+    return os.getenv("DIRECTOR64_PROBE_DATE") or datetime.now().astimezone().date().isoformat()
+
+
+def run_case(game, plan, output, timeout, baseline, slowdown, memory_growth, *,
+             date=None, verify_replay=False):
+    date = date or calendar_date()
     output.mkdir(parents=True, exist_ok=True)
     metrics = output / "metrics"
     metrics.mkdir(exist_ok=True)
@@ -289,7 +328,7 @@ def run_case(game, plan, output, timeout, baseline, slowdown, memory_growth, *, 
         "hardware_qualified": False, "original_projector_compared": False,
     }
     if plan.get("calendar"):
-        report["environment"]["calendar_date"] = datetime.now().astimezone().isoformat()[:10]
+        report["environment"]["calendar_date"] = date
     site = game.dist / "web/build.json"
     if site.is_file():
         from .routes import verified_build
@@ -307,8 +346,10 @@ def run_case(game, plan, output, timeout, baseline, slowdown, memory_growth, *, 
                "--plan-sha256", report["plan_sha256"]]
     started = time.monotonic()
     env = os.environ | {"DIRECTOR64_PROBE_METRICS": str(metrics), "DIRECTOR64_PROBE_STRICT": "1"}
-    if date:
-        env["DIRECTOR64_PROBE_DATE"] = date
+    env["DIRECTOR64_PROBE_DATE"] = date
+    if verify_replay:
+        env.pop("DIRECTOR64_PROBE_DIAGNOSTICS", None)
+        env.pop("DIRECTOR64_PROBE_OBSERVATIONS", None)
     with (output / "runner.log").open("w") as log:
         process = subprocess.Popen(command, stdout=log, stderr=log, start_new_session=True, env=env)
         try:
@@ -348,6 +389,12 @@ def run_case(game, plan, output, timeout, baseline, slowdown, memory_growth, *, 
                           render_work_findings=work["findings"])
     except (OSError, ValueError) as error:
         report.update(status="failed", metrics_error=str(error))
+    if verify_replay and report["status"] == "passing":
+        from .routes import verify_sessions
+        try:
+            report["verified_sessions"] = verify_sessions(game, plan, output, date, timeout)
+        except (OSError, ValueError, ProbeFailure) as error:
+            report.update(status="failed", error=f"instrumented replay failed: {error}")
     if baseline and report["status"] == "passing":
         path = baseline / "report.json"
         if not path.is_file():
@@ -381,6 +428,8 @@ def main(game: GameSpec | None, argv: list[str]) -> int:
     parser.add_argument("--timeout", type=float, default=600)
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--activity", action="store_true")
+    parser.add_argument("--verify-replay", action="store_true",
+                        help="check every input boundary with runtime coverage enabled")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--plan-sha256", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
@@ -448,7 +497,8 @@ def main(game: GameSpec | None, argv: list[str]) -> int:
             try:
                 result = run_case(selected, plan, output / relative, args.timeout,
                                   baseline / relative if baseline and args.repeat == 1 else None,
-                                  args.max_slowdown, args.max_memory_growth)
+                                  args.max_slowdown, args.max_memory_growth,
+                                  **({"verify_replay": True} if args.verify_replay else {}))
             except (OSError, ValueError) as error:
                 result = {"game": selected.slug, "journey": plan["name"],
                           "status": "failed", "error": str(error)}
