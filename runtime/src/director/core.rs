@@ -5854,6 +5854,9 @@ pub unsafe extern "C" fn dg_service(d: *mut dg_runtime_t, mut budget: c_uint) ->
                 if extended && d6_idle(d) {
                     break 'step;
                 }
+                if d10 && (*d).phase == 2 && (*d).event_cursor == 0 && d10_timeouts(d) {
+                    break 'step;
+                }
                 if (*d).phase == 0 {
                     if d5 || d10 {
                         let actors = (*r).roots[(DG_BEHAVIOR_ROOT + DG_SPRITES) as usize];

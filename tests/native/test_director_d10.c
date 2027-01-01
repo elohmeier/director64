@@ -498,6 +498,25 @@ int main(void) {
   lv_set(&r, NULL, "scriptinstancelist", target, lv_list(&r, 1, &listener, false));
   assert(d10_timeouts(&d) && lv_run(&r, 100) && timer_calls == 1);
   call("forget", 1, &to);
+  // Sub-tick periods accrue multiple callbacks without rounding each
+  // deadline to a whole score frame. The time property is absolute ms.
+  uint64_t saved_clock = d.clock;
+  d.clock = 60000 * 100;
+  call("new", 4, (lv_t[]){to, lv_num(4), lv_symbol(&r, "tick"), target});
+  assert(lv_integer(&r, lv_get(&r, NULL, "time", to)) == 104);
+  d.clock += 1000000;
+  for (int i = 0; i < 4; ++i) assert(d10_timeouts(&d) && lv_run(&r, 100));
+  assert(!d10_timeouts(&d) && timer_calls == 5);
+  assert(lv_integer(&r, lv_get(&r, NULL, "time", to)) == 120);
+  lv_set(&r, NULL, "period", to, lv_num(25));
+  assert(lv_integer(&r, lv_get(&r, NULL, "time", to)) == 141);
+  lv_set(&r, NULL, "time", to, lv_num(117));
+  assert(!d10_timeouts(&d));
+  d.clock += 60000;
+  assert(d10_timeouts(&d) && lv_run(&r, 100) && timer_calls == 6);
+  assert(lv_integer(&r, lv_get(&r, NULL, "time", to)) == 142);
+  call("forget", 1, &to);
+  d.clock = saved_clock;
   lv_set(&r, NULL, "scriptinstancelist", target, 0);
   // window.modal & window.close().
   lv_t w = lv_make(LV_WINDOW, 1);

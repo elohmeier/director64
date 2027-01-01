@@ -912,18 +912,22 @@ pub unsafe extern "C" fn d10_window_member(
 pub unsafe extern "C" fn d10_timeouts(d: *mut dg_runtime_t) -> bool {
     unsafe {
         let r = (*d).values;
+        // A service tick spans 16 or 17 milliseconds. Keep deadlines in
+        // Director milliseconds so a 4 ms animation can advance several
+        // pixels per tick, without accumulating rounding error. After a
+        // long suspension, only catch up the latest tick.
+        let now = ((*d).clock / 60000) as u32;
         for n in 0..DG_TIMEOUTS {
             let i = ((*d).timeout_cursor + n) % DG_TIMEOUTS;
             let idx = i as usize;
-            if !(*d).timeouts[idx].active || (*d).ticks < (*d).timeouts[idx].next {
+            let timer = &mut (*d).timeouts[idx];
+            let late = now.wrapping_sub(timer.next) as i32;
+            if !timer.active || late < 0 {
                 continue;
             }
-            let step = (*d).timeouts[idx]
-                .period
-                .wrapping_mul(60)
-                .wrapping_add(999)
-                / 1000;
-            (*d).timeouts[idx].next = (*d).ticks.wrapping_add(if step != 0 { step } else { 1 });
+            let period = (timer.period as i32).max(1) as u32;
+            let skip = (late as u32).saturating_sub(16).div_ceil(period);
+            timer.next = timer.next.wrapping_add(period.wrapping_mul(skip + 1));
             (*d).timeout_cursor = (i + 1) % DG_TIMEOUTS;
             let ref_val = lv_make(LV_TIMEOUT, (i as i32) + 1);
             let root = (*r).roots[(DG_TIMEOUT_ROOT + i) as usize];
@@ -2783,9 +2787,7 @@ pub unsafe extern "C" fn d10_get(
                     return true;
                 }
                 LN_TIME => {
-                    *out = lv_num(f64::from(
-                        (u64::from((*d).timeouts[idx].next) * 1000 / 60) as i32,
-                    ));
+                    *out = lv_num(f64::from((*d).timeouts[idx].next as i32));
                     return true;
                 }
                 LN_NAME => {
@@ -3311,20 +3313,11 @@ pub unsafe extern "C" fn d10_set(
                 LN_PERIOD => {
                     let ms = lv_integer(r, value) as u32;
                     (*d).timeouts[idx].period = ms;
-                    (*d).timeouts[idx].next = (*d)
-                        .ticks
-                        .wrapping_add(ms.wrapping_mul(60).wrapping_add(999) / 1000);
+                    (*d).timeouts[idx].next = (((*d).clock / 60000) as u32).wrapping_add(ms);
                     return true;
                 }
                 LN_TIME => {
-                    let delay =
-                        i64::from(lv_integer(r, value)) - ((*d).clock / 60000) as i64;
-                    let delta = if delay > 0 {
-                        ((delay * 60 + 999) / 1000) as u32
-                    } else {
-                        0
-                    };
-                    (*d).timeouts[idx].next = (*d).ticks.wrapping_add(delta);
+                    (*d).timeouts[idx].next = lv_integer(r, value) as u32;
                     return true;
                 }
                 LN_TARGET => {
@@ -3753,9 +3746,7 @@ pub unsafe extern "C" fn d10_call(
             let ms = lv_integer(r, args[1]) as u32;
             write_c_buf(&mut (*d).timeouts[idx].handler, cstr_bytes(lv_cstr(r, args[2])));
             (*d).timeouts[idx].period = ms;
-            (*d).timeouts[idx].next = (*d)
-                .ticks
-                .wrapping_add(ms.wrapping_mul(60).wrapping_add(999) / 1000);
+            (*d).timeouts[idx].next = (((*d).clock / 60000) as u32).wrapping_add(ms);
             (*d).timeouts[idx].active = true;
             (*d).timeouts[idx].persistent = false;
             (*r).roots[(DG_TIMEOUT_ROOT + slot) as usize] = if argc == 4 { args[3] } else { 0 };
