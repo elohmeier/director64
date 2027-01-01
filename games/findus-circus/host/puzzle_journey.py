@@ -71,7 +71,7 @@ def run(executable, output):
         click(415, 376, 2400)
         expect(probe.state, {"movie": "FLICKENP.DXR", "frame": 35})
         channels = {int(n): int(ch) for n, ch in
-                    re.findall(r"#patch_(\d+):(\d+)", inspect("pspritelist"))}
+                    re.findall(r"#patch_(\d+):\s*(\d+)", inspect("pspritelist"))}
         if set(channels) != set(range(1, 17)):
             raise ValueError("puzzle did not create all 16 imaged pieces")
         filled = json.loads(inspect("pfilledlist"))

@@ -16,6 +16,8 @@
       "steps": [
         {
           "idle": 1800,
+          "wait": {"movie": "BAUWAGEN__VORN.DXR"},
+          "ticks": 9000,
           "expect": {
             "movie": "BAUWAGEN__VORN.DXR",
             "save_generation": {
