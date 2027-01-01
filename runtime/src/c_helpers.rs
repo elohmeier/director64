@@ -3,7 +3,7 @@
 use core::ffi::{CStr, c_char};
 
 use crate::c_abi::{
-    LV_NUMBER, dg_profile_t, lb_name_id, lv_runtime_t, lv_t,
+    LV_COLOR, LV_NUMBER, dg_profile_t, lb_name_id, lv_runtime_t, lv_t,
 };
 
 pub const LV_FLOAT_OFFSET: u64 = 1u64 << 49;
@@ -19,7 +19,22 @@ pub const fn lv_type(v: lv_t) -> u32 {
 
 #[inline]
 pub const fn lv_id(v: lv_t) -> i32 {
-    (v as u32) as i32
+    if v >> 32 == LV_COLOR as u64 {
+        (v & 0x00ff_ffff) as i32
+    } else {
+        (v as u32) as i32
+    }
+}
+
+// A color still exposes its RGB payload to normal color consumers. The fourth
+// byte carries the source palette index plus one, with zero reserved for RGB.
+pub(crate) const fn lv_indexed_color(rgb: u32, index: u8) -> lv_t {
+    debug_assert!(index < 16);
+    lv_make(LV_COLOR, (((index as u32 + 1) << 24) | rgb) as i32)
+}
+
+pub(crate) const fn lv_color_index(color: lv_t) -> Option<u8> {
+    ((color >> 24) as u8).checked_sub(1)
 }
 
 #[inline]

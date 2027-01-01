@@ -240,6 +240,8 @@ def runtime_inputs(game: GameSpec) -> str:
         f"games/{game.slug}/game.toml",
         f"games/{game.slug}/host/source-policy.json",
     ]
+    if game.data["port"].get("director_version", 0) >= 800:
+        paths.append(str((game.work / "model.json").relative_to(game.root)))
     return tree_digest(game.root, paths)
 
 

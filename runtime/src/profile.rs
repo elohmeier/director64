@@ -40,6 +40,7 @@ pub struct GameProfile {
     pub movie_paths: &'static [(&'static [u8], &'static [u8], &'static [u8])],
     pub movie_sizes: &'static [(&'static [u8], u16, u16)],
     pub stream_names: &'static [&'static [u8]],
+    pub system_win_4_bit_assets: &'static [&'static [u8]],
     pub long_date: Option<&'static [u8]>,
     pub movie_path: Option<&'static [u8]>,
     pub data_folder: Option<&'static [u8]>,

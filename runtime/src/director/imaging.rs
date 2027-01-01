@@ -20,7 +20,7 @@ use crate::c_abi::{
 };
 use crate::c_alloc::{c_calloc, c_free, c_malloc};
 use crate::c_helpers::{
-    cstr_bytes, cstr_eq_ci, dg_id, dg_id_cast, dg_id_file, lv_id, lv_make, lv_name_id, lv_type,
+    cstr_bytes, cstr_eq_ci, dg_id, dg_id_cast, dg_id_file, lv_id, lv_indexed_color, lv_make, lv_name_id, lv_type,
     write_c_buf,
 };
 
@@ -1579,6 +1579,47 @@ unsafe fn imaging_put(p: *mut dg_image_entry_t, x: i32, y: i32, pixel: u32) {
             let idx = (y as usize) * ((*p).image.width as usize) + (x as usize);
             *(*p).image.pixels.add(idx) = imaging_quantize(&(*p).image, pixel);
         }
+    }
+}
+
+// Authored four-bit Windows palette used by the converter for operand -101.
+// FDI bitmap pixels store RGB555, so compare against the encoded components.
+fn system_win_4_bit_index(rgb: u32) -> Option<u8> {
+    const PALETTE: [u32; 16] = [
+        0xffffff, 0x00ffff, 0xff00ff, 0x0000ff, 0xffff00, 0x00ff00, 0xff0000, 0x808080,
+        0xa0a0a4, 0x008080, 0x800080, 0x000080, 0x808000, 0x008000, 0x800000, 0x000000,
+    ];
+    PALETTE
+        .iter()
+        .position(|&color| {
+            let quantized = [0, 8, 16].into_iter().fold(0, |result, shift| {
+                let component = (color >> (shift + 3)) & 31;
+                result | (((component << 3) | (component >> 2)) << shift)
+            });
+            quantized == rgb
+        })
+        .map(|index| index as u8)
+}
+
+unsafe fn imaging_pixel_index(
+    d: *mut dg_runtime_t,
+    p: *const dg_image_entry_t,
+    rgb: u32,
+) -> Option<u8> {
+    unsafe {
+        if (*p).image.depth != 4 || (*p).member == 0 || (*p).changed {
+            return None;
+        }
+        let member = dg_member(d, (*p).member);
+        if member.is_null() || (*member).asset.is_null() {
+            return None;
+        }
+        let asset = (*member).asset;
+        crate::profile::active_profile()
+            .system_win_4_bit_assets
+            .binary_search(&core::ffi::CStr::from_ptr(asset).to_bytes_with_nul())
+            .ok()?;
+        system_win_4_bit_index(rgb)
     }
 }
 
@@ -3449,8 +3490,11 @@ pub unsafe extern "C" fn dg_imaging_call(
                     .pixels
                     .add((y as usize) * ((*p).image.width as usize) + (x as usize));
                 let mut rgb = ((pixel & 255) << 16) | (pixel & 0xff00) | ((pixel >> 16) & 255);
+                let index = imaging_pixel_index(d, p, rgb);
                 if argc > used && cstr_eq_ci(lv_cstr(r, args[used as usize]), b"integer") {
-                    if (*p).image.depth <= 8 && (*p).image.grayscale {
+                    if let Some(index) = index {
+                        rgb = u32::from(index);
+                    } else if (*p).image.depth <= 8 && (*p).image.grayscale {
                         rgb = 255 - imaging_gray(pixel);
                     } else if (*p).image.depth == 1 {
                         rgb = u32::from(imaging_gray(pixel) < 128);
@@ -3458,6 +3502,8 @@ pub unsafe extern "C" fn dg_imaging_call(
                         rgb |= (255 - (pixel >> 24)) << 24;
                     }
                     *out = lv_num(f64::from(rgb as i32));
+                } else if let Some(index) = index {
+                    *out = lv_indexed_color(rgb, index);
                 } else {
                     *out = lv_make(LV_COLOR, rgb as i32);
                 }
@@ -3990,5 +4036,20 @@ pub unsafe extern "C" fn dg_cast_images_restore(
             free_slots += u32::from((*d).dynamic_members[i].member.type_ == 0);
         }
         at == length && (apply || (new_members + reserved <= free_slots))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_win_4_bit_readback_decodes_exact_rgb555_matches() {
+        assert_eq!(system_win_4_bit_index(0xffffff), Some(0));
+        assert_eq!(system_win_4_bit_index(0x00ff00), Some(5));
+        assert_eq!(system_win_4_bit_index(0x848484), Some(7));
+        assert_eq!(system_win_4_bit_index(0xa5a5a5), Some(8));
+        assert_eq!(system_win_4_bit_index(0x000000), Some(15));
+        assert_eq!(system_win_4_bit_index(0x00fe00), None);
     }
 }

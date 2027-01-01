@@ -76,7 +76,7 @@ use crate::c_abi::{
 };
 use crate::c_helpers::{
     cstr_bytes, cstr_eq_ci, cstr_eq_ci_ptr, dg_id, dg_id_cast, dg_id_file, dg_p_d10, dg_p_d85,
-    dg_p_sprite_limit, lv_id, lv_make, lv_name_id, lv_numeric, lv_type, write_c_buf,
+    dg_p_sprite_limit, lv_color_index, lv_id, lv_make, lv_name_id, lv_numeric, lv_type, write_c_buf,
 };
 
 use super::linked_windows::{window_is_modal, window_set_modal};
@@ -2261,7 +2261,12 @@ pub unsafe extern "C" fn d10_get(
             return true;
         }
         if otype == LV_COLOR && matches!(ln, LN_RED | LN_GREEN | LN_BLUE) {
-            let rgb = lv_id(owner) as u32;
+            let rgb = if let Some(index) = lv_color_index(owner) {
+                let pal = dg_stage_palette(d);
+                if pal.is_null() { 0 } else { *pal.add(usize::from(index)) }
+            } else {
+                lv_id(owner) as u32
+            };
             let shift = if ln == LN_RED {
                 16
             } else if ln == LN_GREEN {
@@ -2273,11 +2278,19 @@ pub unsafe extern "C" fn d10_get(
             return true;
         }
         if otype == LV_COLOR && ln == LN_PALETTEINDEX {
-            *out = lv_num(f64::from(d85_nearest_index(d, lv_id(owner) as u32) as i32));
+            let index = lv_color_index(owner)
+                .map(u32::from)
+                .unwrap_or_else(|| d85_nearest_index(d, lv_id(owner) as u32));
+            *out = lv_num(f64::from(index));
             return true;
         }
         if otype == LV_COLOR && ln == LN_COLORTYPE {
-            *out = lv_symbol(r, c"rgb".as_ptr());
+            let kind = if lv_color_index(owner).is_some() {
+                c"paletteIndex"
+            } else {
+                c"rgb"
+            };
+            *out = lv_symbol(r, kind.as_ptr());
             return true;
         }
         if otype == LV_MEMBER && matches!(ln, LN_CUEPOINTTIMES | LN_CUEPOINTNAMES) {

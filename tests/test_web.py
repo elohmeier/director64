@@ -10,7 +10,7 @@ from dataclasses import replace
 
 import pytest
 
-from director64 import web
+from director64 import runtime_build, web
 from director64.project import GameSpec, repository
 
 
@@ -21,6 +21,29 @@ def test_profile_rust_carries_the_player_table():
     assert f"movie_path: Some({web.rust_cbytes('C:\\PF2\\')})" in profile
     assert "frames: &[105, 114, 175, 184]" in profile
     assert "saves: &[]" in web.profile_rust(GameSpec.load("loewenzahn-1"))
+
+
+def test_runtime_profile_uses_unambiguous_color_index_metadata(tmp_path):
+    game = replace(GameSpec.load("findus-circus"), root=tmp_path)
+    game.work.mkdir(parents=True)
+    bitmap = {"cast": 1, "type": 1, "depth": 4, "palette": -101}
+    model = game.work / "model.json"
+    before = web.runtime_inputs(game)
+    assert runtime_build.system_win_4_bit_assets(game) == []
+    model.write_text(json.dumps({
+        "movies": [{"name": "MASK.DXR", "members": [
+            dict(bitmap, number=1, asset="verified.fdi"),
+            dict(bitmap, number=2, asset="ambiguous.fdi"),
+            dict(bitmap, number=3, asset="ambiguous.fdi", palette=0),
+            dict(bitmap, number=4, asset="eight-bit.fdi", depth=8),
+            dict(bitmap, number=5, asset="repaired.fdi"),
+        ]}],
+        "approximations": [{
+            "kind": "source-palette-reference-repair", "movie": "MASK.DXR", "cast": 1, "member": 5,
+        }],
+    }))
+    assert runtime_build.system_win_4_bit_assets(game) == ["verified.fdi"]
+    assert web.runtime_inputs(game) != before
 
 
 def test_full_engine_keeps_source_family_and_exact_stream_directories():

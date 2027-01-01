@@ -142,6 +142,30 @@ def _color_depth(game: GameSpec) -> int:
     return int(depth or 0)
 
 
+def system_win_4_bit_assets(game: GameSpec) -> list[str]:
+    """Find bitmaps whose converted colors identify their original palette indices."""
+    path = game.work / "model.json"
+    if game.data["port"].get("director_version", 0) < 800 or not path.is_file():
+        return []
+    model = json.loads(path.read_text())
+    repaired = {
+        (row["movie"], row["cast"], row["member"])
+        for row in model.get("approximations", ())
+        if row.get("kind") == "source-palette-reference-repair"
+    }
+    system_win, other = set(), set()
+    for movie in model["movies"]:
+        for member in movie["members"]:
+            if asset := member.get("asset"):
+                encoding = (member["type"], member.get("depth"), member.get("palette"))
+                key = (movie["name"], member["cast"], member["number"])
+                if encoding == (1, 4, -101) and key not in repaired:
+                    system_win.add(asset)
+                else:
+                    other.add(asset)
+    return sorted(system_win - other)
+
+
 def profile_rust(game: GameSpec, *, image_budget: int = DEFAULT_WEB_IMAGE_BUDGET) -> str:
     """Generate `game_profile.rs` embedded into `director64-runtime` via `DIRECTOR64_PROFILE_RS`."""
     port, table = game.data["port"], player(game)
@@ -226,6 +250,7 @@ def profile_rust(game: GameSpec, *, image_budget: int = DEFAULT_WEB_IMAGE_BUDGET
         )
 
     stage_w, stage_h = (800, 600) if native_stage(game) else (640, 480)
+    indexed_assets = ", ".join(map(rust_cbytes, system_win_4_bit_assets(game)))
     lines = [
         "// Generated from the game's game.toml by director64; do not edit.",
         "pub static COMPILED_GAME_PROFILE: GameProfile = GameProfile {",
@@ -241,6 +266,7 @@ def profile_rust(game: GameSpec, *, image_budget: int = DEFAULT_WEB_IMAGE_BUDGET
         f"    movie_paths: &[{', '.join(movie_paths)}],",
         f"    movie_sizes: &[{', '.join(movie_sizes)}],",
         f"    stream_names: &[{', '.join(stream_names)}],",
+        f"    system_win_4_bit_assets: &[{indexed_assets}],",
         f"    long_date: {opt_bytes(table.get('long_date'))},",
         f"    movie_path: {opt_bytes(table.get('movie_path'))},",
         f"    data_folder: {opt_bytes(table.get('data_folder'))},",

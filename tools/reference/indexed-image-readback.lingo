@@ -1,0 +1,21 @@
+-- Four-bit System Win image readback under a different stage palette.
+-- Findus Circus, PF2.EXE 9.0r383 with IML32 and DIRAPI 8.5.1r104, Wine 8.0.
+-- Rows 0 through 15 return the written index as both a #paletteIndex color
+-- and a #integer. Copying that image into a 32-bit image reads back RGB.
+global out, indexed, direct, colorValue, indexValue, x
+out=new(xtra("fileio"))
+out.createFile("C:\indexed-image-readback.txt")
+out.openFile("C:\indexed-image-readback.txt",2)
+puppetPalette "System - Mac"
+indexed=image(16,1,4,#systemWin)
+direct=image(16,1,32)
+repeat with x=0 to 15
+ indexed.setPixel(point(x,0),x)
+end repeat
+direct.copyPixels(indexed,direct.rect,indexed.rect,[#ink:0])
+repeat with x=0 to 15
+ colorValue=indexed.getPixel(point(x,0))
+ indexValue=indexed.getPixel(point(x,0),#integer)
+ out.writeString(string([x,indexValue,colorValue,colorValue.paletteIndex,colorValue.colorType,colorValue.red,colorValue.green,colorValue.blue,direct.getPixel(point(x,0)),colorValue=rgb(colorValue.red,colorValue.green,colorValue.blue)])&RETURN)
+end repeat
+out.closeFile()

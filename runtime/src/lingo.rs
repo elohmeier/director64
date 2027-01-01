@@ -47,7 +47,7 @@ use crate::c_abi::{
     lv_services_t, lv_t, lv_type_t,
 };
 use crate::c_helpers::{
-    dg_p_d5, dg_p_d10, dg_p_d85, dg_p_modern, lv_float, lv_id, lv_is_float, lv_make, lv_numeric,
+    dg_p_d5, dg_p_d10, dg_p_d85, dg_p_modern, lv_color_index, lv_float, lv_id, lv_is_float, lv_make, lv_numeric,
     lv_type,
 };
 
@@ -1881,6 +1881,13 @@ unsafe fn same_depth(r: *mut lv_runtime_t, a: lv_t, b: lv_t, depth: u32) -> bool
         }
         return true;
     }
+    if ta == LV_COLOR {
+        match (lv_color_index(a), lv_color_index(b)) {
+            (Some(a), Some(b)) => return a == b,
+            (None, None) => {}
+            _ => return false,
+        }
+    }
     lv_id(a) == lv_id(b)
 }
 
@@ -2037,6 +2044,11 @@ unsafe fn format_value(
         let birth = if !obj.is_null() { (*obj).birth } else { 0 };
         let mut w = CBufWriter::new(c_char_buf_as_u8_mut(out, capacity));
         let _ = write!(w, "<instance {birth}>");
+        return w.finish().1;
+    }
+    if ty == LV_COLOR && let Some(index) = lv_color_index(v) {
+        let mut w = CBufWriter::new(c_char_buf_as_u8_mut(out, capacity));
+        let _ = write!(w, "paletteIndex( {index} )");
         return w.finish().1;
     }
     let num = lv_number(r, v);
