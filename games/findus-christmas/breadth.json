@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "journeys": [
+    {
+      "name": "day-12-baking",
+      "description": "Open the twelfth calendar door, drag two ingredients into the bowl and check that the activity resets for another round.",
+      "covers": ["calendar", "drag", "drop", "baking", "round-reset"],
+      "stage": [640, 480],
+      "steps": [
+        {"idle": 1200, "expect": {"movie": "KALENDER.DXR"}, "label": "calendar"},
+        {"command": "step 60 552 266 0"},
+        {"command": "step 10 552 266 1"},
+        {"command": "step 120 552 266 0", "expect": {"globals.dag": "dag12", "globals.open": "1"}, "label": "door-open"},
+        {"command": "step 60 552 266 0"},
+        {"command": "step 10 552 266 1"},
+        {"command": "step 6000 552 266 0", "expect": {"movie": "DAG12.DXR", "frame": 2}, "label": "baking"},
+        {"command": "step 2 400 450 0"},
+        {"command": "step 4 400 450 1"},
+        {"command": "step 200 400 450 0"},
+        {"command": "step 5000 350 380 0"},
+        {"command": "step 40 330 100 0"},
+        {"command": "step 30 330 100 1"},
+        {"command": "step 30 325 211 1"},
+        {"command": "step 100 321 322 1", "expect": {"globals.spriteinbowl": "7"}, "label": "first-ingredient"},
+        {"command": "step 3000 321 322 0", "expect": {"globals.ingredientlist": "[7]", "globals.spritebeingdragged": "0"}, "label": "first-drop"},
+        {"command": "step 40 112 150 0"},
+        {"command": "step 30 112 150 1"},
+        {"command": "step 30 216 245 1"},
+        {"command": "step 100 321 340 1", "expect": {"globals.spriteinbowl": "9"}, "label": "second-ingredient"},
+        {"command": "step 3000 321 340 0", "expect": {"movie": "DAG12.DXR", "frame": 2, "globals.ingredientlist": "[]", "globals.spritebeingdragged": "0", "script_errors": 0}, "label": "round-reset"}
+      ]
+    }
+  ]
+}

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .. import convert, web
 from ..project import GameSpec, repository
-from . import dispatch, routes
+from . import breadth, dispatch, routes
 from .handler_args import HandlerArguments, has_receiver
 
 EXECUTED = {"returned", "yielded", "budget", "aborted", "script_error", "error"}
@@ -257,31 +257,88 @@ def summarize(results, player, required_checks=()):
     )
 
 
-def player_hits(game, directories):
-    if not directories:
-        return set()
-    build = routes.verified_build(game)
-    reached = set()
+def _reports(game, directories, build):
     for directory in directories:
         path = directory / game.slug / "report.json"
         if not path.is_file():
             continue
-        report = json.loads(path.read_bytes())
+        raw = path.read_bytes()
+        report = json.loads(raw)
         if report["build"] != build:
             raise ValueError(f"{path}: stale player replay")
-        for session in report["sessions"]:
+        yield hashlib.sha256(raw).hexdigest(), report["sessions"]
+
+
+def _input(game, session):
+    path = Path(session["input"])
+    raw = path.read_bytes()
+    if (
+        session["source"] != game.source["sha256"]
+        or hashlib.sha256(raw).hexdigest() != session["sha256"]
+    ):
+        raise ValueError(f"{path}: changed player input or source")
+    return path, raw
+
+
+def player_hits(game, directories):
+    if not directories:
+        return set()
+    reached = set()
+    for _, sessions in _reports(game, directories, routes.verified_build(game)):
+        for session in sessions:
             if session["alerts"] or session["error"] or session["expectation"] is False:
                 continue
-            if (
-                session["source"] != game.source["sha256"]
-                or web.sha256(Path(session["input"])) != session["sha256"]
-            ):
-                raise ValueError(f"{path}: changed player input or source")
+            _input(game, session)
             reached.update(session["handlers"])
     return reached
 
 
-def measure(game, binary, output, directories):
+def _verified_hits(game, directories, build, inventory, *, require_outcome):
+    hits, reports = set(), set()
+    for digest, sessions in _reports(game, directories, build):
+        reports.add(digest)
+        for session in sessions:
+            # Even failed or unchecked replays can demonstrate player reach.
+            if require_outcome and (
+                session["alerts"] or session["error"] or session["expectation"] is not True
+            ):
+                continue
+            path, raw = _input(game, session)
+            item, commands, calendar, seed = breadth.replay_input(game, path, raw)
+            if (
+                session["game"] != game.slug
+                or session["date"] != calendar
+                or session["seed"] != seed
+                or session["commands"] != len(commands)
+                or session["shortcut"] != item.get("shortcut", False)
+                or (require_outcome and not item.get("expect"))
+            ):
+                raise ValueError(f"{path}: player session differs from input")
+            hits.update(session["handlers"])
+    return hits & inventory, reports
+
+
+def reachability(game, directories, witnesses, inventory):
+    """Measure clean replay of an independent, fixed set of witnessed handlers."""
+    build = routes.verified_build(game)
+    observed, baseline = _verified_hits(game, witnesses, build, inventory, require_outcome=False)
+    player, current = _verified_hits(game, directories, build, inventory, require_outcome=True)
+    if not observed:
+        raise ValueError(f"{game.slug}: missing or empty player witness set")
+    if not current:
+        raise ValueError(f"{game.slug}: missing current player report")
+    if current & baseline:
+        raise ValueError(f"{game.slug}: replay the inputs independently of the witness reports")
+    return player, dict(
+        witness_reports=sorted(baseline),
+        player_reports=sorted(current),
+        witnessed=sorted(observed),
+        missing=sorted(observed - player),
+        new_player=sorted(player - observed),
+    )
+
+
+def measure(game, binary, output, directories, witnesses=()):
     package = game.work / "converted/game.d64p"
     receipt = json.loads((package.parent / "manifest.json").read_bytes())
     abi = web.abi_digest(game.root).hex()
@@ -340,7 +397,11 @@ def measure(game, binary, output, directories):
             if all(r["status"] not in {"returned", "yielded"} for r in rows)
         ]
     )
-    player = player_hits(game, directories)
+    evidence = None
+    if witnesses:
+        player, evidence = reachability(game, directories, witnesses, set(handlers))
+    else:
+        player = player_hits(game, directories)
     # Scalar constants and empty handlers must complete. For list expressions
     # dynamic items may need live game state. Check their shape when they return.
     required = {
@@ -349,7 +410,13 @@ def measure(game, binary, output, directories):
         if (want := expected(handler)) is not None and want[0] not in {LIST, PROPLIST}
     }
     summary = summarize(results, player, required)
-    review = dispatch.audit(handlers, inventory, player)
+    observed = set(player)
+    if evidence:
+        observed.update(evidence["witnessed"])
+        summary["witnessed"] = len(evidence["witnessed"])
+        summary["reachable"] = summary["witnessed"] - len(evidence["missing"])
+        summary["new_player"] = len(evidence["new_player"])
+    review = dispatch.audit(handlers, inventory, observed)
     summary["dispatch"] = {name: len(keys) for name, keys in review.items()}
     if (
         web.sha256(package) != digest
@@ -369,6 +436,8 @@ def measure(game, binary, output, directories):
         summary=summary,
         cases=results,
     )
+    if evidence:
+        data["reachability"] = evidence
     (output / f"{game.slug}.json").write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
     print(
         f"{game.slug} {summary['executed']}/{len(handlers)} executed, "
@@ -402,17 +471,23 @@ def score(reports, minimum, metric="executed"):
             )
             group["count"] += row["count"]
             group["player"] += row["player"]
-    required = math.ceil(total["inventory"] * minimum / 100)
+    denominator = total["inventory"]
+    if metric == "reachable":
+        for field in ("witnessed", "reachable", "new_player"):
+            total[field] = sum(row[field] for row in reports.values())
+        denominator = total["witnessed"]
+    required = math.ceil(denominator * minimum / 100)
     counts = Counter()
     for row in reports.values():
         counts.update(row.get("dispatch", {}))
     if counts:
         total["dispatch"] = dict(counts)
         total["player_upper_bound"] = total["inventory"] - counts["no_path"] - counts["no_score"]
-    reached = total["inventory"] > 0 and total[metric] >= required
+    reached = denominator > 0 and total[metric] >= required
     return total | dict(
         failure_groups=dict(sorted(groups.items(), key=lambda item: -item[1]["count"])),
         metric=metric,
+        denominator=denominator,
         required=required,
         coverage_met=reached,
         passing=reached and not total["signals"] and not total["mismatches"],
@@ -423,7 +498,16 @@ def main(slug, argv):
     parser = argparse.ArgumentParser(prog="director64 handler-coverage")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--minimum", type=float, default=95)
-    parser.add_argument("--metric", choices=["executed", "returned", "player"], default="executed")
+    parser.add_argument(
+        "--metric", choices=["executed", "returned", "player", "reachable"], default="executed"
+    )
+    parser.add_argument(
+        "--witness-report",
+        action="append",
+        type=Path,
+        default=[],
+        help="prior breadth report that fixes the reachable handler target",
+    )
     parser.add_argument("--player-report", action="append", type=Path, default=[])
     parser.add_argument("--output", type=Path, default=Path("build/validation/handlers"))
     args = parser.parse_args(argv)
@@ -433,10 +517,12 @@ def main(slug, argv):
     output = args.output.resolve()
     if not output.is_relative_to(root / "build"):
         parser.error("private results must stay under build/")
-    if any(not p.is_dir() for p in args.player_report):
+    if any(not p.is_dir() for p in args.player_report + args.witness_report):
         parser.error("missing player report directory")
-    if args.metric == "player" and not args.player_report:
-        parser.error("--metric player requires --player-report")
+    if args.metric in {"player", "reachable"} and not args.player_report:
+        parser.error(f"--metric {args.metric} requires --player-report")
+    if (args.metric == "reachable") != bool(args.witness_report):
+        parser.error("use --metric reachable and --witness-report together")
     games = (
         [GameSpec.load(slug)]
         if slug != "all"
@@ -447,7 +533,7 @@ def main(slug, argv):
     with ThreadPoolExecutor(args.jobs) as pool:
         reports = dict(
             pool.map(
-                lambda g: measure(g, binary, output, args.player_report),
+                lambda g: measure(g, binary, output, args.player_report, args.witness_report),
                 (g for g in games if g.data["status"] != "catalogued"),
             )
         )

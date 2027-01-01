@@ -267,3 +267,70 @@ def test_dispatch_handles_selector_buffers_and_nested_primary_edits():
         }
     ]
     assert review(entry, target)["unresolved"] == ["startmovie"]
+
+
+def test_reachable_score_keeps_witness_target_independent_of_new_hits():
+    sample = h.summarize({str(i): [] for i in range(100)}, set(map(str, range(80))))
+    sample.update(witnessed=21, reachable=19, new_player=61)
+    total = h.score({"a": sample}, 95, "reachable")
+    assert total["denominator"] == 21 and total["required"] == 20
+    assert total["player"] == 80 and total["inventory"] == 100
+    assert not total["passing"]
+    assert h.score({"a": sample | dict(reachable=20, new_player=60)}, 95, "reachable")["passing"]
+    assert not h.score({"a": sample}, 95, "player")["passing"]
+    assert not h.score({}, 0, "reachable")["passing"]
+
+
+def test_reachable_requires_separate_reports_and_checks_every_witness(tmp_path, monkeypatch):
+    game = SimpleNamespace(slug="demo", source={"sha256": "source"})
+    monkeypatch.setattr(h.routes, "verified_build", lambda g: "build")
+    case = tmp_path / "input.json"
+    item = dict(date="2027-01-01", commands=["step 1 32 32 0"], expect={"frame": 1})
+    case.write_text(json.dumps(item))
+    session = dict(
+        game="demo",
+        date=item["date"],
+        commands=1,
+        seed=42,
+        shortcut=False,
+        input=str(case),
+        sha256=h.web.sha256(case),
+        source="source",
+        alerts=[],
+        error=None,
+        expectation=True,
+        handlers=["A", "B", "synthetic"],
+    )
+
+    def report(name, *sessions):
+        folder = tmp_path / name / game.slug
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "report.json").write_text(json.dumps(dict(build="build", sessions=sessions)))
+        return folder.parent
+
+    inventory = {"A", "B", "C", "D", "E"}
+    old = report("prior", session, session | dict(error="early stop", handlers=["C"]))
+    now = report(
+        "now",
+        session | dict(handlers=["A", "D"]),
+        session | dict(alerts=["alert"]),
+        session | dict(expectation=None, handlers=["C"]),
+        session | dict(expectation=False, handlers=["B"]),
+    )
+    player, data = h.reachability(game, [now], [old, old], inventory)
+    assert player == {"A", "D"}
+    assert data["witnessed"] == ["A", "B", "C"]
+    assert data["missing"] == ["B", "C"] and data["new_player"] == ["D"]
+    with pytest.raises(ValueError, match="independently"):
+        h.reachability(game, [old], [old], inventory)
+    with pytest.raises(ValueError, match="empty player witness"):
+        h.reachability(game, [now], [old], {"E"})
+    with pytest.raises(ValueError, match="missing current"):
+        h.reachability(game, [], [old], inventory)
+    changed = report("wrong", session | dict(seed=23))
+    with pytest.raises(ValueError, match="differs from input"):
+        h.reachability(game, [now], [changed], inventory)
+    case.write_text(json.dumps(item | dict(commands=["goto somewhere"])))
+    injected = report("injected", session | dict(sha256=h.web.sha256(case), error="failed"))
+    with pytest.raises(ValueError, match="cannot inject"):
+        h.reachability(game, [now], [injected], inventory)

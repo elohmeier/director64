@@ -147,7 +147,7 @@ def main(argv=None):
         "--start SECONDS --fps N --dense --window SECONDS --tolerance N --persist FRACTION "
         "--output DIR",
         "handler-coverage": "Options: --output DIR --jobs N --minimum PERCENT "
-        "--metric executed|returned|player --player-report DIR",
+        "--metric executed|returned|player|reachable --player-report DIR --witness-report DIR",
         "breadth": "Options: --inputs DIR --inputs-only --output DIR --jobs N "
         "--minimum PERCENT --minimum-clean PERCENT --date DATE",
         "scan": "Options: --window-ticks N --no-explore --max-rooms N --strict --output DIR "

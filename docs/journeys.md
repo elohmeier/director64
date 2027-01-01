@@ -44,7 +44,7 @@ uv run --locked director64 handler-coverage --game all --jobs 6 --minimum 95 \
     --player-report build/validation/breadth --output build/validation/handlers
 ```
 
-The denominator includes every packaged handler in the selected ports, including external casts and authoring callbacks. The tool verifies the conversion receipt and matches the full identities in the program against the package loaded by the production runtime. Across 44,417 handlers, 95% requires 42,197 distinct targets. Only a verified target on the VM stack that executes at least one instruction earns unit execution credit. Discovery, attempted dispatch, setup failures, crashes and duplicate calls earn no extra credit.
+The full inventory includes every packaged handler in the selected ports, including external casts and authoring callbacks. The tool verifies the conversion receipt and matches the full identities in the program against the package loaded by the production runtime. Across 44,417 handlers, 95% requires 42,197 distinct targets. Only a verified target on the VM stack that executes at least one instruction earns unit execution credit. Discovery, attempted dispatch, setup failures, crashes and duplicate calls earn no extra credit.
 
 Each call runs in a forked process with seed 42, the replay clock set to noon on 2027-01-01, no host services and a 50,000-step budget. The driver tries an authored behavior placement where available, with up to three argument vectors inferred from calls, parameter uses and defaults. It can retry on frame one or after a startup tick. If no attempt returns or yields, it also tries one tick in the configured entry movie with package registry lookup before loading the target placement. This last jump is synthetic and earns only unit execution credit. Isolated calls can bypass movie initialization and receive synthetic instances. Missing globals, windows and game progress can all cause errors. Investigate these with player replays before treating them as engine bugs.
 
@@ -65,6 +65,23 @@ The `dispatch` section asks whether the requested player percentage is possible 
 By default, the minimum percentage applies to unit execution. Use `--metric returned` for normal unit returns or `--metric player` for gameplay hits alone. The command fails if the selected percentage falls below the threshold, a child exits on a signal, a required scalar result is missing or a check mismatches. The summary and private per-game case reports under `build/` retain separate outcome counts and diagnostics. Inspect these even on a passing run. This gate establishes neither player reachability nor original-projector parity.
 
 For comparison, we consulted the Director event dispatch and Lingo `value` implementation in the clean ScummVM checkout at `41ac2b31847622d0662d22c03fe6979e3b43cfbc`. The photo editor regression tests the recovered behavior parameters and a rendered stroke in this engine.
+
+### Replaying demonstrated player reach
+
+Use `--metric reachable` to test how much of a previous player campaign a fresh suite reproduces. Keep the prior breadth reports and their inputs intact, then run the new campaign in a different directory on the same verified builds.
+
+```sh
+uv run --locked director64 breadth --game all --inputs build/validation/suite --inputs-only \
+    --output build/validation/current --jobs 8
+uv run --locked director64 handler-coverage --game all --metric reachable --minimum 95 \
+    --witness-report build/validation/previous --player-report build/validation/current \
+    --output build/validation/reachability
+```
+
+- `witnessed` is the fixed denominator. It counts distinct packaged handlers observed in prior player sessions, including those reached before an alert or failed assertion. Repeat `--witness-report` to combine campaigns. Each selected game needs at least one witnessed handler.
+- `reachable` counts those same identities in current replays with an explicit passing endpoint, no alerts and no errors. The threshold is rounded up once across all games. Each report must match the build and its original inputs. Reusing the same report on both sides is rejected.
+- `new_player` counts fresh hits outside the baseline. They cannot compensate for missed targets. Keep the current reports as additional witnesses for the next run. Per-game reports record both report digests and the exact witnessed, missing and new identities.
+- `player / inventory` still gives the full-inventory share. The difference between `inventory` and `witnessed` includes unexplored paths. A passing replay gate says nothing about whether all possible interactions have been found. Check the separate breadth results for failing routes.
 
 ## Coverage
 

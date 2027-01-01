@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import os
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from itertools import repeat
@@ -58,8 +59,8 @@ def script_alerts(log: Path):
                 yield line[len(prefix) :].decode(errors="replace").strip() or "script alert"
 
 
-def replay(game, path: Path, log: Path):
-    raw = path.read_bytes()
+def replay_input(game, path: Path, raw: bytes):
+    """Validate the same player command stream for replay and coverage reports."""
     item = json.loads(raw)
     commands = player_commands(item["commands"], max_commands=65536, max_ticks=10_000_000)
     if item.get("source", game.source["sha256"]) != game.source["sha256"]:
@@ -72,6 +73,12 @@ def replay(game, path: Path, log: Path):
     seed = item.get("seed", 42)
     if type(seed) is not int or not 0 <= seed <= 0xFFFFFFFF:
         raise ValueError("invalid seed")
+    return item, commands, calendar, seed
+
+
+def replay(game, path: Path, log: Path):
+    raw = path.read_bytes()
+    item, commands, calendar, seed = replay_input(game, path, raw)
     env = {k: v for k, v in os.environ.items() if not k.startswith("DIRECTOR64_")}
     env.update(
         DIRECTOR64_PROBE_DIAGNOSTICS="coverage",
@@ -280,6 +287,8 @@ def main(slug, argv):
         (folder / "report.json").write_text(
             json.dumps(
                 {
+                    # Identical private inputs can produce identical traces on separate runs.
+                    "run_id": uuid.uuid4().hex,
                     "summary": report,
                     "build": build,
                     "sessions": [
