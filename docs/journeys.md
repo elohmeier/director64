@@ -61,15 +61,36 @@ width and height if it differs from 800 by 600. For a whole-frame change,
 use `"frame_sha256": {"change": "changed"}`. Captures are temporary and
 excluded from the input stream.
 
-For a labeled action with one complete pointer press and release, `control`
-names the expected field that must fail when activation is omitted. After
-the normal run passes, `breadth` repeats the prefix from boot with the same
-seed, date, pointer positions and timing. It clears the button only during
-that action. The control must reach the same movie and frame, pass preceding
-checks and satisfy the other expectations on that action. Alerts, missing
-fields, a changed scene or a crash invalidate the control. Control runs
-contribute no coverage. Choose checks where omitting the input leaves the
-scene comparable, such as changing the volume of a playing video.
+Use `control` to name the expectation that must fail without activation.
+After the normal run passes, `breadth` repeats the prefix from boot with the
+same date, seed, motion and timing. Group one complete click, drag, controller
+button or matching key press and release in the labeled action. For a held
+key, use neutral pointer steps between its press and release. A control
+omits the activation while preserving the number of command boundaries.
+
+```json
+{
+  "label": "walk-into-fog",
+  "commands": ["key 126 30 1", "step 120 400 320 0", "key 126 30 0"],
+  "expect": {"globals.gcam": {"property": "y", "change": "increased"}},
+  "control": "globals.gcam",
+  "control_expect": {"globals.gcam": {"property": "y", "change": "unchanged"}}
+}
+```
+
+Here the camera must advance only while walking. Both observations must
+include a numeric top-level `#y` property. A missing value makes the result
+inconclusive. Use a later checkpoint to check that movement stops.
+
+The control must pass earlier checks, start in the same movie, frame and
+tick, and end in the same movie and tick as the normal action. By default
+the end frame and all other expectations must match too. Use
+`control_expect` to require a specific alternative for the controlled
+field and any other affected expectations. For example, the Löwenzahn 7
+piano stays ready on frame 24 with the wrong-answer list intact and the
+feedback channel idle when the click is omitted. A click must reach frame
+17, consume an entry and start feedback. Alerts, crashes and unexpected
+scene changes invalidate the control. Controls contribute no coverage.
 
 ### Keeping reported defects across builds
 

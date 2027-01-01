@@ -82,3 +82,13 @@ test("host timing failures retain image evidence and cannot rush an input backlo
     assert.ok(result.timingFindings.length&&resets>1);
   }finally{if(previous===undefined)delete globalThis.window;else globalThis.window=previous;}
 });
+
+test("camera checks compare numeric top-level properties across the whole action", () => {
+  const before = {cam: "[#y: -1200]"};
+  const moved = {cam: "[#nested: [#y: -1500], #y: -750]"};
+  const expected = {cam: {property: "y", change: "increased"}};
+  expectation(moved, expected, before);
+  expectation(before, {cam: {change: "unchanged", property: "y"}}, before);
+  for (const state of [before, {cam: "[#nested: [#y: 0]]"}, {cam: "[#y: true]"}, {}])
+    assert.throws(() => expectation(state, expected, before));
+});

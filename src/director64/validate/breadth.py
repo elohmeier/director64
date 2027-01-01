@@ -93,26 +93,51 @@ def replay_input(game, path: Path, raw: bytes):
                 if (not isinstance(values, list) or len(values) != n
                         or any(type(v) is not int for v in values)):
                     raise ValueError(f"invalid checkpoint {key}")
+        journeys.validate_control(check)
         if "control" in check:
-            if (not isinstance(check["control"], str)
-                    or check["control"] not in check["expect"]):
-                raise ValueError("control must name a checkpoint expectation")
             omit_press(commands, check)
     return item, commands, calendar, seed
 
 
 def omit_press(commands, check):
-    """Keep timing and pointer coordinates, removing exactly one click or drag."""
+    """Keep command boundaries and motion while omitting one complete activation."""
     start = check["before"]
     prefix = commands[:check["at"]]
-    held = False
+    steps = [cmd.split() for cmd in prefix[start:]]
+    keys = [(i, tuple(map(int, parts[1:]))) for i, parts in enumerate(steps, start)
+            if parts[0] == "key"]
+    # A repeat of an already-held input is not a fresh activation.
+    for command in reversed(prefix[:start]):
+        prior = command.split()
+        if prior[0] == "reboot":
+            break
+        if ((keys and prior[0] == "key" and int(prior[1]) == keys[0][1][0])
+                or (not keys and steps and prior[0] == steps[0][0]
+                    and prior[0] in ("step", "pad"))):
+            if int(prior[-1]):
+                raise ValueError("control starts with an input already held")
+            break
+    if keys:
+        if (len(keys) != 2 or keys[0][1][:2] != keys[1][1][:2]
+                or [k[-1] for _, k in keys] != [1, 0]
+                or any(p[0] != "key" and (p[0] != "step" or int(p[-1])) for p in steps)):
+            raise ValueError("control requires one matching key press and release")
+        # Key commands consume no simulation time. Only this internal control
+        # may insert observations, never a user-supplied replay.
+        for i, _ in keys:
+            prefix[i] = "state"
+        return prefix
+
+    held = 0
     presses = 0
-    for i in range(start, len(prefix)):
-        parts = prefix[i].split()
-        if parts[0] != "step" or parts[-1] not in ("0", "1"):
-            raise ValueError("control requires pointer steps")
-        down = parts[-1] == "1"
-        presses += down and not held
+    for i, parts in enumerate(steps, start):
+        if parts[0] not in ("step", "pad") or parts[0] != steps[0][0]:
+            raise ValueError("control requires pointer or controller samples")
+        down = int(parts[-1])
+        if ((parts[0] == "step" and down not in (0, 1))
+                or down.bit_count() > 1 or (held and down and held != down)):
+            raise ValueError("control requires one button")
+        presses += bool(down and not held)
         held = down
         if down:
             prefix[i] = " ".join([*parts[:-1], "0"])
@@ -198,13 +223,18 @@ def run_stream(game, log, commands, calendar, seed, checks, endpoint=None, contr
                     if pixels is not None:
                         journeys.measure(check, before, current, pixels,
                                          journeys.capture(probe, log.parent))
-                    scene = (state["movie"], state.get("frame"))
                     if "control" in check:
-                        scenes[i] = scene
+                        start_scene = (before["movie"], before["frame"], before["tick"])
+                        scene = (state["movie"], state["frame"], state["tick"])
+                        scenes[i] = (start_scene, scene)
                     if control_scene is not None and i == len(checks) - 1:
                         field = check["control"]
                         wanted = expected.pop(field)
-                        if scene != control_scene or journeys.field_value(current, field) is None:
+                        alternate = check.get("control_expect", {})
+                        origin, (movie, frame, tick) = control_scene
+                        if (origin != start_scene
+                                or scene != (movie, alternate.get("frame", frame), tick)
+                                or journeys.field_value(current, field) is None):
                             raise ValueError("inconclusive control, scene changed or field missing")
                         try:
                             journeys.expect(current, {field: wanted}, before)
@@ -212,6 +242,7 @@ def run_stream(game, log, commands, calendar, seed, checks, endpoint=None, contr
                             pass
                         else:
                             raise ValueError(f"{field} still passed without activation")
+                        expected.update(alternate)
                     journeys.expect(current, expected, before)
                 except ValueError as exc:
                     raise ValueError(f"command {index} ({check['label']}): {exc}") from exc

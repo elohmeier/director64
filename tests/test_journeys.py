@@ -264,6 +264,19 @@ def test_scalar_and_media_assertions_check_the_actual_outcome():
         journeys.expect({"time": 21}, {"time": {"change": "unchanged"}}, {"time": 20})
 
 
+def test_property_changes_require_two_numeric_observations():
+    start = {"cam": "[#y: -1200, #x: 0]"}
+    end = {"cam": "[#nested: [#y: -1300], #y: -750]"}
+    moving = {"cam": {"property": "y", "change": "increased"}}
+    journeys.expect(end, moving, start)
+    journeys.expect(start, {"cam": {"property": "y", "change": "unchanged"}}, start)
+    with pytest.raises(journeys.ExpectationMismatch):
+        journeys.expect(start, moving, start)
+    for malformed in ("[#nested: [#y: 0]]", '[#y: "0"]', "[#y: true]"):
+        with pytest.raises(ValueError, match="missing numeric property"):
+            journeys.expect({"cam": malformed}, moving, start)
+
+
 def test_frame_change_requires_two_rendered_frames():
     before = {"frame_sha256": "a" * 64}
     expect = {"frame_sha256": {"change": "changed"}}
@@ -297,7 +310,8 @@ def test_region_excludes_pointer_and_keeps_drag_as_one_check(tmp_path, monkeypat
     game = synthetic_probe(tmp_path, monkeypatch)
     output = tmp_path / "out"
     action = dict(commands=["step 1 0 0 1", "step 1 1 0 0"], label="draw",
-                  expect={"changed_pixels": 1}, region=[0, 0, 1, 1], control="changed_pixels")
+                  expect={"changed_pixels": 1}, region=[0, 0, 1, 1], control="changed_pixels",
+                  control_expect={"changed_pixels": 0})
     plan = {"stage": [2, 1], "steps": [action]}
     captures = iter([bytes(8), bytes([255] * 8), bytes(8), bytes(4) + bytes([255] * 4)])
     monkeypatch.setattr(journeys, "capture", lambda *args: next(captures))
@@ -305,6 +319,7 @@ def test_region_excludes_pointer_and_keeps_drag_as_one_check(tmp_path, monkeypat
     replay = json.loads((output / "replay.json").read_text())
     assert replay["checks"] == [dict(before=0, at=2, label="draw", stage=[2, 1],
                                       region=action["region"], control="changed_pixels",
+                                      control_expect=action["control_expect"],
                                       expect=action["expect"])]
     with pytest.raises(ValueError, match="changed_pixels"):
         journeys.run_script(game, plan, output)

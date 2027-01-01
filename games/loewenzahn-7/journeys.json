@@ -9,9 +9,14 @@
       {"sprite": 112, "settle": 600, "wait": {"movie": "BAUWAGEN__DACH.DXR"}, "ticks": 3600, "expect": {"movie": "BAUWAGEN__DACH.DXR", "save_generation": {"gte": 3}}, "label": "wagon-roof"},
       {"click": [130, 365], "settle": 600, "expect": {"movie": "KLAVIER__KLAVIER.DXR"}, "label": "piano"},
       {"click": [300, 400], "expect": {"sounds": {"change": "increased"}, "channel_sounds.2": 46399610}},
-      {"click": [400, 400], "expect": {"sounds": {"change": "increased"}}},
-      {"click": [500, 400], "expect": {"sounds": {"change": "increased"}}},
-      {"idle": 3600, "expect": {"movie": "KLAVIER__KLAVIER.DXR"}, "label": "piano-playback"}
+      {"idle": 120, "wait": {"movie": "KLAVIER__KLAVIER.DXR", "frame": 24}, "ticks": 600,
+       "label": "piano-ready", "expect": {"globals.gspeaker": {"contains": "#wrong: [1, 2, 3, 4]"}, "channel_busy.3": false}},
+      {"click": [500, 400], "label": "wrong-answer-feedback",
+       "expect": {"movie": "KLAVIER__KLAVIER.DXR", "frame": 17,
+                  "globals.gspeaker": {"contains": "#wrong: [2, 3, 4]"}, "channel_busy.3": true},
+       "control": "globals.gspeaker",
+       "control_expect": {"frame": 24, "globals.gspeaker": {"contains": "#wrong: [1, 2, 3, 4]"}, "channel_busy.3": false}},
+      {"idle": 3600, "expect": {"movie": "KLAVIER__KLAVIER.DXR", "frame": 24, "channel_busy.3": false}, "label": "piano-playback"}
     ]
   }]
 }

@@ -192,6 +192,17 @@ def test_action_replay_retains_boundaries_and_discriminates_controls(tmp_path, m
         assert bool(result["controls"][0]["error"]) == (mode != "normal")
     mode = "normal"
     item = json.loads(paths[0].read_text())
+    check = item["checks"][0]
+    check["expect"]["frame"] = 1
+    check["control_expect"] = {"score": 0, "frame": 2}
+    paths[0].write_text(json.dumps(item))
+    assert not breadth.replay(game, paths[0], tmp_path / "test.log")["expectation"]
+    mode = "diverge"
+    assert breadth.replay(game, paths[0], tmp_path / "test.log")["expectation"]
+    check["control_expect"]["score"] = -1
+    paths[0].write_text(json.dumps(item))
+    assert not breadth.replay(game, paths[0], tmp_path / "test.log")["expectation"]
+    mode = "normal"
     item["checks"].insert(0, dict(before=0, at=1, label="early", expect={"score": 1}))
     paths[0].write_text(json.dumps(item))
     result = breadth.replay(game, paths[0], tmp_path / "test.log")
@@ -200,10 +211,28 @@ def test_action_replay_retains_boundaries_and_discriminates_controls(tmp_path, m
 
 
 @pytest.mark.parametrize("change", [{"at": 3}, {"at": False}, {"before": -1},
-                                    {"before": 1}, {"control": "missing"}, {"expect": {}}])
+                                    {"before": 1}, {"control": "missing"}, {"expect": {}},
+                                    {"control_expect": {}},
+                                    {"control_expect": {"score": 0, "tick": 2}},
+                                    {"control_expect": {"other": 1, "score": 0}}])
 def test_bad_action_checks_are_rejected_before_launch(tmp_path, change):
     check = dict(before=0, at=2, label="test", control="score", expect={"score": 1})
     raw = json.dumps(dict(date="2027-01-01", checks=[check | change],
                           commands=["step 1 2 3 1", "step 1 2 3 0"]))
     with pytest.raises(ValueError):
         breadth.replay_input(SimpleNamespace(source={"sha256": "edition"}), tmp_path, raw)
+
+
+def test_control_omits_one_complete_input_and_preserves_motion_and_boundaries():
+    move = "step 120 400 320 0"
+    keys = ["key 126 30 1", move, "key 126 30 0"]
+    check = dict(before=1, at=4)
+    assert breadth.omit_press([move, *keys, move], check) == [move, "state", move, "state"]
+    pad = ["pad 3 0 1 4", "pad 6 1 1 4", "pad 2 0 0 0"]
+    assert breadth.omit_press([move, *pad], check) == [
+        move, "pad 3 0 1 0", "pad 6 1 1 0", "pad 2 0 0 0"]
+    for commands in ([keys[0], *keys], [move, *keys[:2], "key 125 30 0"],
+                     [move, keys[0], "step 1 0 0 1", keys[2]], [pad[0], *pad],
+                     [move, "pad 3 0 1 5", *pad[1:]], [move, pad[0], "pad 1 0 0 2", pad[2]]):
+        with pytest.raises(ValueError):
+            breadth.omit_press(commands, check)

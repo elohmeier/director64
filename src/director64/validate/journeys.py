@@ -44,17 +44,31 @@ def plans(game: GameSpec, filename: str = "journeys.json") -> list[dict]:
         for action in plan.get("steps", []):
             inputs = {"command", "commands", "idle", "click", "sprite"}
             allowed = inputs | {"label", "settle", "when", "wait", "ticks", "expect",
-                                "region", "control"}
+                                "region", "control", "control_expect"}
             if (set(action) - allowed or not set(action) & (inputs | {"wait", "expect"})
                     or len(set(action) & inputs) > 1):
                 raise ValueError(f"{path}: unknown or empty journey action {action}")
             expected = action.get("expect", {})
             if ("region" in action) != ("changed_pixels" in expected):
                 raise ValueError("changed_pixels requires a region and vice versa")
-            if "control" in action and (not action.get("label")
-                                        or action["control"] not in expected):
-                raise ValueError("control must name a labeled expectation")
+            validate_control(action)
     return result
+
+
+def validate_control(check):
+    if "control" not in check and "control_expect" not in check:
+        return
+    field = check.get("control")
+    expected = check.get("expect", {})
+    if not check.get("label") or not isinstance(field, str) or field not in expected:
+        raise ValueError("control must name a labeled expectation")
+    if "control_expect" in check:
+        alternate = check["control_expect"]
+        if (not isinstance(alternate, dict) or field not in alternate
+                or not alternate.keys() <= expected.keys()
+                or "movie" in alternate or "tick" in alternate
+                or ("frame" in alternate and type(alternate["frame"]) is not int)):
+            raise ValueError("control_expect must specify the omitted effect in the same movie")
 
 
 def field_value(state, path, default=None):
@@ -103,8 +117,13 @@ def expect(state: dict, expected: dict, previous=None) -> None:
         if isinstance(wanted, dict):
             if set(wanted) == {"gte"}:
                 ok = isinstance(actual, (int, float)) and actual >= wanted["gte"]
-            elif set(wanted) == {"change"}:
+            elif set(wanted) in ({"change"}, {"property", "change"}):
                 before = field_value(previous, path)
+                if "property" in wanted:
+                    actual = scalar_property(actual, wanted["property"])
+                    before = scalar_property(before, wanted["property"])
+                    if type(actual) not in (int, float) or type(before) not in (int, float):
+                        raise ValueError(f"{path}: missing numeric property {wanted['property']}")
                 if path == "frame_sha256" and wanted["change"] == "changed":
                     ok = (isinstance(actual, str) and isinstance(before, str)
                           and len(actual) == len(before) == 64 and actual != before)
@@ -161,8 +180,9 @@ def checkpoint(action, label, start, end, stage):
     check = dict(before=start, at=end, label=label, expect=action["expect"])
     if "region" in action:
         check.update(region=action["region"], stage=stage)
-    if "control" in action:
-        check["control"] = action["control"]
+    for key in ("control", "control_expect"):
+        if key in action:
+            check[key] = action[key]
     return check
 
 

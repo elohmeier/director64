@@ -27,14 +27,16 @@ export function expectation(state, wanted, previous) {
       const ops = Object.keys(expected);
       if (ops.length === 2 && ops.includes("property") && ops.includes("equals")) {
         ok = scalarProperty(actual, expected.property) === expected.equals;
-      } else if (ops.length !== 1 || !["gte", "contains", "in", "change"].includes(ops[0])) {
+      } else if (ops.includes("change") && (ops.length === 1 ||
+                 (ops.length === 2 && ops.includes("property")))) {
+        const value = v => ops.includes("property") ? scalarProperty(v, expected.property) : v;
+        const before = value(keys.reduce((v, key) => v?.[key], previous));
+        const after = value(actual);
+        ok = Number.isFinite(after) && Number.isFinite(before) &&
+          ((expected.change === "increased" && after > before) ||
+           (expected.change === "unchanged" && after === before));
+      } else if (ops.length !== 1 || !["gte", "contains", "in"].includes(ops[0])) {
         throw new Error(`unknown expectation ${path}`);
-      }
-      if (ops[0] === "change") {
-        const before = keys.reduce((v, key) => v?.[key], previous);
-        ok = typeof actual === "number" && typeof before === "number" &&
-          ((expected.change === "increased" && actual > before) ||
-           (expected.change === "unchanged" && actual === before));
       }
       if (ops[0] === "gte") ok = typeof actual === "number" && actual >= expected.gte;
       if (ops[0] === "contains") ok = actual != null && actual.includes?.(expected.contains);
@@ -284,6 +286,11 @@ export async function run(site, plan, output, options = {}) {
       const previous = state;
       if (action.when) { try { expectation(state, action.when); } catch { continue; } }
       try {
+        if (action.commands) {
+          if (!Array.isArray(action.commands) || !action.commands.length || action.observe)
+            throw new Error("grouped input requires a nonempty command list without an observation");
+          for (const input of action.commands) await command(input);
+        }
         if (action.command) {
           const match = action.command.match(/^step (\d+) (-?\d+) (-?\d+) (\d+)$/);
           if (action.observe && !match) throw new Error("observations require idle or pointer step input");
