@@ -330,6 +330,65 @@ int main(int argc, char **argv) {
 """, director=True)
 
 
+def test_sparse_sprite_broadcasts_leave_time_to_poll_a_one_tick_press(tmp_path):
+    source = """-- cast: Internal; member: 1; type: BehaviorScript; name: DragTarget
+on mouseDown me
+  global recordedOrder, resultChannel, sampledAt
+  recordedOrder = 0
+  sendAllSprites(#recordReceiver)
+  sendAllSprites(#recordReceiver)
+  repeat while the mouseDown
+    sampledAt = the mouseH
+  end repeat
+  resultChannel = sendAllSprites(#recordReceiver)
+end
+
+on recordReceiver me
+  global recordedOrder
+  recordedOrder = recordedOrder * 10 + the currentSpriteNum
+  return the currentSpriteNum
+end
+"""
+    run_lingo(tmp_path, source, r"""
+#include "director.h"
+static lv_runtime_t values;
+static dg_runtime_t director;
+
+static lv_t global(const char *name) {
+    int index=lv_global_id(&values,name);
+    assert(index>=0);
+    return values.globals[index];
+}
+
+int main(int argc, char **argv) {
+    (void)argc;
+    load_fixture(argv[1]);
+    const dg_cast_t cast={.name="Internal",.file=1,.cast=1};
+    const dg_behavior_t behavior={.script=DG_ID(1,1,1)};
+    const dg_delta_t deltas[]={
+        {.channel=6,.mask=DG_ALL,.value={.type=2,.width=20,.height=20,
+                                        .behaviors=&behavior,.behavior_count=1}},
+        {.channel=12,.mask=DG_ALL,.value={.type=2,.x=100,.width=20,.height=20,
+                                         .behaviors=&behavior,.behavior_count=1}},
+    };
+    const dg_frame_t frame={.count=2};
+    const dg_movie_t movie={.code=fixture,.id=1,.tempo=1,.cast_count=1,.casts=&cast,
+                           .frame_count=1,.frames=&frame,.deltas=deltas};
+    dg_init(&director,&values,(dg_platform_t){0},NULL,global_names,global_count,1);
+    assert(dg_enter(&director,&movie,1,NULL,0));
+    assert(dg_tick(&director,5,5,false,DG_SERVICE_BUDGET));
+    assert(dg_tick(&director,5,5,true,DG_SERVICE_BUDGET));
+    assert(lv_numeric(global("recordedorder"))==1717);
+    assert(lv_numeric(global("sampledat"))==5);
+    assert(dg_tick(&director,8,5,false,DG_SERVICE_BUDGET));
+    assert(!values.depth && !values.script_error_count);
+    assert(lv_numeric(global("recordedorder"))==171717);
+    assert(lv_numeric(global("resultchannel"))==7);
+    assert(lv_numeric(global("sampledat"))==5);
+}
+""", director=True, version=700, extended=True)
+
+
 def test_decompiled_pi_call_initializes_local_before_heading_math(tmp_path):
     run_d8(tmp_path, """-- cast: Internal; member: 1; type: MovieScript; name: Test
 global east, north

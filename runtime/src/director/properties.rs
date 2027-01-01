@@ -2860,10 +2860,25 @@ unsafe extern "C" fn send_all_step(r: *mut lv_runtime_t, f: *mut lv_frame_t) -> 
         if (*f).pc != 0 && lv_type((*r).result) != LV_VOID {
             *locals.add((LV_LOCALS - 1) as usize) = (*r).result;
         }
-        (*f).pc += 1;
-        if (*f).pc >= dg_p_sprite_limit(&(*d).profile) {
-            (*r).result = *locals.add((LV_LOCALS - 1) as usize);
-            return LV_RETURN;
+        let limit = dg_p_sprite_limit(&(*d).profile);
+        loop {
+            (*f).pc += 1;
+            let channel = (*f).pc as usize;
+            if (*f).pc >= limit {
+                (*r).result = *locals.add((LV_LOCALS - 1) as usize);
+                return LV_RETURN;
+            }
+            // In D7 a drag handler may broadcast before its first mouseDown
+            // poll. Do not spend the held input tick resuming empty channels.
+            // Keep normal broadcast pacing elsewhere, including D8.5 where
+            // sendSprite can itself deliver a pending beginSprite.
+            if !dg_p_d7(&(*d).profile) || !(*d).mouse_down {
+                break;
+            }
+            let receivers = (*r).roots[DG_BEHAVIOR_ROOT as usize + channel];
+            if lv_type(receivers) == LV_LIST && lv_count(r, receivers) != 0 {
+                break;
+            }
         }
         let mut args = [0 as lv_t; LV_LOCALS as usize];
         args[0] = lv_num(f64::from((*f).pc));
